@@ -30,7 +30,7 @@ class QuickShellManager final : public QObject {
     Q_INVOKABLE void stop(bool restart = false);
     Q_INVOKABLE void edit(const QString &path);
     Q_INVOKABLE void folder(const QString &path = {});
-    Q_INVOKABLE void createClock(int corner, const QString &accent, int size = 1, int format = 0, int finish = 0, int gap = 22, int rounding = 22, bool date = true);
+    Q_INVOKABLE void createClock(int corner, const QString &accent, int size = 1, int format = 0, int finish = 0, int gap = 22, int rounding = 22, bool date = true, const QString &replacePath = {});
   signals:
     void changed();
   private:

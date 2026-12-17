@@ -307,10 +307,10 @@ Column {
     }
 
     Grid {
-        columns: home.paired ? 3 : home.small ? 1 : 2
+        columns: home.width >= Theme.px(805) ? 4 : home.small ? 1 : 2
         spacing: home.gap
         Repeater {
-            model: [["Taskbar","monitor","taskbar"],["QuickShell","mixer","quickshell"],["Store","download","store"]]
+            model: [["Taskbar","monitor","taskbar"],["QuickShell","mixer","quickshell"],["Store","download","store"],["Terminal logo","terminal","","Terminal"]]
             Panel {
                 id: shortcut
                 required property var modelData
@@ -320,7 +320,7 @@ Column {
                     anchors.fill: parent
                     anchors.margins: 4
                     objectName: "home-" + subpage
-                    targetPage: "Personalization"
+                    targetPage: shortcut.modelData[3] || "Personalization"
                     subpage: shortcut.modelData[2]
                     text: shortcut.modelData[0]
                     glyph: shortcut.modelData[1]

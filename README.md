@@ -3,6 +3,7 @@
 **0.10.0 · Experimental Wayland desktop for Linux**
 
 [راهنمای فارسی](docs/guide-fa.md) · [Luma Studio 0.2](#luma-studio-02) · [Contributing](CONTRIBUTING.md)
+
 ## Install on Arch Linux x86_64
 
 Start from an installed, bootable Arch system with internet, working graphics drivers and a regular account with sudo access. For NVIDIA install the appropriate kernel driver and enable DRM modesetting before starting the desktop. Keep an existing session or a TTY available for recovery.
@@ -17,7 +18,7 @@ cd luma-engine
 The installer performs a full system update, installs [official packages](scripts/arch-packages.txt), builds as your regular user and runs the desktop tests before installing the session. Allow several GB of free space. It enables SDDM and graphical boot when no display manager is configured, Bluetooth, and NetworkManager unless iwd or systemd-networkd is enabled. Review the script first if you already manage these services. It does not reboot or change the current session. Reboot when ready and select **Luma (Eclipse 0.10.0)**. For a terminal-only boot use `sudo systemctl set-default multi-user.target` from a TTY. This project is experimental. Device support depends on the kernel and graphics driver.
 
 - **Settings → Terminal** previews a Fastfetch logo and saves a local PNG for Kitty. Restore original reverts the logo. Run `fastfetch` in Kitty. To show it at startup on a fresh Bash account, optionally add `[[ $- == *i* && -n ${KITTY_WINDOW_ID:-} ]] && fastfetch` to ~/.bashrc once. Existing shell startup files are left untouched.
-- **Personalization → QuickShell** manages local profiles and creates clocks with adjustable placement, time and date, color, size, background, margins and corners. Review third-party shell.qml before launching.
+- **Personalization → QuickShell** manages local profiles and creates clocks with adjustable placement, time and date, color, size, background, margins and corners. Choose Apply design above to update an unmodified Luma clock. Review third-party shell.qml before launching.
 - The standalone desktop does not need Ryoku or CachyOS. The online gallery imports supported designs into Luma renderers and does not execute remote shell code.
 
 

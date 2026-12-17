@@ -1,3 +1,6 @@
+#include <QImageReader>
+#include <QUrl>
+#include <QBuffer>
 #include "QuickShellManager.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -86,6 +89,12 @@ void QuickShellManager::report(const QString &text) {
     status = text;
     emit changed();
 }
+static bool originalClock(const QString &path) {
+    const QFileInfo f(path);
+    if (f.isSymLink() || f.size()>16384 || f.size()<64 || f.canonicalFilePath()!=path) return false;
+    const auto body = readSmall(path);
+    return body.startsWith("// Luma clock.") && QCryptographicHash::hash(body,QCryptographicHash::Sha256).toHex() == readSmall(path+".luma-sha256");
+}
 void QuickShellManager::refresh() {
     program = executable("qs");
     if (program.isEmpty()) program = executable("quickshell");
@@ -94,7 +103,7 @@ void QuickShellManager::refresh() {
     const auto add = [&](const QString &name,const QString &path) {
         const QFileInfo f(path);
         if (!f.isFile() || !f.isReadable() || f.canonicalFilePath().isEmpty()) return;
-        list << QVariantMap{{"name",name},{"path",f.absoluteFilePath()},{"target",f.canonicalFilePath()}};
+        list << QVariantMap{{"name",name},{"path",f.absoluteFilePath()},{"target",f.canonicalFilePath()},{"editableClock",name.startsWith("LumaClock") && originalClock(path)}};
     };
     const QDir base(root);
     add("Default",base.filePath("shell.qml"));
@@ -180,7 +189,7 @@ void QuickShellManager::edit(const QString &path) {
     report("No supported text editor found. Open the folder to edit shell.qml manually.");
 }
 
-void QuickShellManager::createClock(int corner, const QString &accent, int size, int format, int finish, int gap, int rounding, bool date) {
+void QuickShellManager::createClock(int corner, const QString &accent, int size, int format, int finish, int gap, int rounding, bool date, const QString &replacePath) {
     if (gap < 0 || gap > 120 || rounding < 0 || rounding > 40) return;
     if (size < 0 || size > 2 || format < 0 || format > 2 || finish < 0 || finish > 2) return;
     static const QRegularExpression rgb("^#[0-9a-fA-F]{6}$");
@@ -189,8 +198,13 @@ void QuickShellManager::createClock(int corner, const QString &accent, int size,
     if (!base.mkpath(".")) return report("Cannot write to the Quickshell folder.");
     for (int i = 1; i < 101; ++i) {
         const auto name = i == 1 ? QString("LumaClock") : QString("LumaClock-%1").arg(i);
-        if (!base.mkdir(name)) continue;
-        QFile file(base.filePath(name + "/shell.qml"));
+        const auto path = base.filePath(name + "/shell.qml");
+        const bool update = !replacePath.isEmpty();
+        if (update && replacePath != path) continue;
+        if (update && (!known(path) || !originalClock(path)))
+            return report("This clock has been edited outside Settings. Create a separate profile instead.");
+        if (!update && !base.mkdir(name)) continue;
+        QSaveFile file(path);
         const auto code = QStringLiteral(R"QML(// Luma clock. Change the colors, size and margins to suit your desktop.
 import QtQuick
 import Quickshell
@@ -224,21 +238,22 @@ PanelWindow {
             finish == 2 ? "transparent" : accent,
             format == 2 ? "HH:mm:ss" : format == 1 ? "h:mm AP" : "HH:mm",
             QString::number(41*(size+4)/5),QString::number(15*(size+4)/5), QString::number(gap), QString::number(rounding), date ? "true" : "false").toUtf8();
-        if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(code) != code.size() || !file.flush()) {
-            if (file.isOpen()) file.remove();
-            base.rmdir(name);
+        if (!file.open(QIODevice::WriteOnly) || file.write(code) != code.size() || !file.commit()) {
+            if (!update) base.rmdir(name);
             return report("Cannot write shell.qml.");
         }
-        file.close();
+        QSaveFile signature(path+".luma-sha256");
+        const auto digest=QCryptographicHash::hash(code,QCryptographicHash::Sha256).toHex();
+        if (!signature.open(QIODevice::WriteOnly) || signature.write(digest)!=digest.size() || !signature.commit()) {
+            refresh();
+            return report("Clock saved. Visual updates unavailable for this profile.");
+        }
         refresh();
         return report(name + " is ready. Review or edit it before choosing Start.");
     }
     report("Could not create a new profile folder.");
 }
-#include <QBuffer>
 
-#include <QImageReader>
-#include <QUrl>
 
 namespace {
 QString fetchConfig() {
@@ -308,5 +323,4 @@ void QuickShellManager::setTerminalLogo(const QUrl &url, int width, bool reset) 
     if (output.size()>16384 || !commitPrivate(path,output)) return report("Could not save Fastfetch settings.");
     if (reset) QFile::remove(backup);
     report("Saved. Open Kitty and run fastfetch to see the logo.");
-    emit changed();
 }

@@ -7,6 +7,7 @@ Column {
     spacing: 9
     readonly property var manager: typeof quickShellManager !== "undefined" ? quickShellManager : null
     readonly property bool disabled: !manager || !!manager.preview
+    function saveDesign(path) { page.manager.createClock(corner.currentIndex,page.clockAccent.toString(),clockSize.currentIndex,clockFormat.currentIndex,finish.currentIndex,[8,22,64,96][distance.currentIndex],curvature.currentIndex*12,dateMode.currentIndex === 0,path) }
     property string pending: ""
     property color clockAccent: Theme.tint
     property bool restart: false
@@ -146,7 +147,7 @@ Column {
             Button {
                 objectName: "qs-create"
                 text: "Create profile"
-                onClicked: page.manager.createClock(corner.currentIndex,page.clockAccent.toString(),clockSize.currentIndex,clockFormat.currentIndex,finish.currentIndex,[8,22,64,96][distance.currentIndex],curvature.currentIndex*12,dateMode.currentIndex === 0)
+                onClicked: page.saveDesign("")
             }
         }
     }
@@ -224,7 +225,12 @@ Column {
                     primary: true
                     onClicked: { page.restart = false; page.pending = entry.modelData.path; }
                 }
-                Button { text: "Edit"; onClicked: page.manager.edit(entry.modelData.path) }
+                Button {
+                    visible: !!entry.modelData.editableClock
+                    text: "Apply design above"
+                    onClicked: page.saveDesign(entry.modelData.path)
+                }
+                Button { text: "Edit code"; onClicked: page.manager.edit(entry.modelData.path) }
                 Button { text: "Open folder"; onClicked: page.manager.folder(entry.modelData.path) }
             }
             Loader {
