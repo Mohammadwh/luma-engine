@@ -1,0 +1,138 @@
+#!/usr/bin/python3 -I
+"""Enable one installed SDDM theme or remove only Luma's override.
+
+The unprivileged desktop exports display data to two fixed files. No
+caller-supplied path, template, image or QML is ever opened by this helper.
+"""
+import fcntl
+import os
+import pwd
+import re
+import stat
+import sys
+import tempfile
+from pathlib import Path
+
+THEME = Path("/usr/share/sddm/themes/luma-eclipse")
+DROP = Path("/etc/sddm.conf.d/zz-luma.conf")
+DATA = Path("/var/lib/luma-login")
+OVERRIDE = Path("/etc/sddm.conf")
+MARK = "# Managed by Luma login\n"
+SELECT = MARK + "[Theme]\nCurrent=luma-eclipse\n"
+OPTIONS = MARK + "[General]\nSyncUid="
+NAMES = ("appearance.json", "background.jpg")
+
+
+def protected(path, directory=False):
+    m = path.lstat()
+    check = stat.S_ISDIR if directory else stat.S_ISREG
+    if m.st_uid != 0 or m.st_mode & 0o022 or not check(m.st_mode):
+        raise ValueError(f"Expected a protected system path at {path}")
+
+
+def existing(path):
+    if not os.path.lexists(path):
+        return ""
+    protected(path)
+    if path.stat().st_size > 1024:
+        raise ValueError(f"Existing configuration left in place at {path}")
+    return path.read_text(encoding="utf-8") or " "
+
+
+def publish(path, content, owner=0):
+    # Replace the directory entry without following or opening the old file.
+    fd, name = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(content.encode("ascii"))
+            f.flush()
+            os.fchown(f.fileno(), owner, 0)
+            os.fchmod(f.fileno(), 0o644)
+            os.fsync(f.fileno())
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def forget(uid):
+    folder = DATA / str(uid)
+    if not os.path.lexists(folder):
+        return
+    protected(folder, True)
+    for name in NAMES:
+        (folder / name).unlink(missing_ok=True)
+    if not any(folder.iterdir()):
+        folder.rmdir()
+
+
+def change(action):
+    config = THEME / "theme.conf.user"
+    for parent in (DROP.parent, THEME):
+        if os.path.lexists(parent):
+            protected(parent, True)
+    selected = existing(DROP)
+    profile = existing(config)
+    match = re.fullmatch(re.escape(OPTIONS) + r"([1-9][0-9]{3,8})\n", profile)
+    if selected and selected != SELECT:
+        raise ValueError("Custom SDDM selection left untouched.")
+    if profile and not match:
+        raise ValueError("Custom Luma theme configuration left untouched.")
+    old = int(match[1]) if match else None
+    if action == "restore":
+        if selected:
+            DROP.unlink()
+        if old:
+            config.unlink()
+            forget(old)
+        return
+
+    uid = int(os.environ.get("PKEXEC_UID", "-1"))
+    if not 1000 <= uid <= 999999999 or pwd.getpwuid(uid).pw_uid != uid:
+        raise ValueError("Run through pkexec as a regular user.")
+    protected(THEME, True)
+    for name in ("Main.qml", "LoginFace.qml", "metadata.desktop", "theme.conf", "wallpaper.png"):
+        protected(THEME / name)
+    if OVERRIDE.is_file():
+        protected(OVERRIDE)
+        if re.search(r"(?im)^\s*Current\s*=", OVERRIDE.read_text()):
+            raise ValueError("An explicit theme in /etc/sddm.conf has priority.")
+    DROP.parent.mkdir(mode=0o755, exist_ok=True)
+    protected(DROP.parent, True)
+    folder = DATA / str(uid)
+    folder.mkdir(mode=0o755, exist_ok=True)
+    protected(folder, True)
+    for name in NAMES:
+        path = folder / name
+        if os.path.lexists(path):
+            mode = path.lstat()
+            if old != uid or not stat.S_ISREG(mode.st_mode) or mode.st_uid != uid:
+                raise ValueError("Refusing to replace an unmanaged file.")
+    for name, value in zip(NAMES, ("{}\n", "")):
+        publish(folder / name, value, uid)
+    publish(config, OPTIONS + str(uid) + "\n")
+    publish(DROP, SELECT)
+    if old and old != uid:
+        forget(old)
+
+
+def main():
+    if os.geteuid() != 0 or sys.argv[1:] not in (["activate"], ["restore"]):
+        raise ValueError("Usage: pkexec luma-login-theme activate|restore")
+    os.umask(0o022)
+    DATA.mkdir(mode=0o755, exist_ok=True)
+    protected(DATA, True)
+    # Serialize activation and rollback without leaving a writable lock file.
+    directory = os.open(DATA, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        change(sys.argv[1])
+    finally:
+        os.close(directory)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, ValueError, OSError) as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(1)

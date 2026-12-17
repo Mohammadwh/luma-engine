@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="ocean" x1=".3" x2=".7" y2="1">
+      <stop stop-color="#81ffff"/><stop offset=".24" stop-color="#3cbeff"/><stop offset=".6" stop-color="#5230e5"/><stop offset="1" stop-color="#311476"/>
+    </linearGradient>
+    <linearGradient id="wave" x1=".88" y1="0" x2=".4" y2=".9">
+      <stop stop-color="#49cbe7"/><stop offset=".55" stop-color="#5269ec"/><stop offset="1" stop-color="#2423a7"/>
+    </linearGradient>
+    <linearGradient id="shell" x1=".04" y1=".4" x2=".87" y2=".7">
+      <stop stop-color="#69c6fd"/><stop offset=".36" stop-color="#b28aff"/><stop offset=".82" stop-color="#8145e6"/><stop offset="1" stop-color="#4720bb"/>
+    </linearGradient>
+  </defs>
+  <circle cx="24" cy="24" r="22" fill="url(#ocean)"/>
+  <path d="M3 17C9 6 34 3 38 19C39 25 35 32 28 32C42 24 29 8 16 18C5 27 17 45 33 39L39 38C27 55 -5 42 3 17Z" fill="url(#shell)"/>
+  <path d="M15 5C28 2 43 11 35 25C32 31 21 34 16 26C17 37 29 40 40 35C54 20 39 -6 15 5Z" fill="url(#wave)"/>
+  <path d="M32 24C31 28 23 34 16 26C21 30 29 29 32 24Z" fill="#9782ff"/>
+</svg>

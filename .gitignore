@@ -1,0 +1,21 @@
+/build*/
+/out/
+/.cache/
+*.user
+__pycache__/
+*.last-good
+*.toml.lock
+/.env*
+/config.toml
+/.idea/
+/.vscode/
+/config/plugins/
+/config/plugins-state.json
+/config/plugins-state.json.lock
+/compositor/target/
+# User-local typefaces are not release assets.
+*.[tT][tT][fF]
+*.[oO][tT][fF]
+*.[tT][tT][cC]
+*.[wW][oO][fF][fF]
+*.[wW][oO][fF][fF]2

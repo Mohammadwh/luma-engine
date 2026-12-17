@@ -1,0 +1,11 @@
+[SddmGreeterTheme]
+Name=Luma Eclipse
+Description=Luma sign-in screen
+Author=Luma contributors
+Type=sddm-theme
+Version=0.9.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=luma-eclipse
+Theme-API=2.0
+QtVersion=6

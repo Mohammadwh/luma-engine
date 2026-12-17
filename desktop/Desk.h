@@ -1,0 +1,128 @@
+#pragma once
+#include <QObject>
+#include <QPoint>
+#include <QTimer>
+#include "AppCatalog.h"
+#include <memory>
+
+class Tray;
+
+class Desk : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList apps READ apps CONSTANT)
+    Q_PROPERTY(QString userName READ userName CONSTANT)
+    Q_PROPERTY(QString powerChoice READ powerChoice NOTIFY popupChanged)
+    Q_PROPERTY(QVariantList tasks READ tasks NOTIFY tasksChanged)
+    Q_PROPERTY(QStringList splitApps READ splitApps NOTIFY tasksChanged)
+    Q_PROPERTY(QString selectedGroup READ selectedGroup NOTIFY popupChanged)
+    Q_PROPERTY(quint32 selectedWindow READ selectedWindow NOTIFY popupChanged)
+    Q_PROPERTY(int taskCenter READ taskCenter NOTIFY popupChanged)
+    Q_PROPERTY(QString contextTarget READ contextTarget NOTIFY popupChanged)
+    Q_PROPERTY(bool windowMaximized READ windowMaximized NOTIFY popupChanged)
+    Q_PROPERTY(QPoint contextPoint READ contextPoint NOTIFY popupChanged)
+    Q_PROPERTY(int battery READ battery NOTIFY batteryChanged)
+    Q_PROPERTY(int recordingState READ recordingState NOTIFY recordingChanged)
+    Q_PROPERTY(quint32 recordingSeconds READ recordingSeconds NOTIFY recordingChanged)
+    Q_PROPERTY(int layoutIndex READ layoutIndex NOTIFY layoutChanged)
+    Q_PROPERTY(QString popup READ popup NOTIFY popupChanged)
+    Q_PROPERTY(bool powerBusy READ powerBusy NOTIFY powerChanged)
+    Q_PROPERTY(QString powerError READ powerError NOTIFY powerChanged)
+    Q_PROPERTY(int visibleApps READ visibleApps NOTIFY workspaceChanged)
+    Q_PROPERTY(int workspace READ workspace NOTIFY workspaceChanged)
+  public:
+    explicit Desk(bool shell);
+    ~Desk() override;
+    bool barCovered(const QString &screen) const { return covered.contains("*") || covered.contains(screen); }
+    void setInputPreferences(const QVariantMap &options);
+    void setSessionTray(Tray *tray) { sessionTray = tray; }
+    QVariantList apps() const { return catalog ? catalog->apps() : QVariantList{}; }
+    QString userName() const;
+    QString powerChoice() const { return choice; }
+    QVariantList tasks() const { return groups; }
+    QStringList splitApps() const { return separate; }
+    QString selectedGroup() const { return selected; }
+    quint32 selectedWindow() const { return selectedKey; }
+    int taskCenter() const { return center; }
+    QString contextTarget() const { return target; }
+    bool windowMaximized() const { return maximized; }
+    Q_INVOKABLE void windowAction(const QString &id);
+    QPoint contextPoint() const { return anchor; }
+    Q_INVOKABLE void contextMenu(const QString &area, const QPoint &point);
+    Q_INVOKABLE void openSettings(const QString &page);
+    Q_INVOKABLE void copyDateTime();
+    Q_INVOKABLE void pasteHistory();
+    Q_INVOKABLE void openPower(const QString &action);
+    Q_INVOKABLE void taskPreview(const QString &app, int x, quint32 key = 0);
+    Q_INVOKABLE void previewHover(const QString &app, bool inside, bool panel);
+    Q_INVOKABLE void taskMenu(const QString &app, int x, quint32 key = 0);
+    Q_INVOKABLE void taskAction(quint32 key, bool close);
+    Q_INVOKABLE bool taskPinned(const QString &id) const;
+    Q_INVOKABLE void toggleTaskPin(const QString &id);
+    Q_INVOKABLE void toggleTaskSplit(const QString &app);
+    Q_INVOKABLE void moveTaskPin(const QString &from, const QString &to);
+    Q_INVOKABLE void closeTasks(const QString &id);
+    Q_INVOKABLE void overview();
+    Q_INVOKABLE void newWindow(const QString &id);
+    Q_INVOKABLE void showDesktop();
+    int battery() const { return charge; }
+    int recordingState() const { return recordState; }
+    quint32 recordingSeconds() const { return recordSeconds; }
+    Q_INVOKABLE void stopRecording();
+    void activateApplication(const QString &entry, const QString &name, bool hasAction);
+    void saveCapture(quint64 stamp);
+    int visibleApps() const { return visible; }
+    int workspace() const { return number; }
+    QString popup() const { return panel; }
+    bool powerBusy() const { return powerPending; }
+    QString powerError() const { return powerMessage; }
+    Q_INVOKABLE bool available(const QString &id) const { return catalog && catalog->available(id); }
+    Q_INVOKABLE void launch(const QString &id);
+    Q_INVOKABLE void toggle(const QString &which);
+    Q_INVOKABLE void powerAction(const QString &action);
+    int layoutIndex() const { return group; }
+    Q_INVOKABLE void switchLayout();
+    Q_INVOKABLE void switchWorkspace(int n);
+
+  signals:
+    void barCoverageChanged();
+    void tasksChanged();
+    void workspaceChanged();
+    void batteryChanged();
+    void recordingChanged();
+    void layoutChanged();
+    void popupChanged();
+    void powerChanged();
+    void launchNotice(const QString &message);
+    void captureResult(const QByteArray &packet);
+
+  private:
+    bool sendMessage(const QByteArray &text);
+    void setPowerState(bool busy, const QString &error = {});
+    quint32 noticeTicket = 0;
+    QStringList pendingTargets;
+    void activateTrayItem();
+    Tray *sessionTray = nullptr;
+    std::unique_ptr<AppCatalog> catalog;
+    QTimer poll, power, previewLeave;
+    bool overPin = false, overPreview = false;
+    int recordState = 0; // 0 idle, 1 recording, 2 saving
+    quint32 recordSeconds = 0;
+    int channel = -1, number = 1, charge = -1, visible = 0, group = 0;
+    QByteArray address, inputPacket, pendingInput, currentEffects, pendingEffects;
+    QStringList covered;
+    void sendInputPreferences();
+    QString panel, choice, selected, target;
+    QPoint anchor;
+    quint32 menuWindow = 0;
+    bool maximized = false;
+    int center = 0;
+    quint32 selectedKey = 0;
+    bool hasTask(const QString &app, quint32 key, bool preview) const;
+    QVariantList groups;
+    QStringList pinned, separate;
+    void savePins(const QStringList &next);
+    QByteArray taskPacket;
+    void readTasks(const QByteArray &packet);
+    bool powerPending = false;
+    QString powerMessage;
+};

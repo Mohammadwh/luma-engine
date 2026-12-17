@@ -1,0 +1,67 @@
+/* GTK 4 exposes the built-in dark theme under Default. Libadwaita can
+   override these rules if an application chooses its own appearance. */
+@import url("resource:///org/gtk/libgtk/theme/Default/Default-dark.css");
+
+headerbar {
+  background-color: #191829;
+  background-image: linear-gradient(to bottom, #211f36, #191829);
+  color: #f4f2ff;
+  border-bottom-color: #36354a;
+  padding-right: 0;
+}
+
+windowcontrols.end {
+  border-spacing: 0;
+  padding: 0;
+  margin: 0;
+}
+
+windowcontrols button.minimize,
+windowcontrols button.maximize,
+windowcontrols button.restore,
+windowcontrols button.close {
+  min-width: 46px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background-color: transparent;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 16px 16px;
+  transition: background-color 80ms ease-out;
+}
+
+/* The native image also contains the round background on recent GTK. */
+windowcontrols button.minimize > image,
+windowcontrols button.maximize > image,
+windowcontrols button.restore > image,
+windowcontrols button.close > image {
+  opacity: 0;
+}
+
+windowcontrols button.minimize { background-image: url("../assets/minimize.svg"); }
+windowcontrols button.maximize { background-image: url("../assets/maximize.svg"); }
+.maximized windowcontrols button.maximize,
+windowcontrols button.restore { background-image: url("../assets/restore.svg"); }
+windowcontrols button.close { background-image: url("../assets/close.svg"); }
+
+windowcontrols button.minimize:hover,
+windowcontrols button.maximize:hover,
+windowcontrols button.restore:hover {
+  background-color: rgba(255, 255, 255, 0.13);
+}
+
+windowcontrols button.minimize:active,
+windowcontrols button.maximize:active,
+windowcontrols button.restore:active {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+windowcontrols button.close:hover { background-color: #c42b1c; }
+windowcontrols button.close:active { background-color: #a2251a; }
+
+windowcontrols.end button.close:hover { border-top-right-radius: 7px; }
+.maximized windowcontrols.end button.close:hover { border-top-right-radius: 0; }

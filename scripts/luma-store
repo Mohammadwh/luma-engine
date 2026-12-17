@@ -1,0 +1,705 @@
+#!/usr/bin/python3 -I
+"""Luma's catalog adapter. No installers, downloaded scripts or QML are run."""
+import hashlib
+from http.client import HTTPException
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from urllib.parse import quote
+
+BASE = "https://raw.githubusercontent.com/Ryoku-dev/ryostore/old/"
+OM = "https://plugins.omarchy.org/catalog.json"
+OM_PREVIEWS = "https://plugins.omarchy.org/assets/img/plugins/"
+IMAGE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,239}\.(?:webp|png|jpe?g|gif|mp4|webm)",re.I)
+KINDS = {"ryoku":"plugins", "login":"lockscreens", "omarchy":"plugins"}
+CACHE = Path(os.getenv("XDG_CACHE_HOME") or Path.home()/".cache") / "luma/store"
+LIB = Path(os.getenv("XDG_DATA_HOME") or Path.home()/".local/share") / "luma/store"
+MB = 1024**2
+# These adapters implement a specific function in Luma. A name match alone is
+# insufficient, particularly for plugins requiring calendar or cloud accounts.
+RYOKU_WIDGETS = {
+    "nothing-analog-clock":("analog","Local analog clock with a dark face"),
+    "nothing-media":("media","Now playing from MPRIS"),
+    "photo-frame":("image","Choose a local picture and frame in Desktop widgets."),
+    "nothing-dashboard":("battery","Battery level and power status on supported hardware."),
+    "nothing-screen-time":("screen","Session activity while this widget is present."),
+    "nothing-audio":("controls","Quick controls with volume and mute in the widget editor."),
+}
+OMARCHY_WIDGETS = {
+    "tmn73.calendar":"calendar", "crmne.mpris":"media",
+    "io.github.koyphish.audio-visualizer":"spectrum", "pennyfx.spectrum":"spectrum",
+    "fred.clock":"clock",
+    "foamy.clock":"clock", "ngnk.glass-clock":"clock",
+    "sysmon":"system", "dizziee.system-stats":"system", "saif.system-stats":"system",
+    "harshith.system-monitor":"system", "io.github.oidium.system-monitor":"system",
+    "sys-monitor":"system", "santyalmeida.sysmon":"system", "anegio.sysmon":"system",
+}
+# Visual adaptations. Cards describe what Luma can actually render, while
+# source-only listings retain their original descriptions.
+FINISH = {
+    "pennyfx.spectrum": (2,115,"#70c8ff"), "io.github.koyphish.audio-visualizer": (0,110,"#a692ff"),
+    "tmn73.calendar": (0,110,""), "crmne.mpris": (0,105,"#ef92bc"),
+    "fred.clock": (2,135,""), "foamy.clock": (1,95,"#a3dfca"), "ngnk.glass-clock": (0,125,""),
+    "sysmon": (0,100,""), "dizziee.system-stats": (1,115,"#efaa63"),
+    "saif.system-stats": (2,110,"#5cd3af"), "harshith.system-monitor": (1,85,"#97beff"),
+    "io.github.oidium.system-monitor": (2,115,"#d3a3fc"), "sys-monitor": (0,90,"#73e3ee"),
+    "santyalmeida.sysmon": (1,100,"#ff798e"), "anegio.sysmon": (0,115,"#a2de72"),
+}
+DETAILS = {"system":"Live CPU and memory rings", "clock":"Local time and date",
+           "media":"Now playing from MPRIS", "calendar":"Local month and today",
+           "spectrum":"Live output levels with CAVA"}
+def description(category,key,row):
+    if category=="ryoku": return RYOKU_WIDGETS[key][1]
+    if category=="omarchy":
+        style,scale,_=FINISH[key]
+        label=DETAILS[OMARCHY_WIDGETS[key]]
+        if key=="pennyfx.spectrum": label="Mirrored CAVA spectrum"
+        return f"{label} · {('Glass','Surface','Minimal')[style]} · {scale}%"
+    if key in {"clockwork-tape","pdp11-panel","terminal","nothing-interface","nothing"}:
+        return "Colors and layout only. Uses your default login background."
+    return line(row.get("summary") or row.get("description"))
+
+COLORS = {"rose":"#ec779c","violet":"#ad94ff","cyan":"#56d7ee","coral":"#ff977b",
+          "amber":"#ffc250","lime":"#b0df61","indigo":"#8c9dfe","green":"#5fda97"}
+class Problem(Exception):
+    pass
+
+def valid(key):
+    return isinstance(key,str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,159}",key) and ".." not in key
+
+def color(c, default="#93bdfa"):
+    if not isinstance(c,str): return default
+    return c.lower() if re.fullmatch("#[a-fA-F0-9]{6}", c) else COLORS.get(c, default)
+
+def line(text, n=200):
+    return " ".join(str(text or "").split())[:n]
+
+def atomic(path, data):
+    path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
+        try:
+            f.write(data)
+            f.flush()
+            os.replace(f.name,path)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+
+def read(path, limit):
+    if not path.is_file() or path.is_symlink() or path.stat().st_size > limit:
+        raise Problem("File not available locally.")
+    with path.open("rb") as f:
+        raw=f.read(limit+1)
+    if len(raw)>limit: raise Problem("File is too large.")
+    return raw
+
+# Catalog and archive locations are fixed. Never follow redirects to plugins'
+# arbitrary servers. Only public registry identifiers are sent over the wire.
+class FixedOrigin(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        raise Problem("The store redirected this request. Open its source to check the address.")
+
+def download(url,limit,expected=None):
+    if not (url == OM or url.startswith("https://raw.githubusercontent.com/") or
+            (url.startswith(OM_PREVIEWS) and IMAGE.fullmatch(url[len(OM_PREVIEWS):]))):
+        raise Problem("Unknown catalog host.")
+    client=urllib.request.build_opener(FixedOrigin)
+    request=urllib.request.Request(url,headers={"User-Agent":"Luma-Eclipse/0.9"})
+    try:
+        with client.open(request,timeout=18) as reply:
+            if int(reply.headers.get("Content-Length","0"))>limit:
+                raise Problem("The store item is too large.")
+            data=reply.read(limit+1)
+    except (OSError,HTTPException) as exc:
+        raise Problem("The store could not be reached. Retry or check the source.") from exc
+    if not data or len(data)>limit: raise Problem("Invalid store download size.")
+    if expected is not None and (not isinstance(expected,str) or hashlib.sha256(data).hexdigest()!=expected):
+        raise Problem("Item checksum changed. Refresh the catalog before downloading.")
+    return data
+
+def parse(data,category,include_all=False):
+    records=json.loads(data)[KINDS[category]]
+    if not isinstance(records,list) or not records: raise Problem("Invalid catalog.")
+    seen={}
+    for row in records[:14000]:
+        if not isinstance(row,dict): continue
+        key=row.get("id")
+        if not valid(key) or key in seen: continue
+        # Legacy per-source browsing and installation only use widget rows.
+        # The unified store can also display panels, bars and services.
+        if (category=="omarchy" and not include_all and key not in OMARCHY_WIDGETS
+                and "widget" not in str(row.get("kind","")).lower()): continue
+        if category!="omarchy" and row.get("path") != KINDS[category]+"/"+key: continue
+        seen[key]=row
+    if not seen: raise Problem("No store entries were found.")
+    return seen
+
+def catalog(category,force=False,include_all=False):
+    name=KINDS[category]
+    path=CACHE/(category+".json")
+    limit=36*MB if category=="omarchy" else 4*MB
+    if not force and path.is_file() and time.time()-path.stat().st_mtime<43200:
+        try: return parse(read(path,limit),category,include_all),""
+        except (Problem,KeyError,OSError,ValueError,TypeError): pass
+    try:
+        data=download(OM if category=="omarchy" else BASE+name+"/registry.json",limit)
+        items=parse(data,category,include_all)
+        atomic(path,data)
+        return items, ""
+    except (Problem,KeyError,OSError,ValueError,TypeError):
+        try: return parse(read(path,limit),category,include_all),"Offline • showing the saved catalog"
+        except (Problem,KeyError,OSError,ValueError,TypeError): pass
+        raise Problem("Cannot load this catalog. Check your connection and try Refresh.")
+
+def desktop_host(row):
+    hosts=row.get("hosts")
+    return isinstance(hosts,list) and "desktopWidget" in hosts
+
+def desktop_widget(category,row,kind):
+    # Host metadata makes unsupported entries discoverable, but only
+    # compatible() can grant a native adapter. Some bar plugins have one.
+    if category=="login": return False
+    if category=="ryoku": return desktop_host(row)
+    host=re.sub(r"[-_ ]","",line(row.get("kind")).casefold())
+    return bool(kind) or "desktopwidget" in host or desktop_host(row)
+
+def compatible(category,row):
+    if category=="login": return "login"
+    key=row["id"]
+    if category=="ryoku":
+        if not desktop_host(row) or key not in RYOKU_WIDGETS: return ""
+        return RYOKU_WIDGETS[key][0]
+    if row.get("status")!="Available" or row.get("repositoryLayout")!="root-plugin": return ""
+    return OMARCHY_WIDGETS.get(key,"")
+
+def signature(category,row):
+    return (row.get("upstreamValidatedCommit") or row.get("listingValidatedCommit")) if category=="omarchy" else row.get("manifestSha256")
+
+def verified_repo(row):
+    repo=re.fullmatch(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?",row.get("repo") or "")
+    revision=signature("omarchy",row)
+    if not repo or not all(valid(p) for p in repo.groups()) or not re.fullmatch("[0-9a-f]{40}",revision or ""):
+        return None
+    return "https://raw.githubusercontent.com/"+"/".join(repo.groups())+"/"+revision+"/manifest.json"
+
+def installable(category,row):
+    """A Store card needs both a renderer and a fetchable, pinned manifest."""
+    if not compatible(category,row): return False
+    if category=="omarchy":
+        if not isinstance(row.get("repo"),str) or not isinstance(signature(category,row),str): return False
+        return bool(verified_repo(row))
+    manifest="manifest.json" if category=="login" else "product-manifest.json"
+    digest=signature(category,row)
+    return row.get("manifest")==manifest and isinstance(digest,str) and bool(re.fullmatch("[a-f0-9]{64}",digest))
+
+def receipt(category,row):
+    return LIB/category/row["id"]/"import.json"
+
+def load_install(category,row):
+    try:
+        revision=signature(category,row)
+        pattern="[0-9a-f]{40}" if category=="omarchy" else "[0-9a-f]{64}"
+        if not isinstance(revision,str) or not re.fullmatch(pattern,revision): return None
+        data=json.loads(read(receipt(category,row),8192))
+        if data.get("revision")!=revision: return None
+        spec=data["spec"]
+        if not isinstance(spec,dict) or spec.get("kind")!=compatible(category,row): return None
+        if category=="login" and spec.get("loginPicture"):
+            paper=receipt(category,row).parent/"background.jpg"
+            if not paper.is_file() or paper.is_symlink() or spec["loginPicture"]!=paper.as_uri():return None
+        return spec
+    except (Problem,ValueError,TypeError,KeyError,OSError,AttributeError):
+        return None
+
+# Display only catalog metadata. Neither tags nor image locations become code.
+HOSTS = {"topbarGlyph":"Bar widget", "desktopWidget":"Desktop widget",
+         "framePopout":"Frame popout", "bar-widget":"Bar widget",
+         "desktop-widget":"Desktop widget", "frame-popout":"Frame popout",
+         "ai":"AI", "vpn":"VPN", "quickshell":"Quickshell", "hyprland":"Hyprland"}
+
+def categories(row):
+    result={}
+    for values in ([row.get("category")],row.get("hosts"),row.get("tags")):
+        if not isinstance(values,list): continue
+        for value in values[:24]:
+            if not isinstance(value,str): continue
+            value=line(value,50)
+            if not value or "<" in value or ">" in value: continue
+            label=HOSTS.get(value,value.replace("-"," ").replace("_"," "))
+            label=label[:1].upper()+label[1:]
+            result.setdefault(label.casefold(),label)
+    return list(result.values())[:24] or ["Other"]
+
+# Only the adapter allowlist determines installability. Keywords are for
+# browsing, including designs for which Luma has no native widget yet.
+SECTIONS = {"login":"Login screens", "clock":"Clocks", "analog":"Clocks",
+            "media":"Music & audio", "spectrum":"Music & audio",
+            "system":"System & devices", "calendar":"Calendars",
+            "image":"Styles", "battery":"System & devices",
+            "screen":"Productivity", "controls":"Music & audio"}
+SECTION_WORDS = {
+    "Login screens": "login screen|lock screen|lockscreen|greeter|sddm|hyprlock",
+    "Clocks": "clocks?|world time|beat time|time ?zones?|timepiece|day time|time and date|date and time|alarms?",
+    "Styles": "styles?|styling|themes?|theming|wallpapers?|backgrounds?|aesthetics?|appearance|icons?|fonts?|"
+              "decorations?|customization|personalization|glass|blur|colou?rs?|palettes?|animations?|cursors?|photo frames?",
+    "Music & audio": "music|audio|spectrum|media|sound|volume|visuali[sz]ers?|equalizers?|"
+                     "spotify|cava|mpris|player|radio|lyrics|podcasts?|microphone",
+    "System & devices": "sysmon|sys monitor|system (?:stats|monitors?|usage|info|resources|metrics)|"
+                       "resources?|performance|hardware|cpu|gpu|ram|memory|disk|battery|sensors?|bandwidth|temperature",
+    "Calendars": "calendars?|agenda|date|events?",
+    "Weather": "weather|forecast|meteo|precipitation|sunrise|sunset",
+    "Taskbar": "taskbars?|topbar|top bar|status bar|bar widgets?|bars|waybar|docks?|system tray|workspaces?|panels?",
+    "Productivity": "productivity|tasks?|to do|todos?|notes?|pomodoro|timers?|reminders?|countdown|focus|"
+                    "habits?|planning|schedule|checklists?|screen time|education|finance",
+    "Tools": "tools?|utilit(?:y|ies)|development|developer|network|wi ?fi|bluetooth|vpn|launchers?|clipboard|"
+             "calculator|settings|controls?|search|keyboard|ai|terminal|power|shortcuts?|security|menus?|services|github",
+    "Games": "games?|gaming|puzzles?|arcade|chess|tetris|steam",
+}
+SECTION_PATTERNS = [(name,re.compile(r"\b(?:"+words+r")\b")) for name,words in SECTION_WORDS.items()]
+
+def section(item):
+    if item["kind"] in SECTIONS: return SECTIONS[item["kind"]]
+    # Prefer the title to generic categories, then the publisher's tags.
+    tags=[value for value in item["tags"] if value.casefold() not in ("bar widget","bar widgets","bars","panels")]
+    for index,field in enumerate((item["name"]," ".join(tags),item["id"].rsplit(".",1)[-1])):
+        # Catalogs often describe a clock with a brand name and a generic
+        # widget tag. Avoid literal "clock" matches in CPU and GPU statistics.
+        if index==1:
+            intro=(item.get("description") or item.get("summary") or "")[:130].casefold()
+            if re.search(r"^(?:(?:a|the|an) )?(?:(?:world|bar|desktop|analog|digital|wallpaper|rainmeter|local|floating|minimal|customizable) ){0,3}clock\b",intro):
+                return "Clocks"
+            if re.match(r"^(?:a |an |the )?(?:stopwatch|time tracker|pomodoro|countdown|tracks how long)\b",intro):
+                return "Productivity"
+        text=re.sub(r"[^a-z0-9]+"," ",re.sub(r"([a-z])([A-Z])",r"\1 \2",field).casefold()).strip()
+        if text in ("time","day and time","local time","current time"): return "Clocks"
+        for name,pattern in SECTION_PATTERNS:
+            if pattern.search(text): return name
+    if any(value.casefold()=="system" for value in tags): return "System & devices"
+    return "Taskbar" if len(tags)!=len(item["tags"]) else "Other"
+
+def preview_entry(category,row):
+    # Ryostore screenshots are product assets covered by the manifest hash.
+    # Omarchy serves its own optimized screenshots, independent of plugin URLs.
+    if category=="omarchy":
+        filenames=[row.get("previewVideo"),row.get("previewImage"),row.get("previewThumbnail")]
+        prefix="assets/img/plugins/"
+    else:
+        filenames=[row.get("previewVideo"),row.get("preview")]
+        if isinstance(row.get("screenshots"),list):
+            filenames+=row["screenshots"][:8]
+        prefix="assets/"
+        name="manifest.json" if category=="login" else "product-manifest.json"
+        sha=row.get("manifestSha256")
+        if row.get("manifest")!=name or not isinstance(sha,str) or not re.fullmatch("[a-f0-9]{64}",sha):
+            return None
+    for path in filenames:
+        if not isinstance(path,str) or not path.startswith(prefix): continue
+        filename=path[len(prefix):]
+        if IMAGE.fullmatch(filename) and ".." not in filename:
+            return [filename,line(signature(category,row) or row.get("version"),80)]
+    return None
+
+def preview_file(category,key,entry):
+    digest=hashlib.sha256(json.dumps([key,*entry]).encode()).hexdigest()
+    return CACHE/"previews"/category/(digest+".jpg")
+
+def cached_image(path,limit=4*MB):
+    try:
+        return path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= limit
+    except OSError:
+        return False
+
+def preview_index(category,rows):
+    # A viewport may request several images. Keep a small index so each worker
+    # need not decode the full catalog (currently ~16 MB) or refresh it.
+    return {key:item for key,row in rows.items() if (item:=preview_entry(category,row))}
+
+def preview_bytes(raw):
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise Problem("Install python-pillow to view store previews.") from exc
+    try:
+        # Always re-encode one bounded frame. Never hand remote markup, GIF
+        # animations or image metadata to the shell's image loaders.
+        with Image.open(io.BytesIO(raw),formats=("PNG","JPEG","WEBP","GIF")) as image:
+            if max(image.size)>8192 or image.width*image.height>16000000:
+                raise ValueError
+            animated=bool(getattr(image,"is_animated",False))
+            image.thumbnail((1440,1080))
+            art=image.convert("RGBA")
+            canvas=Image.new("RGB",art.size,"#141b2e")
+            canvas.paste(art,mask=art.getchannel("A"))
+            output=io.BytesIO()
+            canvas.save(output,"JPEG",quality=90)
+            return output.getvalue(),animated
+    except Exception as exc:
+        raise Problem("This preview is unreadable or too large.") from exc
+
+class MotionBuffer(io.BytesIO):
+    def write(self,chunk):
+        if self.tell()+len(chunk)>16*MB:
+            raise Problem("Animated preview exceeds the cache size limit.")
+        return super().write(chunk)
+
+def motion_bytes(raw):
+    """Normalize the publisher animation only when the detail view asks for it."""
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise Problem("Install python-pillow to play animated previews.") from exc
+    try:
+        with Image.open(io.BytesIO(raw),formats=("GIF","WEBP","PNG","JPEG")) as image:
+            if max(image.size)>4096 or image.width*image.height>4000000:
+                raise Problem("Animated preview dimensions are too large.")
+            # APNG may have an extra, non-animated cover. Seek sequentially
+            # instead of scanning every frame of an untrusted file up front.
+            first=int(bool(getattr(image,"default_image",False)))
+            frames=[]
+            timings=[]
+            decoded=rendered=0
+            size=image.size
+            for number in range(first,first+361):
+                try:
+                    image.seek(number)
+                except EOFError:
+                    break
+                decoded+=image.width*image.height
+                if image.size!=size or decoded>160000000 or len(frames)>=360:
+                    raise Problem("Animated preview exceeds the decoding limit.")
+                frame=image.convert("RGBA")
+                frame.thumbnail((640,400))
+                rendered+=frame.width*frame.height
+                # WebP timings become available after decoding the current frame.
+                delay=max(10,round(float(image.info.get("duration") or 100)/10)*10)
+                timings.append(delay)
+                if rendered>32000000 or sum(timings)>60000:
+                    raise Problem("Animated preview is too large or too long.")
+                canvas=Image.new("RGB",frame.size,"#141b2e")
+                canvas.paste(frame,mask=frame.getchannel("A"))
+                frames.append(canvas.quantize(colors=256))
+            if len(frames)<2:
+                return b""
+            output=MotionBuffer()
+            frames[0].save(output,"GIF",save_all=True,append_images=frames[1:],
+                           duration=timings,loop=0,optimize=False)
+            return output.getvalue()
+    except Problem:
+        raise
+    except Exception as exc:
+        raise Problem("The animated preview could not be decoded.") from exc
+
+def has_motion(poster):
+    return (cached_image(poster.with_suffix(".gif"),16*MB)
+            or cached_image(poster.with_suffix(".anim"),12*MB))
+
+def tidy_previews(folder,keep):
+    # Bound each source independently. Limit eviction to our own filenames.
+    try:
+        if folder.is_symlink() or folder.parent.is_symlink(): return
+        files=[]
+        for path in folder.iterdir():
+            if path==keep or not re.fullmatch(r"[a-f0-9]{64}\.(?:jpg|gif|anim)",path.name) or path.is_symlink():
+                continue
+            st=path.stat()
+            files.append((st.st_mtime,st.st_size,path))
+        total=sum(size for _,size,_ in files)+keep.stat().st_size
+        if total>128*MB:
+            for _,size,path in sorted(files):
+                if total<=112*MB: break
+                path.unlink(missing_ok=True)
+                total-=size
+    except OSError:
+        pass # A concurrent worker may already have pruned this entry.
+
+def video_frames(blob,filename,motion):
+    """Downsample a verified publisher file before the shell sees a frame."""
+    # Keep the input seekable for MP4s, force the container type, and allow
+    # only a private descriptor. No playlists, linked files or network reads.
+    kind="mov" if filename.lower().endswith(".mp4") else "matroska"
+    command=["/usr/bin/ffmpeg","-v","error","-nostdin","-threads","2","-filter_threads","1",
+             "-protocol_whitelist","fd","-f",kind,"-fd","0","-i","fd:","-map","0:v:0","-an","-sn"]
+    if motion:
+        command+=["-vf","fps=10,scale=576:324:force_original_aspect_ratio=decrease",
+                  "-frames:v","150","-fs",str(15*MB),"-loop","0","-f","gif","pipe:1"]
+    else:
+        command+=["-vf","scale=1440:900:force_original_aspect_ratio=decrease",
+                  "-frames:v","1","-q:v","3","-f","image2pipe","-vcodec","mjpeg","pipe:1"]
+    try:
+        with tempfile.TemporaryFile() as source:
+            source.write(blob)
+            source.seek(0)
+            result=subprocess.run(command,stdin=source,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=22)
+    except (OSError,subprocess.TimeoutExpired) as exc:
+        raise Problem("FFmpeg could not load this video preview.") from exc
+    if result.returncode or not 0<len(result.stdout)<=16*MB:
+        raise Problem("Video preview unavailable.")
+    return result.stdout
+
+def preview(category,key,motion=False):
+    index=CACHE/"previews"/(category+".json")
+    try:
+        entry=json.loads(read(index,8*MB)).get(key)
+    except (Problem,OSError,ValueError,AttributeError):
+        rows,_=catalog(category,include_all=True)
+        entry=preview_entry(category,rows[key]) if key in rows else None
+    if not (isinstance(entry,list) and len(entry)==2 and all(isinstance(s,str) for s in entry)
+            and IMAGE.fullmatch(entry[0]) and ".." not in entry[0] and len(entry[1])<=80):
+        raise Problem("The publisher did not supply a preview.")
+    filename,revision=entry
+    target=preview_file(category,key,entry)
+    if target.parent.is_symlink() or target.parent.parent.is_symlink():
+        raise Problem("The preview cache is unavailable.")
+    # Only a generated JPEG or GIF can leave the helper. Retain verified
+    # animated input privately for on-demand conversion without another fetch.
+    source=target.with_suffix(".anim")
+    animated=target.with_suffix(".gif")
+    if motion and cached_image(animated,16*MB):
+        return dict(ok=True,id=key,motion=animated.as_uri())
+    if motion or not cached_image(target):
+        if cached_image(source,12*MB):
+            blob=read(source,12*MB)
+        elif category=="omarchy":
+            blob=download(OM_PREVIEWS+filename,12*MB)
+        else:
+            manifest="manifest.json" if category=="login" else "product-manifest.json"
+            if not re.fullmatch("[a-f0-9]{64}",revision):
+                raise Problem("Refresh the catalog to verify the preview.")
+            _,files,fetch=ryofiles(category,dict(id=key,manifest=manifest,manifestSha256=revision))
+            name="assets/"+filename
+            if name not in files: raise Problem("The preview is missing from this product.")
+            blob=fetch(name,12*MB)
+        video=filename.lower().endswith((".mp4",".webm"))
+        if motion:
+            movie=video_frames(blob,filename,True) if video else motion_bytes(blob)
+            if not movie: return dict(ok=True,id=key,motion="")
+            atomic(animated,movie)
+            source.unlink(missing_ok=True)
+            tidy_previews(animated.parent,animated)
+            return dict(ok=True,id=key,motion=animated.as_uri())
+        poster,moving=preview_bytes(video_frames(blob,filename,False) if video else blob)
+        moving=moving or video
+        if moving and not cached_image(animated,16*MB):
+            atomic(source,blob)
+        atomic(target,poster)
+        tidy_previews(target.parent,target)
+    result=dict(ok=True,id=key,preview=target.as_uri())
+    if has_motion(target) or filename.lower().endswith((".gif",".mp4",".webm")):
+        result["motion"]=True
+    return result
+
+def listing(category,rows):
+    index=preview_index(category,rows)
+    try:
+        atomic(CACHE/"previews"/(category+".json"),json.dumps(index).encode())
+    except OSError:
+        pass # A read-only cache should not prevent browsing.
+    result=[]
+    for key,row in rows.items():
+        kind=compatible(category,row)
+        cached=load_install(category,row) if kind else None
+        preview=""
+        moving=False
+        if key in index:
+            path=preview_file(category,key,index[key])
+            if cached_image(path): preview=path.as_uri()
+            moving=index[key][0].lower().endswith((".gif",".mp4",".webm")) or bool(preview and has_motion(path))
+        elif cached: preview=cached.get("loginPicture","")
+        result.append(dict(id=key, name=line(row.get("name"),70) or key,
+            desktopWidget=desktop_widget(category,row,kind),
+            summary=description(category,key,row) if kind else line(row.get("summary") or row.get("description")),
+            author=line(str(row.get("author") or "").split("<",1)[0],80),version=line(row.get("version"),30),
+            source="Omarchy" if category=="omarchy" else "Ryostore", kind=kind,
+            tags=categories(row),description=line(row.get("description") or row.get("summary"),1300),
+            accent=color(row.get("accent")),installed=bool(cached),hasPreview=bool(preview or key in index),
+            preview=preview,motion=moving))
+        if kind and kind!="login": result[-1]["widget"]=widget_spec(category,row,kind)
+    result.sort(key=lambda item:(not item["kind"],not item["installed"],item["name"].casefold()))
+    return result
+
+def browse_all(force):
+    from concurrent.futures import ThreadPoolExecutor
+    from itertools import zip_longest
+
+    # Catalogs and preview indexes stay independent. A failed refresh of one
+    # feed must not discard the others, or cause a preview to use the wrong ID.
+    groups={name:[] for name in (*SECTION_WORDS,"Other")}
+    failed=stale=False
+    with ThreadPoolExecutor(max_workers=len(KINDS)) as pool:
+        feeds={provider:pool.submit(catalog,provider,force,include_all=True) for provider in KINDS}
+        for provider,future in feeds.items():
+            try:
+                rows,message=future.result()
+                # Filter before building the thumbnail index. Metadata from
+                # unrelated panels and services never enters the UI or search.
+                entries=listing(provider,{key:row for key,row in rows.items() if installable(provider,row)})
+            except (Problem,OSError,KeyError,ValueError,TypeError,AttributeError,IndexError,RecursionError):
+                failed=True
+                continue
+            stale |= bool(message)
+            for item in entries:
+                name=section(item)
+                item.update(provider=provider,section=name)
+                groups[name].append(item)
+
+    # parse() already de-duplicates IDs within their own registry. Different
+    # registries may legitimately share an ID or a display name.
+    def rank(item):
+        return (not item["kind"],not item["installed"],not item["hasPreview"],
+                item["name"].casefold(),item["id"])
+    for group in groups.values(): group.sort(key=rank)
+    items=[]
+    for batch in zip_longest(*groups.values()):
+        row=[item for item in batch if item]
+        items.extend(sorted(row,key=lambda item:not item["kind"]))
+    if not items:
+        raise Problem("Cannot load the store. Check your connection and try Refresh.")
+    message="Some items are unavailable. Try Refresh." if failed else ""
+    if stale: message=("Showing saved items. "+message).strip()
+    return dict(items=items,message=message)
+
+def still(blob,video):
+    # Decode only a still into a new, bounded JPEG under the logged-in user.
+    # A seekable descriptor also supports MP4 indexes at the end of a movie.
+    # Only this descriptor is available as input, without file or URL access.
+    if video:
+        command=["/usr/bin/ffmpeg","-v","error","-nostdin","-threads","2",
+            "-protocol_whitelist","fd","-f","mov","-fd","0","-i","fd:","-map","0:v:0",
+            "-frames:v","1","-an","-sn","-vf","scale=1920:1080:force_original_aspect_ratio=decrease",
+            "-q:v","3","-f","image2pipe","-vcodec","mjpeg","pipe:1"]
+        try:
+            with tempfile.TemporaryFile() as video_input:
+                video_input.write(blob)
+                video_input.seek(0)
+                process=subprocess.run(command,stdin=video_input,capture_output=True,timeout=12)
+        except (OSError,subprocess.TimeoutExpired) as e:
+            raise Problem("Install FFmpeg to import this animated wallpaper as a still.") from e
+        if process.returncode or not 0 < len(process.stdout)<12*MB:
+            raise Problem("The wallpaper video cannot be converted to a still.")
+        blob=process.stdout
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(blob),formats=("PNG","JPEG","WEBP")) as image:
+            if image.width*image.height>32000000: raise ValueError
+            image.thumbnail((2560,1600))
+            output=io.BytesIO()
+            image.convert("RGB").save(output,"JPEG",quality=92)
+            return output.getvalue()
+    except ImportError as exc:
+        raise Problem("Install python-pillow to import wallpaper images.") from exc
+    except Exception as exc:
+        raise Problem("This store wallpaper is unreadable or too large.") from exc
+
+def ryofiles(category,row):
+    key=row["id"]
+    base=BASE+KINDS[category]+"/"+key+"/"
+    name="manifest.json" if category=="login" else "product-manifest.json"
+    if row.get("manifest")!=name: raise Problem("Unknown product format.")
+    data=download(base+name,512*1024,row.get("manifestSha256") or "")
+    m=json.loads(data)
+    if m.get("id")!=key or m.get("category")!=KINDS[category] or m.get("schema")!=1:
+        raise Problem("The product does not match the catalog.")
+    entries={part["source"]:part for part in m["files"] if isinstance(part,dict)}
+    def fetch(filename,limit):
+        item=entries[filename]
+        if not 0 < item["size"] <= limit: raise Problem("This asset exceeds the download limit.")
+        return download(base+quote(filename),limit,item.get("sha256") or "")
+    return data, entries, fetch
+
+def widget_spec(category,row,kind):
+    key=row["id"]
+    spec=dict(kind=kind, color=color(row.get("accent")),style=0,scale=100)
+    if category=="ryoku" and key.startswith("nothing-"):
+        spec.update(design="nothing",color="#ff4946",style=1)
+    if category=="omarchy":
+        style,scale,accent=FINISH[key]
+        spec.update(style=style,scale=scale,color=accent)
+        if key=="pennyfx.spectrum": spec["design"]="mirrored"
+    return spec
+
+def widget(category,row,kind):
+    key=row["id"]
+    if category=="omarchy":
+        url=verified_repo(row)
+        if not url: raise Problem("The widget has no verified GitHub revision.")
+        data=download(url,768*1024)
+    else:
+        _, entries, fetch=ryofiles(category,row)
+        data=fetch("manifest.json",512*1024)
+    config=json.loads(data)
+    if config.get("id")!=key: raise Problem("The widget ID does not match its listing.")
+    if category=="omarchy" and config.get("schemaVersion")!=1: raise Problem("Unsupported widget format.")
+    if category=="ryoku" and not desktop_host(config): raise Problem("Not a desktop widget.")
+    return widget_spec(category,row,kind),data
+
+def login(row):
+    data,entries,fetch=ryofiles("login",row)
+    key=row["id"]
+    spec=dict(kind="login",loginFollow=False,loginAccent=color(row.get("accent")),
+              loginSurface=color(row.get("surface"),"#141b2e"),loginStyle=0,
+              loginPicture="",loginDim=23,loginLayout=0)
+    if key.startswith("nothing"):spec.update(loginStyle=1,loginDim=48)
+    elif key.startswith("material"):spec.update(loginLayout=1,loginStyle=2)
+    elif key.startswith("pixel-"):spec.update(loginLayout=2,loginDim=18)
+    # Alternative artwork paths from verified packages. Skip screenshots of
+    # login controls, avatars, scripts and executables even when no image fits.
+    extra={"minecraft":"background.png","windows-7":"background.png",
+           "terraria":"ter1.png","genshin":"day.mp4","osu":"background/A Glow.jpg",
+           "osumania":"background/A Glow.jpg"}
+    choices=["content/bg."+ext for ext in ("jpg","jpeg","png","webp","mp4")]
+    if key in extra:choices.append("content/"+extra[key])
+    for filename in choices:
+        if filename not in entries:continue
+        image=still(fetch(filename,48*MB),filename.endswith(".mp4"))
+        target=receipt("login",row).parent/"background.jpg"
+        atomic(target,image)
+        spec["loginPicture"]=target.as_uri()
+        break
+    return spec,data
+
+def install(category,row):
+    kind=compatible(category,row)
+    if not kind: raise Problem("This item needs its original shell.")
+    saved=load_install(category,row)
+    if saved:return saved
+    spec,data=login(row) if kind=="login" else widget(category,row,kind)
+    file=receipt(category,row)
+    atomic(file.parent/"manifest.json",data)
+    atomic(file,json.dumps(dict(spec=spec,revision=signature(category,row))).encode())
+    return spec
+
+def run(args):
+    if len(args)!=3: raise Problem("Invalid store request.")
+    action,category,param=args
+    if category=="all" and action=="browse" and param in ("refresh","cached"):
+        return browse_all(param=="refresh")
+    if category not in KINDS: raise Problem("Invalid store request.")
+    if action=="browse" and param in ("refresh","cached"):
+        rows,msg=catalog(category,param=="refresh")
+        return dict(items=listing(category,rows),message=msg)
+    if action in ("preview","motion") and valid(param):
+        return preview(category,param,motion=action=="motion")
+    if action=="install" and valid(param):
+        rows,_=catalog(category)
+        if param not in rows: raise Problem("Refresh the catalog first.")
+        spec=install(category,rows[param])
+        return dict(spec=spec,message="Login style imported." if category=="login" else "Widget added.")
+    raise Problem("Invalid store operation.")
+
+if __name__=="__main__":
+    os.umask(0o077)
+    try:
+        print(json.dumps(run(sys.argv[1:]),ensure_ascii=False))
+    except Problem as e:
+        print(json.dumps(dict(ok=False,error=str(e),message=str(e))))
+        sys.exit(1)
+    except (OSError,KeyError,ValueError,AttributeError,IndexError,TypeError):
+        message="Unsupported store response or local write error. Refresh and retry."
+        print(json.dumps(dict(ok=False,error=message,message=message)))
+        sys.exit(1)

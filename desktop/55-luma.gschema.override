@@ -1,0 +1,2 @@
+[org.gnome.desktop.wm.preferences:Luma]
+button-layout='appmenu:minimize,maximize,close'

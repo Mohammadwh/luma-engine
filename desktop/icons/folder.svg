@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="112" viewBox="0 0 128 112">
+  <defs>
+    <linearGradient id="tab" x2="0" y2="1">
+      <stop stop-color="#cb9bff"/><stop offset=".10" stop-color="#9563d5"/>
+      <stop offset=".27" stop-color="#694196"/><stop offset=".72" stop-color="#444084"/>
+    </linearGradient>
+    <linearGradient id="front" x2="0" y2="1">
+      <stop stop-color="#efd9ff"/><stop offset=".048" stop-color="#c397ff"/>
+      <stop offset=".21" stop-color="#ac7df4"/><stop offset=".8" stop-color="#885bd5"/>
+      <stop offset=".96" stop-color="#a876f5"/><stop offset="1" stop-color="#d49dff"/>
+    </linearGradient>
+    <linearGradient id="bevel" x2=".85" y2="1">
+      <stop stop-color="#f6dbff"/><stop offset=".5" stop-color="#c797fb"/><stop offset="1" stop-color="#9f6ad6"/>
+    </linearGradient>
+    <linearGradient id="shine" x1=".1" y1="0" x2=".85" y2="1">
+      <stop stop-color="#ffebff" stop-opacity=".18"/><stop offset=".74" stop-color="#cc98ff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".62" y1=".55" x2="1" y2="1">
+      <stop stop-color="#512691" stop-opacity=".42"/><stop offset="1" stop-color="#5d318f" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path d="M6 34V16Q6 5 17 5H37Q43 5 47 10L54 17Q57 19 62 19H110Q121 19 121 30V88Q121 98 109 98H16Q6 98 6 87Z" fill="url(#tab)" stroke="#d8bcfc" stroke-width="1.6"/>
+  <path d="M7 24H46Q51 24 57 20H112Q120 20 120 30V81H7Z" fill="#efc9ff" opacity=".62"/>
+  <path d="M2 35Q2 25 12 25H44Q50 25 54 22Q57 20 62 20H114Q126 20 126 32V97Q126 107 116 107H13Q2 107 2 97Z" fill="url(#front)" stroke="url(#bevel)" stroke-width="1.8"/>
+  <path d="M3 36Q3 26 13 26H45Q50 26 57 22H114Q123 22 124 29L37 105H13Q3 105 3 96Z" fill="url(#shine)"/>
+  <path d="M124 30L37 105H115Q124 105 124 96Z" fill="url(#fold)"/>
+  <path d="M3 35Q3 26 13 26H45Q51 26 54 23Q58 21 63 21H115Q124 21 125 29" stroke="#fceaff" stroke-opacity=".79" stroke-width="1.6" fill="none"/>
+</svg>

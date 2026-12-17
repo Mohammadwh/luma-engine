@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Luma Files
+GenericName=File Manager
+Exec=luma-desktop --files %U
+TryExec=luma-desktop
+MimeType=inode/directory;
+NoDisplay=true
+Terminal=false
+Icon=system-file-manager
+StartupWMClass=luma-files
+Categories=System;FileTools;FileManager;

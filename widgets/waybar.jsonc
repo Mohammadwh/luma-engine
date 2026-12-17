@@ -1,0 +1,9 @@
+{
+  "modules-right": ["custom/luma"],
+  "custom/luma": {
+    "exec": "luma --waybar",
+    "return-type": "json",
+    "restart-interval": 5,
+    "escape": true
+  }
+}

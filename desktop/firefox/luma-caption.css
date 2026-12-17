@@ -1,0 +1,86 @@
+/* Luma Eclipse · Firefox Linux chrome only. Keep Firefox's layout, drag
+   behaviour and accessible control targets. GTK does not paint these icons. */
+@-moz-document url("chrome://browser/content/browser.xhtml") {
+  .titlebar-buttonbox-container, .titlebar-buttonbox {
+    margin: 0 !important;
+    padding: 0 !important;
+    align-items: stretch !important;
+    gap: 0 !important;
+  }
+  .titlebar-buttonbox .titlebar-button {
+    appearance: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    min-width: 46px !important;
+    width: 46px !important;
+    border: none !important;
+    border-radius: 0 !important;
+    align-self: stretch !important;
+    align-items: stretch !important;
+    justify-content: center !important;
+    background: transparent !important;
+    -moz-window-dragging: no-drag !important;
+  }
+  .titlebar-buttonbox .titlebar-button > .toolbarbutton-icon {
+    width: 46px !important;
+    height: 40px !important;
+    max-height: 100% !important;
+    align-self: stretch !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: transparent center no-repeat !important;
+    transition: none !important;
+    list-style-image: none !important;
+  }
+  .titlebar-buttonbox .titlebar-min > .toolbarbutton-icon {
+    background-image: linear-gradient(currentColor, currentColor) !important;
+    background-size: 12px 1px !important;
+  }
+  .titlebar-buttonbox .titlebar-max > .toolbarbutton-icon {
+    background-image:
+      linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor),
+      linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor) !important;
+    background-size: 12px 1px, 12px 1px, 1px 12px, 1px 12px !important;
+    background-position: center calc(50% - 5.5px), center calc(50% + 5.5px),
+                         calc(50% - 5.5px) center, calc(50% + 5.5px) center !important;
+    background-repeat: no-repeat !important;
+  }
+  .titlebar-buttonbox .titlebar-restore > .toolbarbutton-icon {
+    background-image:
+      linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor),
+      linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor),
+      linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor),
+      linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor) !important;
+    background-size: 9px 1px, 9px 1px, 1px 9px, 1px 9px, 9px 1px, 1px 9px, 1px 3px, 3px 1px !important;
+    background-position:
+      calc(50% - 1.5px) calc(50% - 2.5px), calc(50% - 1.5px) calc(50% + 5.5px),
+      calc(50% - 5.5px) calc(50% + 1.5px), calc(50% + 2.5px) calc(50% + 1.5px),
+      calc(50% + 1.5px) calc(50% - 5.5px), calc(50% + 5.5px) calc(50% - 1.5px),
+      calc(50% - 2.5px) calc(50% - 4.5px), calc(50% + 4.5px) calc(50% + 2.5px) !important;
+    background-repeat: no-repeat !important;
+  }
+  .titlebar-buttonbox .titlebar-close > .toolbarbutton-icon {
+    background-image: linear-gradient(45deg, transparent 45%, currentColor 47% 53%, transparent 55%),
+                      linear-gradient(-45deg, transparent 45%, currentColor 47% 53%, transparent 55%) !important;
+    background-size: 12px 12px !important;
+    background-repeat: no-repeat !important;
+  }
+  .titlebar-buttonbox .titlebar-button:hover > .toolbarbutton-icon {
+    background-color: color-mix(in srgb, currentColor 12%, transparent) !important;
+  }
+  :root .titlebar-buttonbox .titlebar-button.titlebar-close:is(:hover, :active),
+  :root .titlebar-buttonbox .titlebar-button.titlebar-close:is(:hover, :active) > .toolbarbutton-icon,
+  :root .titlebar-buttonbox .titlebar-button.titlebar-close > .toolbarbutton-icon:hover {
+    background-color: #c42b1c !important;
+    color: white !important;
+  }
+  .titlebar-buttonbox .titlebar-close:active > .toolbarbutton-icon {
+    background-color: #a2251a !important;
+  }
+  :root[sizemode="normal"] .titlebar-buttonbox .titlebar-close > .toolbarbutton-icon {
+    border-start-end-radius: env(-moz-gtk-csd-titlebar-radius, 8px) !important;
+  }
+}

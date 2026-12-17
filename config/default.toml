@@ -1,0 +1,10 @@
+version = 1
+layout = "floating"
+gap = 12
+radius = 14
+accent = "#276EF1"
+animations = true
+duration = 220
+panel = true
+dock = true
+widget = "workspaces"

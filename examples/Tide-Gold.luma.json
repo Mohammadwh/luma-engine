@@ -1,0 +1,25 @@
+{
+  "format": "luma-appearance",
+  "name": "Tide Gold",
+  "options": {
+    "accent": "#008fb1",
+    "barColor": "",
+    "barHeight": 58,
+    "barTop": true,
+    "baseColor": "",
+    "captionLeft": true,
+    "captionStyle": 2,
+    "desktopColor": "#13283b",
+    "dim": 0,
+    "filesCheckboxes": true,
+    "filesRowHeight": 47,
+    "folderColor": "#ffb659",
+    "gradientColor": "#234452",
+    "gradientDirection": 0,
+    "palette": 5,
+    "panelColor": "",
+    "taskbarLeft": true,
+    "wallpaperMode": 2
+  },
+  "version": 1
+}

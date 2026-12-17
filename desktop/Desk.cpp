@@ -1,0 +1,696 @@
+#include "Desk.h"
+#include "Tray.h"
+#include <QSocketNotifier>
+#include <QDir>
+#include <QtEndian>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QGuiApplication>
+#include <QClipboard>
+#include <QCursor>
+#include <QDateTime>
+#include <QDebug>
+#include <QProcess>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include <cstring>
+#include <algorithm>
+#include <utility>
+
+namespace {
+QString taskbarSettings() {
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/luma/taskbar.ini";
+}
+} // namespace
+
+Desk::Desk(bool shell) {
+    auto server = qgetenv("LUMA_CONTROL");
+    sockaddr_un remote{};
+    remote.sun_family = AF_UNIX;
+    if (!server.isEmpty() && server.size() < qsizetype(sizeof(remote.sun_path))) {
+        channel = ::socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        std::memcpy(remote.sun_path, server.constData(), size_t(server.size()));
+        if (channel >= 0 && shell) {
+            sockaddr_un local{};
+            local.sun_family = AF_UNIX;
+            auto name = server + "." + QByteArray::number(QCoreApplication::applicationPid());
+            if (name.size() < qsizetype(sizeof(local.sun_path))) {
+                std::memcpy(local.sun_path, name.constData(), size_t(name.size()));
+                if (::bind(channel, reinterpret_cast<sockaddr *>(&local), sizeof(local)) == 0)
+                    address = name;
+            }
+        }
+        if (channel >= 0 &&
+            ::connect(channel, reinterpret_cast<sockaddr *>(&remote), sizeof(remote)) != 0) {
+            ::close(channel);
+            channel = -1;
+        }
+    }
+    if (!shell)
+        return;
+    previewLeave.setInterval(310);
+    previewLeave.setSingleShot(true);
+    connect(&previewLeave, &QTimer::timeout, this, [this] {
+        if (panel == "preview" && !overPin && !overPreview)
+            toggle("preview");
+    });
+    catalog = std::make_unique<AppCatalog>();
+    const QSettings prefs(taskbarSettings(), QSettings::IniFormat);
+    pinned = prefs.value("pins", QStringList{"files", "browser", "terminal", "code", "photos", "settings"})
+                 .toStringList();
+    pinned.removeDuplicates();
+    separate = prefs.value("splitApps").toStringList();
+    separate.removeDuplicates();
+    readTasks(QByteArrayLiteral("T"));
+    if (channel >= 0 && !address.isEmpty()) {
+        auto *notifier = new QSocketNotifier(channel, QSocketNotifier::Read, this);
+        connect(notifier, &QSocketNotifier::activated, this, [this] {
+            char msg[98304]; // A 240 x 135 RGB screenshot preview fits in one datagram.
+            ssize_t count;
+            while ((count = ::recv(channel, msg, sizeof(msg), 0)) > 0) {
+                if (count == 5 && msg[0] == 'n') {
+                    if (qFromBigEndian<quint32>(msg + 1) == noticeTicket && !pendingTargets.isEmpty())
+                        activateTrayItem();
+                    continue;
+                }
+                if (count == 14 && msg[0] == 'M' && !powerPending) {
+                    maximized = msg[1] != 0;
+                    menuWindow = qFromBigEndian<quint32>(msg + 2);
+                    contextMenu("window", QPoint(qFromBigEndian<qint32>(msg + 6),
+                                                 qFromBigEndian<qint32>(msg + 10)));
+                    continue;
+                }
+                if (msg[0] == 'H') {
+                    const auto names = QString::fromUtf8(msg + 1, count - 1).split('\n', Qt::SkipEmptyParts);
+                    if (covered != names) {
+                        covered = names;
+                        emit barCoverageChanged();
+                    }
+                    continue;
+                }
+                if (msg[0] == 'T') {
+                    readTasks(QByteArray(msg, count));
+                    continue;
+                }
+                if (count == 6 && msg[0] == 'R') {
+                    const auto state = static_cast<quint8>(msg[1]);
+                    const auto seconds = qFromBigEndian<quint32>(msg + 2);
+                    if (state <= 3 && (state != recordState || seconds != recordSeconds)) {
+                        recordState = state;
+                        recordSeconds = seconds;
+                        emit recordingChanged();
+                    }
+                    continue;
+                }
+                if (msg[0] && ((count == 1 && std::strchr("FDEXZ", msg[0])) ||
+                               (count >= 9 && std::strchr("SCUP", msg[0])))) {
+                    // The picker has finished with the frozen frame. Let the
+                    // resulting toast appear even if we captured a shell menu.
+                    if ((msg[0] == 'C' || msg[0] == 'S' || msg[0] == 'U') &&
+                        !panel.isEmpty() && panel != "power" && !powerPending)
+                        toggle(panel);
+                    emit captureResult(QByteArray(msg, count));
+                    continue;
+                }
+                if (count == 1) {
+                    if (msg[0] == 'A')
+                        toggle("quick");
+                    else if (msg[0] == 'L')
+                        toggle("launcher");
+                    else if (msg[0] == 'B')
+                        toggle("tray");
+                    else if (msg[0] == 'N')
+                        toggle("notifications");
+                    else if (msg[0] == 'V')
+                        toggle("clipboard");
+                    else if (msg[0] == 'P')
+                        toggle("power");
+                    continue;
+                }
+                if ((count == 2 || count == 3) && msg[0] >= '1' && msg[0] <= '4' &&
+                    (msg[0] - '0' != number || msg[1] != visible)) {
+                    visible = msg[1];
+                    if (panel == "preview" && number != msg[0] - '0')
+                        toggle("preview");
+                    number = msg[0] - '0';
+                    emit workspaceChanged();
+                }
+                if (count == 3 && msg[0] >= '1' && msg[0] <= '4' && msg[2] != group) {
+                    group = msg[2];
+                    emit layoutChanged();
+                }
+            }
+        });
+        connect(&poll, &QTimer::timeout, this, [this] {
+            sendInputPreferences();
+            sendMessage("status");
+        });
+        poll.start(220);
+        sendMessage("status");
+    }
+    charge = catalog->battery();
+    connect(&power, &QTimer::timeout, this, [this] {
+        const int next = catalog->battery();
+        if (next != charge) {
+            charge = next;
+            emit batteryChanged();
+        }
+    });
+    power.start(60000);
+}
+Desk::~Desk() {
+    if (channel >= 0)
+        ::close(channel);
+    if (!address.isEmpty())
+        ::unlink(address.constData());
+}
+bool Desk::sendMessage(const QByteArray &text) {
+    return channel >= 0 &&
+           ::send(channel, text.constData(), size_t(text.size()), MSG_NOSIGNAL) == text.size();
+}
+void Desk::saveCapture(quint64 stamp) {
+    QByteArray packet(9, Qt::Uninitialized);
+    packet[0] = 'Q';
+    qToBigEndian(stamp, packet.data() + 1);
+    if (!sendMessage(packet))
+        emit captureResult(QByteArrayLiteral("X"));
+}
+void Desk::setInputPreferences(const QVariantMap &options) {
+    const auto bytes = QByteArray("K") + options.value("shortcutKeys").toString().toLatin1()
+        + (options.value("edgeSnap", true).toBool() ? '1' : '0')
+        + (options.value("focusFollowsMouse").toBool() ? '1' : '0')
+        + options.value("accent", "#733ed0").toString().mid(1,6).toLatin1();
+    pendingInput = bytes == inputPacket ? QByteArray() : bytes;
+    // Effects::parse validates this protocol as one unit. Send a new packet
+    // only when a compositor setting changes, and retry on a full socket.
+    QByteArray effects("J");
+    effects.append(char(2));
+    auto append = [&](const char *key, int fallback) {
+        const auto value = quint16(options.value(key, fallback).toInt());
+        effects.append(char(value >> 8));
+        effects.append(char(value & 255));
+    };
+    append("liquidGlass", 0); append("glassStrength", 65);
+    append("animations", 1); append("motionSpeed", 100);
+    append("windowOpen", 2); append("windowMinimize", 6);
+    append("windowClose", 2); append("windowSwitch", 1);
+    append("barEdge", 0); append("cursorMode", 0);
+    append("cursorDuration", 110); append("cursorStrength", 65);
+    append("altStyle", 0); append("altSize", 100);
+    append("altBackdrop", 0); append("altMotion", 170);
+    append("barHeight", 48); append("barAutoHide", 0);
+    append("glassFrost", 48); append("glassRim", 68);
+    append("barFinish", 0); append("radius", 9);
+    pendingEffects = effects == currentEffects ? QByteArray() : effects;
+    sendInputPreferences();
+}
+void Desk::sendInputPreferences() {
+    if (!pendingEffects.isEmpty() && sendMessage(pendingEffects)) {
+        currentEffects = pendingEffects;
+        pendingEffects.clear();
+    }
+    if (!pendingInput.isEmpty() && sendMessage(pendingInput)) {
+        inputPacket = pendingInput;
+        pendingInput.clear();
+    }
+}
+void Desk::switchLayout() { sendMessage("layout"); }
+void Desk::stopRecording() {
+    if (recordState == 1 || recordState == 3)
+        sendMessage("stop-recording");
+}
+void Desk::switchWorkspace(int n) {
+    if (n >= 1 && n <= 4)
+        sendMessage("d" + QByteArray::number(n));
+}
+void Desk::toggle(const QString &which) {
+    if (powerPending || (which != "launcher" && which != "quick" && which != "power" &&
+                         which != "tasks" && which != "calendar" && which != "clipboard" &&
+                         which != "context" && which != "preview" && which != "tray" &&
+                         which != "notifications"))
+        return;
+    choice.clear();
+    previewLeave.stop();
+    overPin = overPreview = false;
+    if (which != "tasks" && which != "preview")
+        selected.clear();
+    if (!powerMessage.isEmpty())
+        setPowerState(false);
+    panel = (panel == which) ? QString() : which;
+    if (panel.isEmpty())
+        selected.clear();
+    if (panel != "context")
+        menuWindow = 0;
+    if (catalog && panel == "clipboard")
+        sendMessage("history-open");
+    emit popupChanged();
+}
+void Desk::contextMenu(const QString &area, const QPoint &point) {
+    if (powerPending || !catalog || area.isEmpty())
+        return;
+    target = area;
+    anchor = point;
+    if (panel == "context")
+        emit popupChanged();
+    else
+        toggle("context");
+}
+
+void Desk::windowAction(const QString &id) {
+    if (panel != "context" || target != "window" || !menuWindow || powerPending)
+        return;
+    static const QHash<QString, char> actions{{"close", 'x'}, {"minimize", 'm'}, {"maximize", 'u'},
+                                               {"restore", 'd'}, {"left", 'l'}, {"right", 'r'}};
+    const char action = actions.value(id);
+    if (!action)
+        return;
+    QByteArray packet(6, Qt::Uninitialized);
+    packet[0] = 'M';
+    packet[1] = action;
+    qToBigEndian(menuWindow, packet.data() + 2);
+    toggle("context");
+    sendMessage(packet);
+}
+
+void Desk::openSettings(const QString &page) {
+    if (powerPending)
+        return;
+    // Open the requested page even when another Settings window is elsewhere.
+    QProcess settings;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.remove("QT_WAYLAND_SHELL_INTEGRATION");
+    env.insert("LUMA_SETTINGS_PAGE", page);
+    settings.setProcessEnvironment(env);
+    settings.setProgram(QCoreApplication::applicationFilePath());
+    settings.setArguments({"--settings"});
+    settings.setWorkingDirectory(QDir::homePath());
+    if (!settings.startDetached()) {
+        qWarning() << "Could not open Settings.";
+        return;
+    }
+    if (!panel.isEmpty())
+        toggle(panel);
+}
+
+void Desk::copyDateTime() {
+    if (panel != "context" || target != "clock")
+        return;
+    QGuiApplication::clipboard()->setText(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm"));
+    toggle("context");
+}
+
+void Desk::pasteHistory() {
+    if (!catalog || panel != "clipboard" || powerPending)
+        return;
+    toggle("clipboard");
+    // Hide the keyboard-exclusive overlay before requesting paste. If another
+    // panel opens immediately, leave the restored entry ready for Ctrl+V.
+    QMetaObject::invokeMethod(this, [this] {
+        if (panel.isEmpty())
+            sendMessage("paste-history");
+    }, Qt::QueuedConnection);
+}
+
+void Desk::setPowerState(bool busy, const QString &error) {
+    powerPending = busy;
+    powerMessage = error;
+    emit powerChanged();
+}
+void Desk::powerAction(const QString &action) {
+    // Only the shell owns a catalog and a reply address. The compositor can request
+    // that the menu open, but actions come solely from its confirmation button.
+    if (!catalog || panel != "power" || powerPending)
+        return;
+    if (channel < 0 || address.isEmpty()) {
+        setPowerState(false, "Cannot reach this Luma session.");
+        return;
+    }
+    if (action == "logout") {
+        setPowerState(true);
+        const auto finish = [this] {
+            if (!sendMessage("logout")) {
+                setPowerState(false, "Could not send the log out request.");
+                return;
+            }
+            QTimer::singleShot(5000, this, [this] {
+                setPowerState(false, "Luma did not end the session. Please try again.");
+            });
+        };
+        if (sessionTray)
+            sessionTray->prepareLogout(finish);
+        else
+            finish();
+        return;
+    }
+    if (action != "reboot" && action != "poweroff")
+        return;
+    if (qgetenv("LUMA_NATIVE_SESSION") != "1" || qgetenv("LUMA_PRIVATE_PREVIEW") == "1") {
+        setPowerState(false, "Restart and shut down are unavailable in a preview session.");
+        return;
+    }
+
+    setPowerState(true);
+    auto *process = new QProcess(this);
+    process->setStandardInputFile(QProcess::nullDevice());
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            process->deleteLater();
+            setPowerState(false, "Could not start systemctl.");
+        }
+    });
+    connect(process, &QProcess::finished, this, [this, process](int code, QProcess::ExitStatus status) {
+        process->deleteLater();
+        if (status == QProcess::NormalExit && code == 0) {
+            setPowerState(false);
+            toggle("power");
+            return;
+        }
+        const QString detail =
+            QString::fromLocal8Bit(process->readAllStandardError()).section('\n', 0, 0).simplified();
+        setPowerState(false,
+                      detail.isEmpty() ? "The system did not accept the request." : detail.left(120));
+    });
+    QTimer::singleShot(15000, process, [process] {
+        if (process->state() != QProcess::NotRunning)
+            process->kill();
+    });
+    // Respect application inhibitors even when the shell has no interactive tty.
+    process->start("/usr/bin/systemctl", {"--no-ask-password", "--check-inhibitors=yes", action});
+}
+void Desk::activateApplication(const QString &entry, const QString &name, bool hasAction) {
+    if (!catalog || powerPending) return;
+    // Give native actions time to map their own window before checking
+    // for a minimized window or an application hidden in the tray.
+    if (hasAction) {
+        pendingTargets.clear();
+        const auto ticket = ++noticeTicket;
+        QTimer::singleShot(400, this, [this, ticket, entry, name] {
+            if (ticket == noticeTicket) activateApplication(entry,name,false);
+        });
+        return;
+    }
+    const auto targets = catalog->notificationTargets(entry, name);
+    if (++noticeTicket == 0) ++noticeTicket;
+    pendingTargets = targets;
+    QByteArray packet(5, Qt::Uninitialized);
+    packet[0] = 'N';
+    qToBigEndian<quint32>(noticeTicket, packet.data()+1);
+    for (const auto &target : targets) {
+        const auto bytes = target.toUtf8();
+        if (packet.size()+bytes.size()+1 >= 1024) break;
+        if (packet.size()>5) packet.append(char(0));
+        packet += bytes;
+    }
+    if (packet.size() == 5 || !sendMessage(packet)) {
+        activateTrayItem();
+    }
+}
+
+void Desk::activateTrayItem() {
+    const auto targets = std::exchange(pendingTargets, QStringList{});
+    if (powerPending) return;
+    if (sessionTray) {
+        const auto items = sessionTray->items();
+        for (const auto &target : targets) {
+            QString match;
+            for (const auto &value : items) {
+                const auto row = value.toMap();
+                if (row.value("menuOnly").toBool()) continue;
+                const auto title = row.value("title").toString().simplified().toCaseFolded();
+                const auto id = row.value("appId").toString().simplified().toCaseFolded();
+                if (title != target && id != target) continue;
+                if (!match.isEmpty()) { match.clear(); break; }
+                match = row.value("id").toString();
+            }
+            if (!match.isEmpty()) {
+                const auto pos=QCursor::pos();
+                sessionTray->activate(match,pos.x(),pos.y());
+                return;
+            }
+        }
+    }
+    emit launchNotice("This notification has no open application or action.");
+}
+
+void Desk::launch(const QString &id) {
+    const bool local = id == "files" || id == "settings" || id == "photos";
+    if (powerPending)
+        return;
+    const bool started = (local && sendMessage(id.toLatin1())) || (catalog && catalog->launch(id));
+    if (!panel.isEmpty())
+        toggle(panel);
+    if (!started) {
+        qWarning() << "The requested application is unavailable:" << id;
+        emit launchNotice("Could not start this application");
+    }
+}
+
+QString Desk::userName() const { return qEnvironmentVariable("USER", QDir::home().dirName()); }
+
+void Desk::openPower(const QString &action) {
+    if (powerPending || panel != "launcher" ||
+        (action != "logout" && action != "reboot" && action != "poweroff"))
+        return;
+    choice = action;
+    panel = "power";
+    emit popupChanged();
+}
+
+void Desk::showDesktop() {
+    if (powerPending)
+        return;
+    if (!panel.isEmpty())
+        toggle(panel);
+    sendMessage("desktop");
+}
+
+void Desk::overview() {
+    if (powerPending)
+        return;
+    if (!panel.isEmpty())
+        toggle(panel);
+    sendMessage("overview");
+}
+
+bool Desk::taskPinned(const QString &id) const {
+    return catalog && pinned.contains(catalog->taskForLauncher(id));
+}
+
+void Desk::toggleTaskPin(const QString &id) {
+    if (!catalog || powerPending)
+        return;
+    const auto key = catalog->taskForLauncher(id);
+    if (key.isEmpty())
+        return;
+    auto next = pinned;
+    if (!next.removeOne(key))
+        next.append(key);
+    savePins(next);
+}
+
+void Desk::moveTaskPin(const QString &from, const QString &to) {
+    const auto src = pinned.indexOf(from), dst = pinned.indexOf(to);
+    if (!catalog || powerPending || src < 0 || dst < 0 || src == dst)
+        return;
+    auto next = pinned;
+    next.move(src, dst);
+    savePins(next);
+}
+
+void Desk::savePins(const QStringList &next) {
+    QSettings prefs(taskbarSettings(), QSettings::IniFormat);
+    prefs.setValue("pins", next);
+    prefs.sync();
+    if (prefs.status() != QSettings::NoError) {
+        qWarning() << "Could not save taskbar pins.";
+        return;
+    }
+    if (panel == "tasks")
+        toggle("tasks");
+    pinned = next;
+    readTasks(taskPacket);
+}
+
+void Desk::toggleTaskSplit(const QString &app) {
+    if (powerPending || panel != "tasks" || app != selected || !hasTask(app, selectedKey, false))
+        return;
+    auto next = separate;
+    if (!next.removeOne(app))
+        next.append(app);
+    QSettings prefs(taskbarSettings(), QSettings::IniFormat);
+    prefs.setValue("splitApps", next);
+    prefs.sync();
+    if (prefs.status() != QSettings::NoError) {
+        emit launchNotice("Could not save taskbar grouping.");
+        return;
+    }
+    toggle("tasks");
+    separate = next;
+    emit tasksChanged();
+}
+
+void Desk::closeTasks(const QString &id) {
+    if (powerPending || panel != "tasks" || selected != id || selectedKey)
+        return;
+    for (const auto &value : std::as_const(groups)) {
+        const auto item = value.toMap();
+        if (item.value("app") != id)
+            continue;
+        const auto windows = item.value("windows").toList();
+        toggle("tasks");
+        for (const auto &window : windows) {
+            QByteArray data(5, Qt::Uninitialized);
+            data[0] = 'X';
+            qToBigEndian(window.toMap().value("key").toUInt(), data.data() + 1);
+            sendMessage(data);
+        }
+        sendMessage("status");
+        return;
+    }
+}
+
+void Desk::newWindow(const QString &id) {
+    if (!catalog || powerPending)
+        return;
+    const bool started = catalog->launch(id);
+    if (!panel.isEmpty())
+        toggle(panel);
+    if (!started)
+        emit launchNotice("Could not open a new window");
+}
+
+// A key of zero targets the app group. A per-window menu must never
+// silently fall back to an app-wide operation when that window disappears.
+bool Desk::hasTask(const QString &app, quint32 key, bool preview) const {
+    for (const auto &row : groups) {
+        const auto item = row.toMap();
+        if (item.value("app").toString() != app)
+            continue;
+        const auto windows = item.value("windows").toList();
+        if (!key)
+            return !preview || !windows.isEmpty();
+        return std::any_of(windows.cbegin(), windows.cend(), [key](const QVariant &window) {
+            return window.toMap().value("key").toUInt() == key;
+        });
+    }
+    return false;
+}
+
+void Desk::taskPreview(const QString &app, int x, quint32 key) {
+    if (powerPending || app.isEmpty() || (!panel.isEmpty() && panel != "preview") || !hasTask(app, key, true))
+        return;
+    selected = app;
+    selectedKey = key;
+    center = x;
+    previewLeave.stop();
+    overPin = true;
+    overPreview = false;
+    panel = "preview";
+    emit popupChanged();
+}
+
+void Desk::previewHover(const QString &app, bool inside, bool card) {
+    if (panel != "preview" || app != selected)
+        return;
+    (card ? overPreview : overPin) = inside;
+    if (overPreview || overPin)
+        previewLeave.stop();
+    else
+        previewLeave.start();
+}
+
+void Desk::taskMenu(const QString &app, int x, quint32 key) {
+    if (powerPending || app.isEmpty() || !hasTask(app, key, false))
+        return;
+    const bool same = panel == "tasks" && selected == app && selectedKey == key;
+    selected = app;
+    selectedKey = key;
+    center = x;
+    if (panel == "tasks" && !same)
+        emit popupChanged();
+    else
+        toggle("tasks");
+}
+
+void Desk::taskAction(quint32 key, bool close) {
+    if (powerPending || key == 0)
+        return;
+    QByteArray data(5, Qt::Uninitialized);
+    data[0] = close ? 'X' : 'W';
+    qToBigEndian(key, data.data() + 1);
+    if (!panel.isEmpty() && !(panel == "preview" && close))
+        toggle(panel);
+    sendMessage(data);
+    sendMessage("status");
+}
+
+void Desk::readTasks(const QByteArray &packet) {
+    QVariantList next;
+    QHash<QString, qsizetype> indices;
+    auto append = [&](const QString &id, const QString &fallback, bool pin) {
+        QVariantMap item = catalog->taskInfo(id);
+        if (item.isEmpty()) {
+            item.insert("label", fallback.isEmpty() ? QStringLiteral("Application") : fallback);
+            item.insert("launch", "");
+            item.insert("icon", catalog->windowIcon(fallback));
+        }
+        indices.insert(id, next.size());
+        item.insert("app", id);
+        item.insert("windows", QVariantList{});
+        item.insert("pinned", pin);
+        item.insert("active", false);
+        next.append(item);
+    };
+    for (const auto &id : std::as_const(pinned))
+        if (!catalog->taskInfo(id).isEmpty() && available(id))
+            append(id, {}, true);
+    bool telegramWindow = false;
+    qsizetype i = 1;
+    auto readField = [&](QString &s) {
+        if (i >= packet.size())
+            return false;
+        int n = quint8(packet[i++]);
+        if (i + n > packet.size())
+            return false;
+        s = QString::fromUtf8(packet.constData() + i, n).simplified();
+        i += n;
+        return true;
+    };
+    while (i < packet.size()) {
+        if (packet.size() - i < 7)
+            return;
+        const auto key = qFromBigEndian<quint32>(packet.constData() + i);
+        i += 4;
+        const int flags = quint8(packet[i++]);
+        QString app, title;
+        if (!readField(app) || !readField(title))
+            return;
+        telegramWindow |= app == "org.telegram.desktop";
+        QString id = catalog->taskForWindow(app);
+        if (id.isEmpty())
+            id = app.isEmpty() ? "window:" + QString::number(key) : "unregistered:" + app.toCaseFolded();
+        if (!indices.contains(id))
+            append(id, app, false);
+        const auto index = indices.value(id);
+        auto item = next.at(index).toMap();
+        auto windows = item["windows"].toList();
+        windows.append(QVariantMap{{"key", key},
+                                   {"title", title.isEmpty() ? item.value("label").toString() : title},
+                                   {"minimized", bool(flags & 1)},
+                                   {"active", bool(flags & 2)}});
+        item["windows"] = windows;
+        item["active"] = item["active"].toBool() || bool(flags & 2);
+        next[index] = item;
+    }
+    if (telegramWindow && sessionTray)
+        sessionTray->noteTelegramWindow();
+    taskPacket = packet;
+    if (next != groups) {
+        groups = next;
+        emit tasksChanged();
+        if ((panel == "tasks" || panel == "preview") &&
+            !hasTask(selected, selectedKey, panel == "preview"))
+            toggle(panel);
+    }
+}

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="rim" x1="0" y1="0" x2=".85" y2="1">
+      <stop stop-color="#dfc0ff"/><stop offset=".44" stop-color="#9965ff"/><stop offset=".75" stop-color="#5742ce"/><stop offset="1" stop-color="#b69bff"/>
+    </linearGradient>
+    <linearGradient id="orbit" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#d5b3ff"/><stop offset=".42" stop-color="#9771ff"/><stop offset=".76" stop-color="#7151e6"/><stop offset="1" stop-color="#cdacff"/>
+    </linearGradient>
+    <radialGradient id="shadow" cx=".25" cy=".25" r=".85">
+      <stop stop-color="#422575"/><stop offset="1" stop-color="#100939"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="24" cy="24" rx="23.6" ry="6.65" fill="none" stroke="#8c6af1" stroke-width="2.9" transform="rotate(-30 24 24)"/>
+  <circle cx="24" cy="24" r="14.6" fill="url(#shadow)" stroke="url(#rim)" stroke-width="4.7"/>
+  <path d="M3.56 35.8C7.1 42 47.8 18.7 44.44 12.2" stroke="url(#orbit)" stroke-linecap="round" stroke-width="3.4" fill="none"/>
+</svg>

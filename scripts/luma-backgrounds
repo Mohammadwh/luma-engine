@@ -1,0 +1,295 @@
+#!/usr/bin/python3 -I
+"""Fetch public wallpaper metadata and pass only bounded, re-encoded images to Luma."""
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+from html.parser import HTMLParser
+from http.client import HTTPException
+import io
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import time
+from urllib.parse import quote, unquote, urlencode, urlsplit
+import urllib.request
+
+MB = 1024**2
+PAGE_SIZE = 12
+COMMONS = "https://commons.wikimedia.org/w/api.php"
+UPLOAD = "https://upload.wikimedia.org/wikipedia/commons/"
+TREE = "https://api.github.com/repos/dharmx/walls/git/trees/main?recursive=1"
+RAW = "https://raw.githubusercontent.com/dharmx/walls/"
+GITHUB = "https://github.com/dharmx/walls/blob/"
+FORMATS = (".jpg", ".jpeg", ".png", ".webp")
+CACHE = Path(os.getenv("XDG_CACHE_HOME") or Path.home()/".cache")/"luma/wallpapers"
+DATA = Path(os.getenv("XDG_DATA_HOME") or Path.home()/".local/share")/"luma/wallpapers"
+
+
+class Problem(Exception):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise Problem("The image server redirected the request.")
+
+
+def asset(url):
+    if not isinstance(url,str) or len(url)>1800 or not url.startswith((UPLOAD,RAW)):
+        return False
+    if not url.isascii() or any(ord(c)<=32 or ord(c)==127 for c in url):
+        return False
+    parts=urlsplit(url)
+    if parts.query or parts.fragment or not parts.path.lower().endswith(FORMATS):
+        return False
+    decoded=unquote(parts.path)
+    if any(ord(c)<32 for c in decoded) or "\\" in decoded or "%" in decoded:
+        return False
+    if decoded.count("/")!=parts.path.count("/") or any(p in (".","..","") for p in decoded.split("/")[1:]):
+        return False
+    if url.startswith(RAW):
+        return url.startswith(RAW+"main/")
+    return bool(re.match(r"(?:thumb/)?[a-f0-9]/[a-f0-9]{2}/",url[len(UPLOAD):]))
+
+
+def fetch(url,limit,timeout=8):
+    if not (url==TREE or url.startswith(COMMONS+"?") or asset(url)):
+        raise Problem("Unknown wallpaper source.")
+    request=urllib.request.Request(url,headers={"User-Agent":"Luma-Eclipse/0.10.0 (Linux wallpaper browser)"})
+    try:
+        with urllib.request.build_opener(NoRedirect).open(request,timeout=timeout) as response:
+            if int(response.headers.get("Content-Length","0"))>limit:
+                raise Problem("This image exceeds the download limit.")
+            raw=response.read(limit+1)
+    except (OSError,ValueError,HTTPException) as exc:
+        raise Problem("Cannot reach the wallpaper source. Please retry.") from exc
+    if not raw or len(raw)>limit: raise Problem("Unexpected download size.")
+    return raw
+
+
+def folder(path):
+    if not path.is_absolute() or path.parent.is_symlink() or path.is_symlink():
+        raise Problem("Choose a local data directory for wallpapers.")
+    path.mkdir(mode=0o700,parents=True,exist_ok=True)
+
+
+def publish(path,raw,unique=False):
+    folder(path.parent)
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as tmp:
+        staging=Path(tmp.name)
+        try:
+            tmp.write(raw)
+            tmp.flush()
+            if unique:
+                for n in range(1000):
+                    name=path if not n else path.with_name(f"{path.stem} ({n}){path.suffix}")
+                    try:
+                        os.link(staging,name)
+                        return name
+                    except FileExistsError:
+                        continue
+                raise Problem("Too many copies of this wallpaper.")
+            # Only private cache entries can be replaced.
+            os.replace(staging,path)
+            return path
+        finally:
+            staging.unlink(missing_ok=True)
+
+
+def picture(raw,small,original=False):
+    from PIL import Image, ImageOps
+    try:
+        with Image.open(io.BytesIO(raw),formats=("JPEG","PNG","WEBP")) as img:
+            width,height=img.size
+            if (max(width,height)>12000 or width*height>(12000000 if small and not original else 32000000)
+                    or getattr(img,"is_animated",False) or min(width,height)<64):
+                raise ValueError
+            if (not small or original) and (width<900 or height<500 or width<height):
+                raise ValueError
+            img.thumbnail((480,300) if small else (5120,3200), Image.Resampling.LANCZOS)
+            art=ImageOps.exif_transpose(img)
+            pixels=art.convert("RGBA")
+            clean=Image.new("RGB",pixels.size,"#141821")
+            clean.paste(pixels,mask=pixels.getchannel("A"))
+            result=io.BytesIO()
+            clean.save(result,"JPEG",quality=86 if small else 94)
+            if result.tell()>(MB if small else 24*MB): raise ValueError
+            return result.getvalue()
+    except Exception as exc:
+        raise Problem("This wallpaper could not be decoded or is too large.") from exc
+
+
+class PlainText(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.words=[]
+
+    def handle_data(self,data):
+        self.words.append(data)
+
+
+def text(value,n=130):
+    parser=PlainText()
+    parser.feed(str(value or "")[:2048])
+    parser.close()
+    return " ".join(" ".join(parser.words).split())[:n]
+
+
+def commons(query,page):
+    params=dict(action="query",format="json",formatversion=2,generator="search",gsrnamespace=6,
+                gsrsearch=query+" filetype:bitmap",gsrlimit=PAGE_SIZE,gsroffset=(page-1)*PAGE_SIZE,
+                prop="imageinfo",iiprop="url|size|mime|extmetadata",iiurlwidth=500,
+                iiextmetadatafilter="Artist|LicenseShortName",iiextmetadatalanguage="en")
+    data=json.loads(fetch(COMMONS+"?"+urlencode(params),3*MB))
+    pages=data["query"]["pages"]
+    result=[]
+    for row in sorted(pages,key=lambda x:x.get("index",0))[:PAGE_SIZE]:
+        try:
+            info=row["imageinfo"][0]
+            width,height,size=(int(info[key]) for key in ("width","height","size"))
+            if not (12000>=width>=max(height,1000) and height>=600 and width*height<=32000000 and 0<size<=24*MB):
+                continue
+            if not asset(info["url"]) or not asset(info["thumburl"]): continue
+            if not info["url"].startswith(UPLOAD) or not info["thumburl"].startswith(UPLOAD): continue
+            title=row["title"]
+            if not title.startswith("File:"): continue
+            meta=info.get("extmetadata",{})
+            credit=" · ".join(filter(None,[text(meta.get(field,{}).get("value"),95)
+                                         for field in ("Artist","LicenseShortName")]))
+            result.append(dict(title=text(title[5:].rsplit(".",1)[0]),thumb=info["thumburl"],
+                url=info["url"],credit=credit or "Wikimedia Commons",
+                source="https://commons.wikimedia.org/wiki/"+quote(title.replace(" ","_"),safe=":")))
+        except (ValueError,TypeError,KeyError,AttributeError,IndexError):
+            continue
+    return result,"continue" in data
+
+
+def github(query,page):
+    # The fallback searches public image filenames locally. Search text
+    # never becomes a path on GitHub. Use the blob ID to invalidate previews.
+    target=CACHE/"index.json"
+    old=None
+    if target.is_file() and not target.is_symlink() and target.stat().st_size<=6*MB:
+        try: old=json.loads(target.read_bytes())
+        except (OSError,ValueError,RecursionError): pass
+    if not old or time.time()-target.stat().st_mtime>86400:
+        try:
+            raw=fetch(TREE,6*MB)
+            tree=json.loads(raw)
+            if not isinstance(tree.get("tree"),list): raise ValueError
+            publish(target,raw)
+        except (Problem,OSError,ValueError,AttributeError):
+            if not old: raise
+            tree=old
+    else:
+        tree=old
+    sha=tree["sha"]
+    if not re.fullmatch("[a-f0-9]{40}",sha): raise ValueError
+    aliases={"کوه":"mountain","طبیعت":"nature","دریا":"ocean","شب":"night","جنگل":"forest",
+             "فضا":"space","شهر":"city","دارک":"dark","آرچ":"arch","گل":"flower",
+             "mountains":"mountain","landscape":"nature","آسمان":"sky","انتزاعی":"abstract",
+             "تاریک":"dark","اقیانوس":"ocean","کهکشان":"galaxy","غروب":"sunset","باران":"rain",
+             "بنفش":"purple","آبی":"blue","زمستان":"winter","برف":"snow","لینوکس":"linux"}
+    words=[aliases.get(word,word) for word in query.casefold().split() if word not in ("wallpapers","wallpaper")]
+    matches=[]
+    for row in tree["tree"]:
+        path=row.get("path","")
+        if (row.get("type")!="blob" or row.get("mode") not in ("100644","100755")
+                or not path.lower().endswith(FORMATS) or not 0<row.get("size",0)<=4*MB
+                or path.startswith((".","docs/","animated/"))): continue
+        if not all(word in path.casefold() for word in words): continue
+        link="main/"+quote(path)
+        if not asset(RAW+link): continue
+        tokens=re.split("[^a-z0-9]+",path.casefold())
+        rank=sum(word not in tokens for word in words)
+        matches.append((rank,row["size"],link,path,row.get("sha","")))
+    # Each page ends at the earlier of the byte budget or the item limit.
+    # Carry every remaining image into the next page without skipping any.
+    result=[]
+    current,used,count=1,0,0
+    for _,size,link,path,revision in sorted(matches):
+        if count==PAGE_SIZE or used+size>10*MB:
+            current,used,count=current+1,0,0
+        if current>page: return result,True
+        count+=1
+        used+=size
+        if current<page: continue
+        title=text(Path(path).stem.replace("_"," ").replace("-"," "))
+        result.append(dict(title=title,thumb=RAW+link,url=RAW+link,source=GITHUB+link,limit=size,revision=revision,
+                           credit="dharmx / walls · "+text(Path(path).parent.name,45)))
+    return result,False
+
+
+def preview(item):
+    item=item.copy()
+    revision=item.pop("revision","")
+    limit=item.pop("limit",MB)
+    key=hashlib.sha256((item["thumb"]+revision).encode()).hexdigest()
+    path=CACHE/(key+".jpg")
+    try:
+        if path.is_symlink() or not path.is_file() or not 0<path.stat().st_size<MB:
+            raw=fetch(item["thumb"],limit,6)
+            publish(path,picture(raw,True,item["thumb"]==item["url"]))
+        else:
+            path.touch()
+        return dict(item,thumb=path.as_uri())
+    except (Problem,OSError):
+        return None
+
+
+def trim():
+    try:
+        entries=sorted((f.stat().st_mtime,f) for f in CACHE.glob("*.jpg")
+                       if re.fullmatch(r"[a-f0-9]{64}\.jpg",f.name) and not f.is_symlink())
+        for _,path in entries[:-(30*PAGE_SIZE)]: path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def search(query,page):
+    folder(CACHE)
+    empty=False
+    for provider in (commons,github):
+        try:
+            rows,more=provider(query,page)
+            if not rows:
+                empty=True
+                continue
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results=[item for item in pool.map(preview,rows[:PAGE_SIZE]) if item]
+            if results:
+                trim()
+                label="Wikimedia Commons" if provider==commons else "GitHub · dharmx/walls"
+                return dict(items=results,more=more,message=label)
+        except (Problem,OSError,ValueError,KeyError,TypeError,AttributeError,IndexError,RecursionError):
+            continue
+    if empty: return dict(items=[],more=False,message="No landscape images found. Try another search.")
+    raise Problem("Cannot load online wallpapers. Check your connection and try again.")
+
+
+def run(args):
+    if len(args)==3 and args[0]=="search" and args[2].isdecimal():
+        query=" ".join(args[1].split()) or "nature"
+        if len(query)>120 or not 1<=int(args[2])<=100:
+            raise Problem("Choose a shorter search or restart from page 1.")
+        return search(query,int(args[2]))
+    if len(args)==2 and args[0]=="download" and asset(args[1]):
+        url=args[1]
+        data=picture(fetch(url,24*MB,18),False)
+        name="Luma-"+hashlib.sha256(data).hexdigest()[:16]+".jpg"
+        path=publish(DATA/name,data,True)
+        return dict(path=str(path),message="Wallpaper downloaded.")
+    raise Problem("Invalid wallpaper request.")
+
+
+if __name__=="__main__":
+    os.umask(0o077)
+    try:
+        print(json.dumps(run(sys.argv[1:]),ensure_ascii=False))
+    except (Problem,OSError,ValueError,ImportError) as error:
+        message=str(error) if isinstance(error,Problem) else ("Install python-pillow to use online wallpapers."
+            if isinstance(error,ImportError) else "Cannot store the image. Check your folders and disk space.")
+        print(json.dumps(dict(items=[],more=False,message=message)))
+        sys.exit(1)

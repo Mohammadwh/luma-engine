@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Exercise the theme helper with an entirely virtual system tree."""
+import os
+import runpy
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+
+class LoginThemeTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        folder = Path(temp.name)
+        self.theme = folder / "luma-eclipse"
+        self.theme.mkdir()
+        for target in ("Main.qml", "LoginFace.qml", "metadata.desktop", "theme.conf", "wallpaper.png"):
+            (self.theme / target).touch()
+        self.config = folder / "sddm.conf.d"
+        self.config.mkdir()
+        self.prior = self.config / "99-ryoku.conf"
+        self.prior.write_text("[Theme]\nCurrent=ryoku\n")
+        self.drop = self.config / "zz-luma.conf"
+        self.override = folder / "sddm.conf"
+        self.data = folder / "data"
+        self.data.mkdir()
+        self.profile = self.theme / "theme.conf.user"
+        self.slots = self.data / "1000"
+        self.invoke = runpy.run_path(str(Path(__file__).with_name("luma-login-theme")))["change"]
+        self.invoke.__globals__.update(THEME=self.theme, DROP=self.drop, DATA=self.data, OVERRIDE=self.override)
+        real_lstat = Path.lstat
+        def fake_lstat(path):
+            props = real_lstat(path)
+            return SimpleNamespace(st_uid=1000 if path.parent == self.slots else 0, st_mode=props.st_mode)
+        for mock in (patch.dict(os.environ, PKEXEC_UID="1000"),
+                     patch.object(Path, "lstat", fake_lstat),
+                     patch("os.fchown"), patch("pwd.getpwuid",return_value=SimpleNamespace(pw_uid=1000))):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_roundtrip(self):
+        self.invoke("activate")
+        self.assertIn("SyncUid=1000", self.profile.read_text())
+        self.assertIn("Current=luma-eclipse", self.drop.read_text())
+        self.assertEqual((self.slots / "appearance.json").read_text().strip(), "{}")
+        self.assertEqual((self.slots / "background.jpg").stat().st_size,0)
+        self.invoke("restore")
+        self.assertFalse(self.drop.exists())
+        self.assertFalse(self.profile.exists())
+        self.assertFalse(self.slots.exists())
+        self.assertEqual(self.prior.read_text(), "[Theme]\nCurrent=ryoku\n")
+
+    def test_preserve_custom_settings(self):
+        for file in (self.override,self.profile,self.drop):
+            file.write_text("[Theme]\nCurrent=custom\n")
+            with self.assertRaises(ValueError):
+                self.invoke("activate")
+            self.assertEqual(file.read_text(),"[Theme]\nCurrent=custom\n")
+            file.unlink()
+        self.invoke("activate")
+        self.drop.write_text("custom")
+        with self.assertRaises(ValueError):
+            self.invoke("restore")
+        self.assertEqual(self.drop.read_text(),"custom")
+
+    def test_reject_links(self):
+        self.slots.mkdir()
+        (self.slots / "background.jpg").symlink_to(self.prior)
+        with self.assertRaises(ValueError):
+            self.invoke("activate")
+        self.assertEqual(self.prior.read_text(), "[Theme]\nCurrent=ryoku\n")
+        self.assertFalse(self.drop.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

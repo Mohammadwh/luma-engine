@@ -1,0 +1,557 @@
+#include "SessionPreferences.h"
+#include "Appearance.h"
+#include <QDir>
+#include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QTemporaryDir>
+#include <QTest>
+
+namespace {
+QQuickItem *findItem(QQuickItem *item, const QString &name) {
+    if (item->objectName() == name)
+        return item;
+    for (auto *child : item->childItems())
+        if (auto *match = findItem(child, name))
+            return match;
+    return nullptr;
+}
+} // namespace
+
+class AppearanceTest : public QObject {
+    Q_OBJECT
+  private slots:
+    void material() {
+        GlassProvider provider;
+        const auto image = provider.requestImage("111024/733ed0/9", nullptr, {});
+        QVERIFY(!image.isNull());
+        QCOMPARE(qAlpha(image.pixel(0, 0)), 0);
+        QCOMPARE(qAlpha(image.pixel(25, 25)), 255);
+        // A banded shader would produce long constant runs along a row.
+        int changes = 0;
+        for (int x = 100; x < 700; ++x)
+            changes += image.pixel(x, 200) != image.pixel(x + 1, 200);
+        QVERIFY(changes > 120);
+    }
+
+    void independentPreferences() {
+        SessionPreferences ui, other;
+        QVERIFY(ui.setName("   نام   کاربر "));
+        QVERIFY(ui.setAnonymous(true));
+        QVERIFY(ui.setCapture(false));
+        QVERIFY(ui.setMonogram(true));
+        QCOMPARE(ui.displayName(), QString("نام کاربر"));
+        QVERIFY(Appearance().reset());
+        QTRY_VERIFY(other.anonymous() && !other.capture() && other.monogram());
+        QCOMPARE(other.displayName(), ui.displayName());
+        QVERIFY(!Appearance().options().contains("name"));
+        QVERIFY(other.setCapture(true));
+        QTRY_VERIFY(ui.capture());
+        QVERIFY(other.resources().value("memory").toDouble() > 0);
+    }
+
+    void liquid() {
+        Appearance store;
+        QVERIFY(store.reset());
+        QVERIFY(!store.options()["liquidGlass"].toBool());
+        QVERIFY(store.apply({{"liquidGlass",true},{"glassStrength",180}}));
+        QCOMPARE(store.options()["glassStrength"].toInt(),100);
+        for (int p = 0; p < 8; ++p) {
+            QVERIFY(store.apply({{"palette",p},{"accent","#087860"}}));
+            QCOMPARE(store.options()["palette"].toInt(),p);
+            QVERIFY(store.options()["liquidGlass"].toBool());
+        }
+        GlassProvider provider;
+        const auto first = provider.requestImage("frost/222233/115599/14/2/426789/222222/0/10/0/-",nullptr,{});
+        const auto second = provider.requestImage("frost/242226/665512/14/2/367198/550022/1/10/0/-",nullptr,{});
+        QVERIFY(!first.isNull() && !second.isNull());
+        QCOMPARE(qAlpha(first.pixel(0,0)),0);
+        QCOMPARE(qAlpha(first.pixel(20,20)),255);
+        QVERIFY(first.pixel(100,100) != second.pixel(100,100));
+        const auto plain = provider.requestImage("frost/222233/115599/14/2/426789/222222/0/10/0/-/plain",nullptr,{});
+        QCOMPARE(plain.size(), first.size());
+        QCOMPARE(qAlpha(plain.pixel(0,0)),0);
+        QCOMPARE(first.pixel(100,100),plain.pixel(100,100));
+        QVERIFY(qRed(first.pixel(100,0)) > qRed(plain.pixel(100,0)));
+        QVERIFY(provider.requestImage("frost/invalid",nullptr,{}).isNull());
+        QVERIFY(store.apply({{"shortcutKeys","ZIDRAMVNBQ------"}}));
+        QCOMPARE(store.options()["shortcutKeys"].toString(),QString("-IDRAMVNBQ------"));
+        QVERIFY(store.reset());
+    }
+
+    void shapedGlass() {
+        GlassProvider provider;
+        const QString base = "frost/222233/115599/27/2/426789/222222/0/10/0/-/380/56/76/48/";
+        const auto lit = provider.requestImage(base+"80/500/980/220/52/0",nullptr,{});
+        const auto plain = provider.requestImage(base+"0/500/980/220/52/0",nullptr,{});
+        QCOMPARE(lit.size(),QSize(380,56));
+        QCOMPARE(qAlpha(lit.pixel(0,0)),0);
+        QCOMPARE(qAlpha(lit.pixel(190,27)),255);
+        QVERIFY(qRed(lit.pixel(190,0)) > qRed(plain.pixel(190,0)));
+    }
+
+    void startLogo() {
+        QFile prefs(QDir::home().filePath("luma/appearance.json"));
+        QVERIFY(prefs.open(QIODevice::WriteOnly));
+        prefs.write(QJsonDocument(QJsonObject{{"barStart",3},{"barColor","#304058"},
+                                               {"barHeight",80},{"barFinish",3}}).toJson());
+        prefs.close();
+        Appearance store;
+        QCOMPARE(store.options()["barStart"].toInt(),0);
+        QCOMPARE(store.options()["barHeight"].toInt(),80);
+        QVERIFY(store.apply({{"barStart",3}}));
+        QCOMPARE(Appearance().options()["barStart"].toInt(),3);
+        QVERIFY(!store.setStartLogo(QUrl("https://invalid.invalid/picture.png")));
+        QVERIFY(!store.setStartLogo(QUrl::fromLocalFile(prefs.fileName())));
+        QVERIFY(store.setStartLogo(QUrl::fromLocalFile(QDir::home().filePath("wallpaper.png"))));
+        QVERIFY(!store.startLogoUrl().isEmpty());
+        QCOMPARE(store.startLogoUrl().scheme(),QString("data"));
+        QCOMPARE(Appearance().options()["barStart"].toInt(),4);
+        QVERIFY(store.exportProfile("MyLogo"));
+        QFile exported(store.lastExport());
+        QVERIFY(exported.open(QIODevice::ReadOnly));
+        const auto blob = exported.readAll();
+        QVERIFY(!blob.contains("barStartPicture"));
+        QVERIFY(!blob.contains("wallpaper.png"));
+        QVERIFY(store.reset());
+    }
+
+    void preferences() {
+        Appearance first, second;
+        QVERIFY(first.reset());
+        QVERIFY(first.apply({{"accent", "#118855"}, {"radius", 160}}));
+        QTRY_COMPARE(second.options().value("accent").toString(), QString("#118855"));
+        QCOMPARE(second.options().value("radius").toInt(), 18);
+        QVERIFY(!first.setWallpaper(QUrl("https://invalid.invalid/not-a-picture")));
+        QVERIFY(first.setWallpaper(QUrl::fromLocalFile(QDir::home().filePath("wallpaper.png"))));
+        QTRY_COMPARE(second.wallpaperUrl(), first.wallpaperUrl());
+        Appearance restored;
+        QCOMPARE(restored.options(), first.options());
+        QVERIFY(first.reset());
+        QTRY_COMPARE(second.options(), first.options());
+    }
+
+    void oldDefaultsAndCustomSize() {
+        QDir().mkpath(QDir::home().filePath("luma"));
+        QFile file(QDir::home().filePath("luma/appearance.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"({"barHeight":64,"barIconSize":31,"liquidGlass":true})");
+        file.close();
+        Appearance store;
+        QCOMPARE(store.options()["barHeight"].toInt(), 48);
+        QCOMPARE(store.options()["barIconSize"].toInt(), 24);
+        QVERIFY(store.options()["liquidGlass"].toBool());
+        QVERIFY(store.apply({{"barHeight",64},{"barIconSize",31}}));
+        QCOMPARE(Appearance().options()["barHeight"].toInt(), 64);
+        QVERIFY(store.reset());
+    }
+
+    void legacyBarAndMotion() {
+        QFile file(QDir::home().filePath("luma/appearance.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"({"barTop":true,"barHeight":56,"palette":3})");
+        file.close();
+        Appearance store;
+        QCOMPARE(store.options().value("barEdge").toInt(), 1);
+        QCOMPARE(store.options().value("barAutoHide").toInt(), 0);
+        QVERIFY(store.apply({{"barEdge",3}, {"cursorMode",3}, {"barAutoHide",1},
+                             {"cursorDuration",900}, {"windowClose",42}}));
+        const auto current = Appearance().options();
+        QVERIFY(!current.value("barTop").toBool());
+        QCOMPARE(current.value("barEdge").toInt(), 3);
+        QCOMPARE(current.value("cursorDuration").toInt(), 300);
+        QCOMPARE(current.value("windowClose").toInt(), 6);
+        QCOMPARE(current.value("barHeight").toInt(), 56);
+        QVERIFY(store.undo());
+        QCOMPARE(store.options().value("barEdge").toInt(), 1);
+        QVERIFY(store.options().value("barTop").toBool());
+        QVERIFY(store.apply({{"barTop",false}}));
+        QCOMPARE(store.options().value("barEdge").toInt(), 0);
+        QVERIFY(store.reset());
+    }
+
+    void quickTiles() {
+        Appearance store;
+        QVERIFY(store.reset());
+        const QString order = "mic,wifi,sound";
+        QVERIFY(store.apply({{"quickTiles", order}}));
+        QCOMPARE(Appearance().options()["quickTiles"].toString(), order);
+        QVERIFY(store.reset());
+        for (const auto *bad : {"", "wifi,mic,mic", "sound,unknown", "wifi,,mic"}) {
+            store.apply({{"quickTiles", bad}});
+            QCOMPARE(store.options()["quickTiles"], store.defaults()["quickTiles"]);
+        }
+    }
+
+    void liveEditsAndUndo() {
+        Appearance first, second;
+        QVERIFY(first.reset());
+        QCOMPARE(first.defaults().value("barHeight").toInt(), 48);
+        QVERIFY(first.defaults().value("showClock").toBool());
+        QVERIFY(!first.categories().isEmpty());
+        QVERIFY(first.apply({{"barHeight", 48}}));
+        QVERIFY(first.apply({{"barHeight", 53}}));
+        QVERIFY(first.apply({{"barHeight", 59}}));
+        QVERIFY(first.canUndo());
+        QVERIFY(first.undo());
+        QCOMPARE(first.options(), first.defaults());
+        QVERIFY(!first.canUndo());
+        // The second process has not received a watcher event yet.
+        QVERIFY(first.apply({{"barHeight", 74}, {"palette", 7}}));
+        QVERIFY(second.apply({{"showClock", false}}));
+        QCOMPARE(second.options().value("barHeight").toInt(), 74);
+        QCOMPARE(second.options().value("palette").toInt(), 7);
+        QVERIFY(first.undo());
+        QCOMPARE(first.options().value("barHeight").toInt(), 48);
+        QVERIFY(!first.options().value("showClock").toBool());
+        QVERIFY(first.apply({{"barHeight", 61}}));
+        QVERIFY(second.apply({{"barHeight", 48}}));
+        QVERIFY(!first.undo());
+        QCOMPARE(first.options().value("barHeight").toInt(), 48);
+        QVERIFY(first.resetKeys({"barHeight"}));
+        QCOMPARE(first.options().value("barHeight").toInt(), 48);
+        QVERIFY(!first.options().value("showClock").toBool());
+        QVERIFY(first.reset());
+        QCOMPARE(first.options(), first.defaults());
+        QVERIFY(first.undo());
+        QVERIFY(!first.options().value("showClock").toBool());
+        QVERIFY(first.reset());
+    }
+
+    void profiles() {
+        Appearance first, second;
+        const auto wallpaper = QUrl::fromLocalFile(QDir::home().filePath("wallpaper.png"));
+        const auto name = QStringLiteral("شب آبی");
+        QVERIFY(first.apply({{"barHeight", 52}, {"showClock", false}, {"wallpaperMode", 2},
+                             {"folderColor", "#009966"}}));
+        QVERIFY(first.setWallpaper(wallpaper));
+        QCOMPARE(first.options().value("wallpaperMode").toInt(), 0);
+        QVERIFY(!first.saveProfile("../outside"));
+        QVERIFY(!first.saveProfile("hidden/file"));
+        QVERIFY(!first.saveProfile("   "));
+        QVERIFY(!first.saveProfile(QString(70, 'x')));
+        QVERIFY(first.saveProfile(name));
+        QVERIFY(!first.saveProfile(name));
+        QTRY_COMPARE(second.profiles(), QStringList{name});
+        QVERIFY(second.reset());
+        QVERIFY(second.loadProfile(name));
+        QCOMPARE(second.options().value("barHeight").toInt(), 52);
+        QCOMPARE(second.options().value("folderColor").toString(), QStringLiteral("#009966"));
+        QVERIFY(!second.options().value("showClock").toBool());
+        QCOMPARE(second.wallpaperUrl(), wallpaper);
+        QVERIFY(second.apply({{"barHeight", 76}}));
+        QVERIFY(second.saveProfile(name, true));
+        Appearance restored;
+        QVERIFY(restored.reset());
+        QVERIFY(restored.loadProfile(name));
+        QCOMPARE(restored.options().value("barHeight").toInt(), 76);
+        QVERIFY(restored.removeProfile(name));
+        QVERIFY(!restored.removeProfile(name));
+        QVERIFY(!restored.loadProfile(name));
+        QTRY_VERIFY(first.profiles().isEmpty());
+        QVERIFY(restored.reset());
+    }
+
+    void portableWidgets() {
+        Appearance appearance;
+        QVERIFY(appearance.reset());
+        QVariantList widgets{
+            QVariantMap{{"kind","image"},{"picture","/private/family.png"}},
+            QVariantMap{{"kind","todo"},{"tasks",QVariantList{QVariantMap{{"title","privateTask"}}}}},
+            QVariantMap{{"kind","weather"},{"text","privateCity"}},
+            QVariantMap{{"kind","user"},{"text","privateUser"}},
+            QVariantMap{{"kind","timer"},{"until",4000},{"duration",60},{"seconds",11}}};
+        QVERIFY(appearance.apply({{"desktopWidgets",widgets}}));
+        const auto initial = appearance.options().value("desktopWidgets").toList();
+        QCOMPARE(initial.size(),5);
+        QCOMPARE(initial.first().toMap().value("picture").toString(),QString("/private/family.png"));
+        QVERIFY(appearance.exportProfile("Widgets"));
+        QCOMPARE(appearance.options().value("desktopWidgets").toList(),initial);
+        QFile file(appearance.lastExport());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto bytes = file.readAll();
+        file.close();
+        QVERIFY(!bytes.contains("private"));
+        QVERIFY(appearance.reset());
+        QVERIFY(appearance.importProfile(QUrl::fromLocalFile(file.fileName())));
+        const auto shared = appearance.options().value("desktopWidgets").toList();
+        QCOMPARE(shared.size(),5);
+        QVERIFY(!shared.first().toMap().contains("picture"));
+        QVERIFY(shared.at(1).toMap().value("tasks").toList().isEmpty());
+        QCOMPARE(shared.last().toMap().value("until").toLongLong(),0);
+        QCOMPARE(shared.last().toMap().value("seconds").toInt(),60);
+        auto document = QJsonDocument::fromJson(bytes).object();
+        document.insert("options",QJsonObject{{"desktopWidgets",QJsonValue::fromVariant(initial)}});
+        QFile bad(QDir::home().filePath("bad-widget.luma.json"));
+        QVERIFY(bad.open(QIODevice::WriteOnly));
+        bad.write(QJsonDocument(document).toJson());
+        bad.close();
+        QVERIFY(!appearance.importProfile(QUrl::fromLocalFile(bad.fileName())));
+        QCOMPARE(appearance.options().value("desktopWidgets").toList(),shared);
+        QVERIFY(appearance.reset());
+    }
+
+    void portableThemes() {
+        Appearance appearance;
+        QVERIFY(appearance.exportDirectory().startsWith(QDir::homePath() + '/'));
+        QVERIFY(appearance.reset());
+        QVERIFY(appearance.setWallpaper(QUrl::fromLocalFile(QDir::home().filePath("wallpaper.png"))));
+        QVERIFY(appearance.apply({{"barHeight", 77}, {"showClock", false}, {"palette", 4}}));
+        QVERIFY(!appearance.exportProfile("../Example"));
+        QVERIFY(appearance.exportProfile("Example"));
+        const auto path = appearance.lastExport();
+        QVERIFY(path.endsWith("Example.luma.json"));
+        QFile saved(path);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const auto data = saved.readAll();
+        saved.close();
+        QVERIFY(!data.contains(QDir::homePath().toUtf8()));
+        const auto options = QJsonDocument::fromJson(data).object().value("options").toObject();
+        QVERIFY(!options.contains("wallpaper"));
+        QVERIFY(options.contains("barHeight"));
+        QVERIFY(appearance.reset());
+        QVERIFY(appearance.exportProfile("Example"));
+        QVERIFY(path != appearance.lastExport());
+        QVERIFY(appearance.importProfile(QUrl::fromLocalFile(path)));
+        QCOMPARE(appearance.options().value("barHeight").toInt(), 77);
+        QVERIFY(!appearance.options().value("showClock").toBool());
+        QVERIFY(appearance.options().value("wallpaper").toString().isEmpty());
+        QVERIFY(appearance.undo());
+        QCOMPARE(appearance.options(), appearance.defaults());
+        QVERIFY(!appearance.importProfile(QUrl("https://invalid.invalid/Example.luma.json")));
+        for (auto invalid : {QJsonObject{{"barHeight", 234}}, QJsonObject{{"barHeight", "70"}},
+                             QJsonObject{{"showClock", 1}}, QJsonObject{{"wallpaper", "/tmp/no"}},
+                             QJsonObject{{"unknown", 1}}, QJsonObject{}}) {
+            auto document = QJsonDocument::fromJson(data).object();
+            document.insert("options", invalid);
+            QFile bad(QDir::home().filePath("bad.luma.json"));
+            QVERIFY(bad.open(QIODevice::WriteOnly));
+            bad.write(QJsonDocument(document).toJson());
+            bad.close();
+            QVERIFY(!appearance.importProfile(QUrl::fromLocalFile(bad.fileName())));
+            QCOMPARE(appearance.options(), appearance.defaults());
+        }
+    }
+
+    void exampleTheme() {
+        Appearance appearance;
+        QVERIFY(appearance.reset());
+        QVERIFY(appearance.apply({{"shortcutKeys", QStringLiteral("FIDRAMVNBQ------")}, {"uiFont", "Selawik"}}));
+        const auto before = appearance.options();
+        const auto file = QDir(QStringLiteral(LUMA_QML_DIR)).absoluteFilePath("../examples/Tide-Gold.luma.json");
+        QVERIFY(appearance.importProfile(QUrl::fromLocalFile(file)));
+        const auto after = appearance.options();
+        QVERIFY(after.value("barTop").toBool());
+        QCOMPARE(after.value("folderColor").toString(), QStringLiteral("#ffb659"));
+        QCOMPARE(after.value("shortcutKeys"), before.value("shortcutKeys"));
+        QCOMPARE(after.value("uiFont"), before.value("uiFont"));
+        QVERIFY(appearance.undo());
+        QCOMPARE(appearance.options(), before);
+        QVERIFY(appearance.reset());
+    }
+
+    void futureFieldsAndDamagedFiles() {
+        QFile file(QDir::home().filePath("luma/appearance.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"({"customSetting":{"keep":true},"showClock":false})");
+        file.close();
+        Appearance appearance;
+        QVERIFY(appearance.apply({{"customSetting", "replace"}, {"palette", 2}}));
+        QVERIFY(appearance.reset());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        auto document = QJsonDocument::fromJson(file.readAll()).object();
+        QVERIFY(document["customSetting"].toObject()["keep"].toBool());
+        file.close();
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[");
+        file.close();
+        QVERIFY(!appearance.apply({{"barHeight", 75}}));
+        QVERIFY(!appearance.error().isEmpty());
+        QVERIFY(appearance.reset());
+        QVERIFY(appearance.error().isEmpty());
+    }
+
+    void panel() {
+        Appearance appearance;
+        QQmlApplicationEngine engine;
+        engine.addImageProvider("lumaglass", new GlassProvider);
+        engine.rootContext()->setContextProperty("lumaAppearance", &appearance);
+        engine.rootContext()->setContextProperty("controls", QVariantMap{{"systemInfo", QVariantMap{}},
+                                                                         {"message", QString()}});
+        engine.load(QUrl::fromLocalFile(QDir::home().filePath("Settings.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        const auto item = [window](const QString &name) {
+            return findItem(window->contentItem(), name);
+        };
+        const auto click = [&](const QString &name) {
+            auto *button = item(name);
+            return button && button->isVisible() && QMetaObject::invokeMethod(button, "clicked");
+        };
+        QTRY_VERIFY(item("settings-home-page"));
+        QTRY_VERIFY(item("home-defaults"));
+        QVERIFY(click("home-defaults"));
+        QTRY_VERIFY(item("apps-defaults"));
+        QTRY_VERIFY(item("apps-defaults")->property("selected").toBool());
+        QVERIFY(click("settings-back"));
+        QTRY_VERIFY(item("settings-home-page"));
+        auto *global = item("settings-search");
+        QVERIFY(global);
+        QVERIFY(global->setProperty("text", QStringLiteral("ویجت")));
+        QTRY_VERIFY(item("settings-desktop widgets"));
+        QVERIFY(QMetaObject::invokeMethod(global,"accepted"));
+        QTRY_VERIFY(item("widget-editor"));
+        QVERIFY(item("widget-editor")->isVisible());
+        QVERIFY(!item("settings-back")->isVisible());
+        QVERIFY(click("appearance-back"));
+        QTRY_VERIFY(findItem(window->contentItem(), "appearance-preset-1"));
+        QTest::qWait(100);
+        auto *button = findItem(window->contentItem(), "appearance-preset-1");
+        QVERIFY(button->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
+        QTRY_COMPARE(appearance.options().value("palette").toInt(), 1);
+        QTRY_VERIFY(button->property("selected").toBool());
+        QVERIFY(appearance.apply({{"radius", 16}}));
+        QTRY_COMPARE(window->property("frameRadius").toInt(), 16);
+        QVERIFY(appearance.reset());
+        QTRY_COMPARE(window->property("frameRadius").toInt(), 9);
+
+        QCOMPARE(appearance.categories().size(), 18);
+        for (const auto &entry : appearance.categories()) {
+            const auto section = entry.toMap();
+            const auto name = section.value("key").toString();
+            QVERIFY2(click("category-" + name), qPrintable(name));
+            QTRY_VERIFY(item("appearance-back")->isVisible());
+            if (name == "login") {
+                QTRY_VERIFY(item("login-editor"));
+                QTRY_VERIFY(item("login-apply"));
+            }
+            if (name == "store") {
+                QTRY_VERIFY(item("appearance-store"));
+            }
+            if (name == "keys") {
+                QTRY_VERIFY(item("shortcut-editor"));
+                QVERIFY(click("shortcut-action-0"));
+                QTRY_VERIFY(item("shortcut-key-F"));
+                QTest::keyClick(window, Qt::Key_F);
+                QTRY_COMPARE(appearance.options().value("shortcutKeys").toString(),
+                             QStringLiteral("FIDRAMVNBQ------"));
+                QVERIFY(appearance.undo());
+            } else if (name == "profiles") {
+                QTRY_VERIFY(item("profile-manager"));
+            } else {
+                for (const auto &field : section.value("rows").toList()) {
+                    const auto row = field.toMap();
+                    const auto key = row.value("key").toString();
+                    if (key.isEmpty() || key == "wallpaper" || key == "loginPicture" || key == "palette" || key == "accent")
+                        continue;
+                    QVERIFY(appearance.options().contains(key));
+                    QVERIFY2(item("appearance-" + key), qPrintable(key));
+                }
+            }
+            if (name == "taskbar") {
+                auto realClick = [window](QQuickItem *control) {
+                    QVERIFY(control);
+                    for (auto *a = control->parentItem(); a; a=a->parentItem()) {
+                        if (a->metaObject()->indexOfProperty("contentY") < 0) continue;
+                        const auto y = control->mapToItem(a,QPointF()).y();
+                        if (y < 0 || y > a->height()-96)
+                            a->setProperty("contentY",qMax(0., a->property("contentY").toDouble() + y - 64.));
+                        break;
+                    }
+                    QTest::qWait(30);
+                    const auto center = control->mapToScene(control->boundingRect().center()).toPoint();
+                    QTest::mouseClick(window, Qt::LeftButton, {}, center);
+                };
+                QTest::qWait(40);
+                // A preset controls placement as part of the same undo step.
+                // Reproduce Finder → Windows with actual pointer clicks.
+                QVERIFY(appearance.apply({{"barHideDelay",640}, {"palette",2}}));
+                realClick(item("bar-preset-3"));
+                const auto finder = appearance.options();
+                QCOMPARE(finder.value("barEdge").toInt(), 1);
+                QVERIFY(finder.value("barTop").toBool());
+                realClick(item("bar-preset-2"));
+                const auto windows = appearance.options();
+                QCOMPARE(windows.value("barEdge").toInt(), 0);
+                QVERIFY(!windows.value("barTop").toBool());
+                QCOMPARE(windows.value("barHideDelay"), finder.value("barHideDelay"));
+                QCOMPARE(windows.value("palette"), finder.value("palette"));
+                QCOMPARE(Appearance().options(), windows);
+                QVERIFY(click("appearance-undo"));
+                QTRY_COMPARE(appearance.options(), finder);
+                for (int index : {0, 1}) {
+                    QVERIFY(click("bar-preset-" + QString::number(index)));
+                    QCOMPARE(appearance.options().value("barEdge").toInt(), 0);
+                    QVERIFY(click("bar-preset-3"));
+                }
+                QVERIFY(click("bar-preset-2"));
+                // Manual placement remains available. Reapplying the same
+                // style restores its edge even after a custom vertical rail.
+                for (int edge : {2,3}) {
+                    QVERIFY(appearance.apply({{"barEdge",edge}}));
+                    QTRY_COMPARE(item("bar-gallery")->property("selected").toInt(), -1);
+                    QVERIFY(click("bar-preset-2"));
+                    QTRY_COMPARE(appearance.options(), windows);
+                }
+                realClick(item("appearance-barEdge"));
+                QTRY_VERIFY(item("appearance-barEdge-option-1"));
+                QTest::qWait(35);
+                realClick(item("appearance-barEdge-option-1"));
+                QTRY_VERIFY(appearance.options().value("barTop").toBool());
+                QVERIFY(click("appearance-reset"));
+                QVERIFY(appearance.options().value("barTop").toBool());
+                QVERIFY(click("appearance-reset"));
+                QTRY_VERIFY(!appearance.options().value("barTop").toBool());
+                QVERIFY(click("appearance-undo"));
+                QTRY_VERIFY(appearance.options().value("barTop").toBool());
+            }
+            QVERIFY(click("appearance-back"));
+        }
+        auto *search = item("appearance-filter");
+        QVERIFY(search);
+        QVERIFY(search->setProperty("text", "Scroll speed"));
+        QTRY_VERIFY(item("category-files"));
+        QTRY_VERIFY(!item("category-fonts"));
+        QVERIFY(QMetaObject::invokeMethod(search, "accepted"));
+        QTRY_VERIFY(item("appearance-filesScrollSpeed"));
+    }
+};
+
+int main(int argc, char **argv) {
+    QTemporaryDir temp;
+    if (!temp.isValid())
+        return 1;
+    qputenv("HOME", temp.path().toUtf8());
+    qputenv("XDG_CONFIG_HOME", temp.path().toUtf8());
+    qputenv("XDG_RUNTIME_DIR", temp.path().toUtf8());
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    qputenv("QT_QUICK_BACKEND", "software");
+    QGuiApplication app(argc, argv);
+    QQuickStyle::setStyle("Basic");
+    QDir source(QStringLiteral(LUMA_QML_DIR));
+    for (const auto &file : source.entryList({"*.qml", "qmldir"}, QDir::Files)) {
+        if (!QFile::copy(source.filePath(file), temp.filePath(file)))
+            return 1;
+    }
+    if (!QDir().mkpath(temp.filePath("icons")) ||
+        !QFile::copy(source.filePath("icons/terminal.svg"), temp.filePath("icons/terminal.svg")) ||
+        !QFile::copy(source.filePath("icons/photos.svg"), temp.filePath("icons/photos.svg")) ||
+        !QFile::copy(source.filePath("icons/folder.svg"), temp.filePath("icons/folder.svg")))
+        return 1;
+    QImage pic(120, 60, QImage::Format_ARGB32);
+    pic.fill(QColor("#552496"));
+    if (!pic.save(temp.filePath("wallpaper.png")))
+        return 1;
+    AppearanceTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "AppearanceTest.moc"

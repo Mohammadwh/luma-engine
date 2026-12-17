@@ -1,0 +1,29 @@
+name: Arch Linux desktop
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 55
+    steps:
+      - run: pacman -Syu --noconfirm --needed git
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install official packages
+        run: |
+          pacman -S --needed --noconfirm $(cat scripts/arch-packages.txt)
+          useradd -m builder
+          cp -a . /home/builder/luma
+          chown -R builder:builder /home/builder/luma
+      - name: Build and test as regular user
+        run: |
+          runuser -u builder -- bash -c 'cd ~/luma && export XDG_RUNTIME_DIR=$(mktemp -d) LUMA_JOBS=3 && scripts/build-session.sh'
+      - name: Check system install inside the container
+        run: |
+          cd /home/builder/luma
+          scripts/install-session.sh
+          test -x "$(sed -n 's/^TryExec=//p' desktop/luma.desktop)"
+          python -c "import dbus,gi,PIL"

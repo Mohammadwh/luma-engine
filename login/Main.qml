@@ -1,0 +1,344 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls.Basic
+
+LoginFace {
+    id: screen
+    focus: true
+    // SDDM owns config. User preferences can set colors and switches only.
+    // Paths are restricted to one fixed image and one JSON file per UID.
+    readonly property string ownerId: config.stringValue("SyncUid")
+    readonly property url ownerPath: "file:///var/lib/luma-login/" + ownerId + "/"
+    property var prefs: ({})
+    function colour(key, fallback) {
+        const val = prefs[key] ?? config.stringValue(key);
+        return typeof val === "string" && /^#[a-fA-F0-9]{6}$/.test(val) ? val : fallback;
+    }
+    function flag(key) {
+        return typeof prefs[key] === "boolean" ? prefs[key] : config.boolValue(key);
+    }
+    function value(key, max) {
+        const n = prefs[key] ?? config.intValue(key);
+        return Number.isInteger(n) && n >= 0 && n <= max ? n : 0;
+    }
+    Component.onCompleted: {
+        if (!/^[1-9][0-9]{3,8}$/.test(ownerId)) return;
+        const req = new XMLHttpRequest();
+        req.onreadystatechange = function() {
+            if (req.readyState !== XMLHttpRequest.DONE || !req.responseText || req.responseText.length > 8192) return;
+            try {
+                const data = JSON.parse(req.responseText);
+                if (data && typeof data === "object" && !Array.isArray(data)) screen.prefs = data;
+            } catch (_) { /* Use the installed theme defaults. */ }
+        };
+        req.open("GET", ownerPath + "appearance.json", true);
+        req.send();
+    }
+    accent: colour("Accent", "#733ed0")
+    ink: colour("Text", "#f4f2ff")
+    surface: colour("Surface", "#1c1b31")
+    style: value("Style", 2)
+    placement: value("Layout", 2)
+    dimming: value("Dimming", 80)
+    showClock: flag("ShowClock")
+    clock12: flag("Clock12")
+    showPower: flag("ShowPower")
+    showAvatar: flag("ShowAvatar")
+    wallpaper: {
+        if (prefs.Wallpaper === true) return ownerPath + "background.jpg";
+        const name = config.stringValue("Wallpaper");
+        return Qt.resolvedUrl(/^[a-zA-Z0-9_-]+\.(jpg|jpeg|png)$/.test(name) ? name : "wallpaper.png");
+    }
+    property bool busy: false
+    property int sessionIndex: sessionModel.lastIndex >= 0 && sessionModel.lastIndex < sessionModel.count
+                               ? sessionModel.lastIndex : 0
+    readonly property bool validSession: sessionIndex >= 0 && sessionIndex < sessionModel.count
+    readonly property bool hasKeyboard: typeof keyboard !== "undefined" && !!keyboard
+    readonly property bool caps: hasKeyboard && keyboard.capsLock
+    readonly property var availableLayouts: hasKeyboard ? keyboard.layouts : []
+    readonly property int layoutIndex: hasKeyboard ? keyboard.currentLayout : -1
+    readonly property string layoutName: availableLayouts?.[layoutIndex]?.shortName?.toUpperCase() || ""
+    signal failed()
+    Connections {
+        target: sddm
+        function onLoginFailed() { screen.busy = false; screen.failed(); }
+    }
+
+    component Action: AbstractButton {
+        id: button
+        width: Math.max(64, caption.implicitWidth + 32)
+        height: 44
+        hoverEnabled: true
+        Accessible.name: text
+        property bool quiet: false
+        contentItem: Text {
+            id: caption
+            text: button.text
+            textFormat: Text.PlainText
+            font.pixelSize: 15
+            color: screen.ink
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 12
+            color: button.down ? screen.solid : button.hovered ? Qt.tint(screen.base,"#28ffffff")
+                   : button.quiet ? "transparent" : Qt.alpha(screen.base,.84)
+            border.color: button.visualFocus ? screen.tint : button.quiet ? "transparent" : screen.line
+        }
+    }
+    component Picker: ComboBox {
+        id: pick
+        property bool heading: false
+        textRole: "name"
+        height: 44
+        hoverEnabled: true
+        palette.window: screen.base
+        palette.button: screen.base
+        palette.mid: screen.line
+        palette.text: screen.ink
+        palette.buttonText: screen.ink
+        palette.highlight: screen.solid
+        palette.highlightedText: screen.ink
+        palette.dark: screen.ink
+        font.pixelSize: 15
+        contentItem: Text {
+            leftPadding: 16; rightPadding: 16
+            text: pick.displayText
+            textFormat: Text.PlainText
+            font.pixelSize: pick.heading ? 28 : 15
+            font.weight: pick.heading ? Font.DemiBold : Font.Normal
+            color: screen.ink
+            horizontalAlignment: pick.heading ? Text.AlignHCenter : Text.AlignLeft
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+        indicator: Text {
+            anchors.right: parent.right
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            color: screen.ink
+            font.pixelSize: 17
+            text: "▾"
+            visible: pick.count > 1
+        }
+        background: Rectangle {
+            radius: 12
+            color: pick.hovered || pick.down ? Qt.tint(screen.base,"#28ffffff")
+                   : pick.heading ? "transparent" : Qt.alpha(screen.base,.84)
+            border.color: pick.visualFocus ? screen.tint : pick.heading ? "transparent" : screen.line
+        }
+        delegate: ItemDelegate {
+            id: option
+            required property int index
+            width: pick.width
+            height: 39
+            text: pick.textAt(index)
+            highlighted: index === pick.highlightedIndex
+            background: Rectangle { color: option.highlighted ? screen.solid : screen.base }
+            contentItem: Text {
+                text: option.text
+                textFormat: Text.PlainText
+                color: screen.ink
+                font.pixelSize: 15
+                elide: Text.ElideRight
+                verticalAlignment: Text.AlignVCenter
+            }
+        }
+    }
+    signIn: Component {
+        Item {
+            id: form
+            property bool manual: userModel.count === 0
+            property bool denied: false
+            readonly property string loginName: manual ? entry.text.trim() : users.currentText
+            enabled: !screen.busy
+            function reset() {
+                secret.clear();
+                denied = false;
+                if (manual) entry.forceActiveFocus();
+                else secret.forceActiveFocus();
+            }
+            function submit() {
+                if (screen.busy || !screen.validSession) return;
+                if (!loginName) { entry.forceActiveFocus(); return; }
+                denied = false;
+                screen.busy = true;
+                sddm.login(loginName, secret.text, screen.sessionIndex);
+                secret.clear();
+            }
+            Component.onCompleted: reset()
+            Connections {
+                target: screen
+                function onFailed() { form.denied = true; secret.forceActiveFocus(); }
+            }
+            Picker {
+                id: users
+                objectName: "accounts"
+                heading: true
+                visible: !form.manual
+                width: parent.width
+                model: userModel
+                currentIndex: userModel.lastIndex >= 0 && userModel.lastIndex < count ? userModel.lastIndex : 0
+                onActivated: form.reset()
+                Accessible.name: "Account"
+            }
+            TextField {
+                id: entry
+                objectName: "login-name"
+                visible: form.manual
+                placeholderText: "User name"
+                placeholderTextColor: screen.soft
+                Accessible.name: placeholderText
+                font.pixelSize: 17
+                leftPadding: 16
+                width: parent.width; height: 49
+                color: screen.ink
+                inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                onTextEdited: secret.clear()
+                onAccepted: secret.forceActiveFocus()
+                background: Rectangle {
+                    radius: 12; color: screen.field
+                    border.color: entry.activeFocus ? screen.tint : screen.line
+                }
+            }
+            TextField {
+                id: secret
+                objectName: "login-password"
+                y: 66; width: parent.width; height: 49
+                leftPadding: 16; rightPadding: 52
+                placeholderText: "Password"
+                placeholderTextColor: screen.soft
+                Accessible.name: placeholderText
+                echoMode: TextInput.Password
+                passwordMaskDelay: 0
+                inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                font.pixelSize: 16
+                color: screen.ink
+                onTextEdited: form.denied = false
+                onAccepted: form.submit()
+                Keys.onEscapePressed: clear()
+                background: Rectangle {
+                    radius: 12; color: screen.field
+                    border.color: secret.activeFocus ? screen.tint : screen.line
+                    border.width: secret.activeFocus ? 2 : 1
+                }
+            }
+            AbstractButton {
+                id: enter
+                objectName: "sign-in"
+                x: parent.width-width-6; y: secret.y+6
+                width: 37; height: 37
+                Accessible.name: "Sign in"
+                enabled: screen.validSession && !!form.loginName
+                hoverEnabled: true
+                opacity: enabled ? 1 : .56
+                onClicked: form.submit()
+                background: Rectangle {
+                    color: enter.hovered ? Qt.lighter(screen.solid,1.18) : screen.solid
+                    border.color: enter.visualFocus ? screen.ink : "transparent"
+                    radius: 9
+                }
+                contentItem: Text {
+                    text: screen.busy ? "…" : "→"
+                    color: "white"; font.pixelSize: 23
+                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                }
+            }
+            Text {
+                objectName: "login-feedback"
+                y: 122; width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: !screen.validSession ? "No desktop sessions found" :
+                      form.denied ? "Sign-in failed. Please try again." :
+                      screen.caps ? "Caps Lock is on" : ""
+                color: form.denied ? "#ffbec5" : screen.soft
+                font.pixelSize: 14
+            }
+            Action {
+                objectName: "toggle-account"
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 143; height: 38
+                quiet: true
+                visible: userModel.count > 0
+                text: form.manual ? "Choose an account" : "Other user"
+                onClicked: { form.manual = !form.manual; form.reset(); }
+            }
+        }
+    }
+    footer: Component {
+        Item {
+            id: tools
+            enabled: !screen.busy
+            Picker {
+                objectName: "sessions"
+                width: Math.max(170,Math.min(282,parent.width-tray.width-12))
+                model: sessionModel
+                currentIndex: screen.sessionIndex
+                Accessible.name: "Desktop session"
+                onActivated: index => screen.sessionIndex = index
+            }
+            Row {
+                id: tray
+                anchors.right: parent.right
+                spacing: 8
+                Action {
+                    objectName: "keyboard"
+                    text: screen.layoutName
+                    width: 68
+                    visible: !!text
+                    enabled: screen.availableLayouts.length > 1
+                    Accessible.name: "Keyboard layout"
+                    onClicked: keyboard.currentLayout = (keyboard.currentLayout + 1) % screen.availableLayouts.length
+                }
+                Action {
+                    id: powerButton
+                    objectName: "power"
+                    text: "Power"
+                    visible: screen.showPower && (sddm.canPowerOff || sddm.canReboot || sddm.canSuspend)
+                    onClicked: power.open()
+                }
+            }
+            Popup {
+                id: power
+                x: tools.width - width
+                y: -height - 10
+                width: 213; height: actions.height + 16
+                padding: 8
+                focus: true
+                onClosed: confirmation = ""
+                property string confirmation: ""
+                background: Rectangle { radius: 16; color: screen.base; border.color: screen.line }
+                Column {
+                    id: actions
+                    width: parent.width
+                    spacing: 3
+                    Action {
+                        width: parent.width; quiet: true
+                        visible: sddm.canSuspend
+                        text: "Sleep"
+                        onClicked: { power.close(); sddm.suspend(); }
+                    }
+                    Action {
+                        width: parent.width; quiet: true
+                        visible: sddm.canReboot
+                        text: power.confirmation === "restart" ? "Confirm restart" : "Restart"
+                        onClicked: {
+                            if (power.confirmation !== "restart") power.confirmation = "restart";
+                            else { power.close(); sddm.reboot(); }
+                        }
+                    }
+                    Action {
+                        width: parent.width; quiet: true
+                        visible: sddm.canPowerOff
+                        text: power.confirmation === "off" ? "Confirm shut down" : "Shut down"
+                        onClicked: {
+                            if (power.confirmation !== "off") power.confirmation = "off";
+                            else { power.close(); sddm.powerOff(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

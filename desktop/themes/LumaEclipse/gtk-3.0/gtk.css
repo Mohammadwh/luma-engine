@@ -1,0 +1,91 @@
+/* Preserve GTK's built-in Adwaita widgets. GSettings supplies button order. */
+@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-dark.css");
+
+headerbar,
+.titlebar:not(headerbar) {
+  background-color: #191829;
+  background-image: linear-gradient(to bottom, #211f36, #191829);
+  color: #f4f2ff;
+  border-bottom-color: #36354a;
+  padding-right: 0;
+}
+
+/* A default titlebar has no application toolbar to accommodate. */
+headerbar.default-decoration,
+.default-decoration.titlebar:not(headerbar) {
+  padding: 0 0 0 6px;
+}
+
+/* Include stand-alone titlebutton nodes synthesized by GTK clients.
+   Keep a 16px asset in the middle of the entire rectangular hit area. */
+button.titlebutton.minimize,
+button.titlebutton.maximize,
+button.titlebutton.restore,
+button.titlebutton.close,
+headerbar button.titlebutton.minimize,
+headerbar button.titlebutton.maximize,
+headerbar button.titlebutton.restore,
+headerbar button.titlebutton.close,
+.titlebar button.titlebutton.minimize,
+.titlebar button.titlebutton.maximize,
+.titlebar button.titlebutton.restore,
+.titlebar button.titlebutton.close {
+  min-width: 46px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+  background-color: transparent;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 16px 16px;
+  transition: background-color 80ms ease-out;
+}
+
+/* Replace only the four caption symbols. Other buttons retain their icons. */
+button.titlebutton.minimize,
+button.titlebutton.maximize,
+button.titlebutton.restore,
+button.titlebutton.close {
+  color: transparent;
+}
+
+button.titlebutton.minimize > image,
+button.titlebutton.maximize > image,
+button.titlebutton.restore > image,
+button.titlebutton.close > image {
+  opacity: 0;
+}
+
+button.titlebutton.minimize { background-image: url("../assets/minimize.svg"); }
+button.titlebutton.maximize { background-image: url("../assets/maximize.svg"); }
+.maximized button.titlebutton.maximize,
+button.titlebutton.restore { background-image: url("../assets/restore.svg"); }
+button.titlebutton.close { background-image: url("../assets/close.svg"); }
+
+button.titlebutton.minimize:hover,
+button.titlebutton.maximize:hover,
+button.titlebutton.restore:hover {
+  background-color: rgba(255, 255, 255, 0.13);
+}
+
+button.titlebutton.minimize:active,
+button.titlebutton.maximize:active,
+button.titlebutton.restore:active {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+button.titlebutton.close:hover { background-color: #c42b1c; }
+button.titlebutton.close:active { background-color: #a2251a; }
+
+headerbar.titlebar button.titlebutton.close:hover,
+.titlebar button.titlebutton.close:hover {
+  background-color: #c42b1c;
+  border-top-right-radius: 7px;
+}
+.maximized .titlebar button.titlebutton.close:hover { border-top-right-radius: 0; }
+.titlebar button.titlebutton.close:active { background-color: #a2251a; }

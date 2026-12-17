@@ -1,0 +1,426 @@
+//! Per-session control channel between the compositor and its desktop.
+//! Only the shell receives application IDs and window titles. Commands are fixed.
+use crate::{state::Backend, AnvilState};
+
+#[path = "history_paste.rs"]
+mod history_paste;
+#[path = "tasks.rs"]
+pub(crate) mod tasks;
+#[path = "thumbnails.rs"]
+pub(crate) mod thumbnails;
+use std::{
+    env, fs, io,
+    os::unix::net::UnixDatagram,
+    path::PathBuf,
+    process::{Child, Command},
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
+use tracing::{error, info, warn};
+
+#[cfg(feature="xwayland")]
+#[path="game_cursor.rs"]
+mod game_cursor;
+pub struct Session {
+    #[cfg(feature="xwayland")]
+    game_cursor: game_cursor::Recovery,
+    path: PathBuf,
+    ctl: UnixDatagram,
+    child: Child,
+    broker: Option<crate::screenshot::cast::Broker>,
+    policy_agent: Option<Child>,
+    check: Instant,
+    preview: bool,
+    shell: PathBuf,
+    last_tasks: Vec<u8>,
+    last_bar: Vec<u8>,
+    capture_status: [u8; 6],
+    capture_notice: Option<Vec<u8>>,
+    paste: history_paste::Paste,
+}
+
+fn prepend(cmd: &mut Command, key: &str, directory: &std::path::Path, fallback: &str) {
+    let tail = env::var_os(key)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| fallback.into());
+    let values = std::iter::once(directory.to_path_buf()).chain(env::split_paths(&tail));
+    if let Ok(value) = env::join_paths(values) {
+        cmd.env(key, value);
+    }
+}
+
+fn displays(cmd: &mut Command, socket: &str, display: Option<u32>) {
+    cmd.env("WAYLAND_DISPLAY", socket)
+        .env("XDG_SESSION_TYPE", "wayland")
+        .env("XDG_CURRENT_DESKTOP", "Luma")
+        .env("XDG_SESSION_DESKTOP", "luma")
+        .env_remove("WAYLAND_SOCKET");
+    if let Some(number) = display {
+        cmd.env("DISPLAY", format!(":{number}"));
+    } else {
+        cmd.env_remove("DISPLAY");
+    }
+}
+
+// D-Bus and systemd launch apps independently of the panel. Publish only the
+// display and desktop identity, never the shell control socket or its private
+// configuration. A preview must never point host services at a nested output.
+fn publish_displays(socket: &str, display: Option<u32>) {
+    let mut cmd = Command::new("dbus-update-activation-environment");
+    displays(&mut cmd, socket, display);
+    cmd.args([
+        "--systemd",
+        "WAYLAND_DISPLAY",
+        "XDG_SESSION_TYPE",
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_DESKTOP",
+    ]);
+    if display.is_some() {
+        cmd.arg("DISPLAY");
+    } else {
+        cmd.arg("DISPLAY=");
+    }
+    // Bound the delay in case the user's bus is unavailable at login.
+    let Ok(mut child) = cmd.spawn() else {
+        warn!("dbus-update-activation-environment unavailable");
+        return;
+    };
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(status)) => {
+                warn!(%status, "Could not update D-Bus activation environment");
+                break;
+            }
+            Ok(None) if start.elapsed() < Duration::from_millis(1200) => {
+                std::thread::sleep(Duration::from_millis(8))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                warn!("D-Bus environment update timed out");
+                break;
+            }
+        }
+    }
+}
+
+fn client(
+    socket: &str,
+    display: Option<u32>,
+    program: &std::path::Path,
+    path: &std::path::Path,
+) -> Command {
+    let mut cmd = Command::new(program);
+    displays(&mut cmd, socket, display);
+    if let Some(bin) = program.parent() {
+        let share = bin.parent().unwrap_or(bin).join("share");
+        let config = share.join("luma/desktop/fonts.conf");
+        if config.is_file() {
+            cmd.env("FONTCONFIG_FILE", config);
+        }
+        prepend(&mut cmd, "PATH", bin, "/usr/local/bin:/usr/bin:/bin");
+        prepend(
+            &mut cmd,
+            "XDG_DATA_DIRS",
+            &share,
+            "/usr/local/share:/usr/share",
+        );
+        if share.join("themes/LumaEclipse/gtk-3.0/gtk.css").is_file()
+            && env::var("LUMA_GTK_THEME").as_deref() != Ok("0")
+        {
+            cmd.env("GTK_THEME", "LumaEclipse");
+        }
+    }
+    cmd.env_remove("LUMA_PREVIEW_FD")
+        .env_remove("NIRI_SOCKET")
+        .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+        .env_remove("QT_WAYLAND_SHELL_INTEGRATION")
+        .env("QT_QPA_PLATFORM", "wayland")
+        .env("LUMA_CONTROL", path);
+    cmd
+}
+
+impl Session {
+    pub(crate) fn start(
+        socket: &str,
+        native: bool,
+        display: Option<u32>,
+        thumbnails: &mut thumbnails::Thumbnails,
+    ) -> io::Result<Self> {
+        let runtime = env::var_os("XDG_RUNTIME_DIR").ok_or(io::ErrorKind::NotFound)?;
+        let path =
+            PathBuf::from(runtime).join(format!("luma-{}-{}.sock", socket, std::process::id()));
+        let ctl = UnixDatagram::bind(&path)?;
+        ctl.set_nonblocking(true)?;
+        let executable = env::current_exe()?.with_file_name("luma-desktop");
+        let broker = if native || env::var("LUMA_PRIVATE_PREVIEW").as_deref()==Ok("1") && env::var("LUMA_TEST_CAST").as_deref()==Ok("1") {
+            let mut cmd=Command::new(executable.with_file_name("luma-cast"));
+            displays(&mut cmd,socket,display);
+            cmd.env("GDK_BACKEND","wayland");
+            crate::screenshot::cast::Broker::spawn(cmd).map_err(|e|warn!(%e,"Screen sharing unavailable")).ok()
+        } else {None};
+        if native {
+            publish_displays(socket, display);
+        }
+        let mut command = client(socket, display, &executable, &path);
+        if let Err(err) = thumbnails.attach(&mut command) {
+            warn!(%err, "Taskbar previews unavailable");
+        }
+        let child = command
+            .env("LUMA_NATIVE_SESSION", if native { "1" } else { "0" })
+            .arg("--shell")
+            .spawn()
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&path);
+            })?;
+        // Each native logind session needs its own polkit prompt. Never
+        // register an authentication agent from nested or test sessions.
+        let policy_agent = if native {
+            [
+                "/usr/lib/hyprpolkitagent/hyprpolkitagent",
+                "/usr/lib/polkit-kde-authentication-agent-1",
+                "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1",
+                "/usr/libexec/polkit-gnome-authentication-agent-1",
+            ]
+            .into_iter()
+            .find(|p| std::path::Path::new(p).is_file())
+            .and_then(|program| {
+                let mut cmd = Command::new(program);
+                displays(&mut cmd, socket, display);
+                cmd.env_remove("QT_WAYLAND_SHELL_INTEGRATION")
+                    .env("QT_QPA_PLATFORM", "wayland")
+                    .spawn()
+                    .inspect_err(|e| warn!(%e, "System authorization agent unavailable"))
+                    .ok()
+            })
+        } else {
+            None
+        };
+        info!(?path, "Eclipse desktop started");
+        let shell = PathBuf::from(format!("{}.{}", path.display(), child.id()));
+        Ok(Self {
+            #[cfg(feature="xwayland")]
+            game_cursor: Default::default(),
+            shell,
+            last_tasks: Vec::new(),
+            last_bar: Vec::new(),
+            capture_status: [0; 6],
+            capture_notice: None,
+            paste: Default::default(),
+            path,
+            ctl,
+            child,
+            broker,
+            policy_agent,
+            check: Instant::now(),
+            preview: !native && env::var("LUMA_PRIVATE_PREVIEW").as_deref() == Ok("1"),
+        })
+    }
+    pub fn dispatch<B: Backend>(&mut self, state: &mut AnvilState<B>) {
+        #[cfg(feature="xwayland")]
+        self.game_cursor.tick(state);
+        if let Some(b)=&mut self.broker {b.tick(state);}
+        if self.check.elapsed() > Duration::from_millis(500) {
+            self.check = Instant::now();
+            if let Ok(Some(status)) = self.child.try_wait() {
+                error!(?status, "Luma shell exited, closing session");
+                state.running.store(false, Ordering::SeqCst);
+                return;
+            }
+        }
+        // Deliver interactive requests on the next compositor tick rather than
+        // waiting for the taskbar's next periodic status update.
+        let shell = &self.shell;
+        if let Some(action) = state.panel_action {
+            if self.ctl.send_to(&[action], shell).is_ok() {
+                state.panel_action = None;
+            }
+        }
+        if let Some(result) = state.publish_capture() {
+            self.capture_notice = Some(result);
+        }
+        if let Some(data) = self.capture_notice.as_mut() {
+            match self.ctl.send_to(data, shell) {
+                Ok(_) => self.capture_notice = None,
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => (),
+                // Small socket limits should only cost the thumbnail.
+                Err(_) if data.len() > 13 => data.truncate(9),
+                Err(_) => self.capture_notice = None,
+            }
+        }
+        let status = state.capture.status();
+        if self.capture_status != status && self.ctl.send_to(&status, shell).is_ok() {
+            self.capture_status = status;
+        }
+        if let Some(packet) = tasks::take_menu(state) {
+            let _ = self.ctl.send_to(&packet, shell);
+        }
+        self.paste.dispatch(state);
+        let preview = self.preview;
+        let mut packet = [0u8; 1024];
+        for _ in 0..16 {
+            let Ok((len, from)) = self.ctl.recv_from(&mut packet) else {
+                break;
+            };
+            let is_shell = from.as_pathname() == Some(shell.as_path());
+            match &packet[..len] {
+                b"status" => {
+                    if is_shell {
+                        let edges = tasks::covered_edges(state);
+                        if edges != self.last_bar && self.ctl.send_to(&edges, shell).is_ok() {
+                            self.last_bar = edges;
+                        }
+                        let update = tasks::packet(state);
+                        if update != self.last_tasks && self.ctl.send_to(&update, shell).is_ok() {
+                            self.last_tasks = update;
+                        }
+                    }
+                }
+                [b'J', data @ ..] if is_shell => {
+                    if let Some(prefs) = crate::effects::Effects::parse(data) {
+                        // Switching between native and composited surfaces changes
+                        // damage history even if clients keep the same buffer.
+                        if state.effects.glass != prefs.glass ||
+                            (state.effects.bar_finish == 3) != (prefs.bar_finish == 3) {
+                            for output in state.space.outputs() {
+                                state.backend_data.reset_buffers(output);
+                            }
+                        }
+                        state.effects = prefs;
+                    }
+                    continue;
+                }
+                [b'K', data @ ..] if is_shell => {
+                    if let Some(prefs) = crate::input_handler::InputPreferences::parse(data) {
+                        state.input_preferences = prefs;
+                    }
+                    continue;
+                }
+                [b'M', data @ ..] if is_shell => tasks::menu_action(state, data),
+                b"history-open" if is_shell => self.paste.open(state),
+                b"paste-history" if is_shell => self.paste.accept(),
+                b"report" => {
+                    if let Some(p) = from.as_pathname() {
+                        let msg =
+                            format!("{} {}", state.desk_number(), state.space.elements().count());
+                        let _ = self.ctl.send_to(msg.as_bytes(), p);
+                    }
+                    continue;
+                }
+                [b'Q', stamp @ ..] if is_shell && stamp.len() == 8 => {
+                    state.capture.save_copy(u64::from_be_bytes(stamp.try_into().unwrap()));
+                }
+                b"stop-recording" if is_shell => state.capture.stop_recording(),
+                b"logout" if is_shell => {
+                    state.running.store(false, Ordering::SeqCst);
+                    return;
+                }
+                [b'N', data @ ..] if is_shell && data.len() > 4 && len < packet.len() => {
+                    let (ticket, targets) = data.split_at(4);
+                    let matched = std::str::from_utf8(targets)
+                        .is_ok_and(|names| state.focus_notification(names));
+                    if !matched && ticket != [0; 4] {
+                        let mut reply = [b'n'; 5];
+                        reply[1..].copy_from_slice(ticket);
+                        let _ = self.ctl.send_to(&reply, shell);
+                    }
+                }
+                [b'W', data @ ..] if is_shell || preview => tasks::action(state, data, false),
+                [b'X', data @ ..] if is_shell => tasks::action(state, data, true),
+                b"overview" if is_shell || preview => state.toggle_overview(),
+                b"desktop" if is_shell || preview => state.toggle_desktop(),
+                b"power" => state.panel_action = Some(b'P'),
+                // The automated capture probe is absent from real sessions.
+                b"test-print" if preview => state.request_screenshot(),
+                b"test-tab" if preview => state.step_switcher(false),
+                b"test-reverse" if preview => state.step_switcher(true),
+                b"test-cancel" if preview => state.finish_switcher(false),
+                b"test-commit" if preview => state.finish_switcher(true),
+                b"test-tasks" if preview => {
+                    if let Some(p) = from.as_pathname() {
+                        let _ = self.ctl.send_to(&tasks::packet(state), p);
+                    }
+                    continue;
+                }
+                b"quick" => state.panel_action = Some(b'A'),
+                b"launcher" => state.panel_action = Some(b'L'),
+                [b'd', n @ b'1'..=b'4'] => state.switch_desk(n - b'0'),
+                b"minimize" => state.minimize_window(),
+                b"cycle" => state.cycle_window(),
+                b"files" => state.open_luma("files"),
+                b"settings" => state.open_luma("settings"),
+                b"photos" => state.open_luma("photos"),
+                b"layout" => {
+                    if let Some(keyboard) = state.seat.get_keyboard() {
+                        keyboard.with_xkb_state(state, |mut xkb| xkb.cycle_next_layout());
+                    }
+                }
+                _ => continue,
+            }
+            if let Some(p) = from.as_pathname() {
+                let mut visible = 0u8;
+                for window in state.space.elements() {
+                    visible |= match crate::policy::app_id(window).as_deref() {
+                        Some("luma-files") => 1,
+                        Some("luma-settings") => 2,
+                        Some("luma-photos") => 4,
+                        _ => 0,
+                    };
+                }
+                let layout = state.seat.get_keyboard().map_or(0, |keyboard| {
+                    keyboard.modifier_state().serialized.layout_effective as u8
+                });
+                let _ = self
+                    .ctl
+                    .send_to(&[b'0' + state.desk_number(), visible, layout], p);
+            }
+        }
+    }
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(mut agent) = self.policy_agent.take() {
+            let _ = agent.kill();
+            let _ = agent.wait();
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = fs::remove_file(&self.path);
+    }
+}
+impl<B: Backend> AnvilState<B> {
+    pub fn open_luma(&mut self, id: &str) {
+        let Some(socket) = self.socket_name.as_deref().map(str::to_owned) else {
+            return;
+        };
+        if !matches!(id, "files" | "settings" | "photos" | "terminal")
+            || (id != "terminal" && self.summon_app(&format!("luma-{id}")))
+        {
+            return;
+        }
+        let Ok(exe) = env::current_exe() else { return };
+        let Some(runtime) = env::var_os("XDG_RUNTIME_DIR") else {
+            return;
+        };
+        let path =
+            PathBuf::from(runtime).join(format!("luma-{}-{}.sock", socket, std::process::id()));
+        match client(
+            &socket,
+            self.x11_display(),
+            &exe.with_file_name("luma-desktop"),
+            &path,
+        )
+        .arg(format!("--{id}"))
+        .spawn()
+        {
+            Ok(mut c) => {
+                std::thread::spawn(move || {
+                    let _ = c.wait();
+                });
+            }
+            Err(e) => warn!("Launching Luma {id} failed: {e}"),
+        }
+    }
+}

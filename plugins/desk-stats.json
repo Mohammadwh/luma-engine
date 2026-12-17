@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "id": "desk-stats",
+  "name": "Desk stats",
+  "description": "Window and display counts across your workspaces.",
+  "format": "Windows {windows} · Displays {monitors}"
+}
