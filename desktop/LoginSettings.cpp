@@ -17,7 +17,7 @@
 #include <unistd.h>
 
 namespace {
-const QString helper = QStringLiteral("/usr/local/lib/luma-0.10.0/bin/luma-login-theme");
+const QString helper = QStringLiteral("/usr/local/lib/luma-0.10.3/bin/luma-login-theme");
 const QString theme = QStringLiteral("/usr/share/sddm/themes/luma-eclipse/");
 const QString selection = QStringLiteral("/etc/sddm.conf.d/zz-luma.conf");
 const QByteArray marker = QByteArrayLiteral("# Managed by Luma login\n");

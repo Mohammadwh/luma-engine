@@ -112,6 +112,9 @@ def test():
                     print(f"Desk {desk} · {count} mapped windows")
 
                 expect(1, 0)
+                subprocess.run(["python3",str(Path(__file__).with_name("test-terminal.py"))],
+                               env=dict(os.environ,WAYLAND_DISPLAY=display),check=True,timeout=50)
+                expect(1, 0)
                 # Status is a binary packet: workspace, visible built-ins, XKB group.
                 assert send("status") == "1\x00\x00"
                 assert send("layout") == "1\x00\x01"

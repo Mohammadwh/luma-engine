@@ -20,11 +20,11 @@ Item {
     anchors.bottomMargin: 12 + (edge === 0 ? bar : 0)
     enabled: editing
     function factor(spec) {
-        return Math.max(0, Math.min((spec.scale || 100) / 100, width / 288, height / faceHeight(spec)));
+        return Math.max(0, Math.min((spec.scale || 100) / 100, width / WidgetCatalog.faceWidth(spec.kind), height / faceHeight(spec)));
     }
-    function faceHeight(spec) { return spec.kind === "calendar" ? 242 : 150 }
+    function faceHeight(spec) { return WidgetCatalog.faceHeight(spec.kind) }
     function position(spec) {
-        const w = 288 * factor(spec), h = faceHeight(spec) * factor(spec);
+        const w = WidgetCatalog.faceWidth(spec.kind) * factor(spec), h = faceHeight(spec) * factor(spec);
         return Qt.rect((width-w)*spec.x, (height-h)*spec.y, w, h);
     }
     Repeater {
@@ -42,7 +42,7 @@ Item {
             width: saved.width
             height: saved.height
             WidgetFace {
-                width: 288
+                width: WidgetCatalog.faceWidth(tile.modelData.kind)
                 height: layer.faceHeight(tile.modelData)
                 transformOrigin: Item.TopLeft
                 scale: layer.factor(tile.modelData)

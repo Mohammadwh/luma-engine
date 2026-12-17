@@ -974,7 +974,7 @@ dependencies = [
 
 [[package]]
 name = "luma-compositor"
-version = "0.10.0"
+version = "0.10.3"
 dependencies = [
  "bitflags 2.13.2",
  "fps_ticker",

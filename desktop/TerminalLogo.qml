@@ -38,7 +38,7 @@ Column {
                 Layout.fillWidth: true
                 color: "#dce5f6"; font.family: "monospace"; font.pixelSize: 13
                 elide: Text.ElideRight
-                text: "user @ desktop\n\n── SYSTEM ─────────\nOS     Linux\nWM     Luma\n\n── SESSION ────────\nTERM   kitty"
+                text: "user @ desktop\n\n── SYSTEM ─────────\nOS     Linux\nWM     Luma\n\n── SESSION ────────\nTERM   Luma Terminal"
             }
         }
         Text { anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 12; color: "#9badcc"; text: "Preview" }
@@ -69,7 +69,7 @@ Column {
             }
             QuickLabel {
                 width: parent.width; wrapMode: Text.Wrap; elide: Text.ElideNone; color: Theme.muted
-                text: "Use a PNG, JPEG or WebP. This changes Fastfetch in Kitty. Run fastfetch in a new terminal if your shell does not start it automatically."
+                text: "Use a PNG, JPEG or WebP. Open a new Luma Terminal tab to see the change. Kitty also uses this Fastfetch logo."
             }
             QuickLabel { width: parent.width; wrapMode: Text.Wrap; elide: Text.ElideNone; text: page.manager?.message ?? ""; visible: !!text }
         }

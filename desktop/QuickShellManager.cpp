@@ -322,5 +322,5 @@ void QuickShellManager::setTerminalLogo(const QUrl &url, int width, bool reset) 
     const auto output = QJsonDocument(config).toJson(QJsonDocument::Compact);
     if (output.size()>16384 || !commitPrivate(path,output)) return report("Could not save Fastfetch settings.");
     if (reset) QFile::remove(backup);
-    report("Saved. Open Kitty and run fastfetch to see the logo.");
+    report("Saved. Open a new terminal tab to see the logo.");
 }

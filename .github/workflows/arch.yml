@@ -9,7 +9,7 @@ jobs:
     timeout-minutes: 55
     steps:
       - run: pacman -Syu --noconfirm --needed git
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Install official packages
@@ -27,3 +27,13 @@ jobs:
           scripts/install-session.sh
           test -x "$(sed -n 's/^TryExec=//p' desktop/luma.desktop)"
           python -c "import dbus,gi,PIL"
+
+      - name: Exercise installed desktop with a fresh home and no Ryoku
+        run: |
+          set -eu
+          if pacman -Qq | grep -Ei '^(ryoku|cachyos)(-|$)'; then exit 1; fi
+          cd /home/builder/luma
+          prefix=$(dirname "$(dirname "$(sed -n 's/^TryExec=//p' desktop/luma.desktop)")")
+          runuser -u builder -- scripts/test-session.sh "$prefix"
+          runuser -u builder -- python scripts/test-luma-store.py
+          runuser -u builder -- python scripts/test-luma-backgrounds.py

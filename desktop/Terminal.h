@@ -17,7 +17,7 @@ inline QString program() {
         return QStandardPaths::findExecutable(requested);
 
     for (const auto &name :
-         {"kitty", "foot", "weston-terminal", "konsole", "alacritty", "ghostty", "wezterm"}) {
+         {"luma-terminal", "kitty", "foot", "weston-terminal", "konsole", "alacritty", "ghostty", "wezterm"}) {
         const auto path = QStandardPaths::findExecutable(QString::fromLatin1(name));
         if (!path.isEmpty())
             return path;

@@ -4,9 +4,9 @@ set -euo pipefail
 umask 022
 root="$(cd "$(dirname "$0")/.." && pwd)"
 stage="$(realpath -e "${1:-$root/build-session/stage}")"
-dest=/usr/local/lib/luma-0.10.0
+dest=/usr/local/lib/luma-0.10.3
 sessions=/usr/share/wayland-sessions
-entry="$sessions/luma-0.10.0.desktop"
+entry="$sessions/luma-0.10.3.desktop"
 if [[ $EUID != 0 ]]; then
     echo "Install as an administrator with sudo scripts/install-session.sh '$stage'" >&2
     exit 1
@@ -54,6 +54,8 @@ for part in Main.qml LoginFace.qml metadata.desktop theme.conf wallpaper.png; do
     fi
 done
 test -x "$stage/bin/luma-login-theme"
+test -x "$stage/bin/luma-terminal"
+test -s "$stage/share/luma/desktop/luma.svg"
 test -x "$stage/bin/luma-store"
 test -x "$stage/bin/luma-backgrounds"
 mkdir -p /usr/local/lib "$sessions"
@@ -66,8 +68,8 @@ done
 install -m755 "$stage/bin/luma-cast" "$stage/bin/luma-cast.so" "$pending/bin/"
 install -Dm644 "$stage/share/xdg-desktop-portal/portals/lumacast.portal" "$pending/share/xdg-desktop-portal/portals/lumacast.portal"
 assets="$stage/share/luma/desktop"
-install -m755 "$stage/bin/luma-backgrounds" "$stage/bin/luma-login-theme" "$stage/bin/luma-store" "$pending/bin/"
-install -m644 "$assets"/*.qml "$assets"/fonts.conf "$assets"/qmldir "$assets"/wallpaper.png "$pending/share/luma/desktop/"
+install -m755 "$stage/bin/luma-terminal" "$stage/bin/luma-backgrounds" "$stage/bin/luma-login-theme" "$stage/bin/luma-store" "$pending/bin/"
+install -m644 "$assets/luma.svg" "$assets"/*.qml "$assets"/fonts.conf "$assets"/qmldir "$assets"/wallpaper.png "$pending/share/luma/desktop/"
 install -d -m755 "$pending/share/luma/desktop/backgrounds"
 install -m644 "$assets"/backgrounds/*.webp "$pending/share/luma/desktop/backgrounds/"
 install -m644 "$assets"/icons/*.svg "$pending/share/luma/desktop/icons/"
@@ -94,4 +96,4 @@ if "$install_greeter"; then
     install -m644 "$stage"/share/luma/login/{Main.qml,LoginFace.qml,metadata.desktop,theme.conf,wallpaper.png} "$greeter/"
 fi
 "$root/scripts/install-file-portal.sh" "$dest"
-echo 'Luma (Eclipse 0.10.0) is now available in the session chooser.'
+echo 'Luma (Eclipse 0.10.3) is now available in the session chooser.'

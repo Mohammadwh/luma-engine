@@ -62,6 +62,8 @@ Column {
     }
     function addTemplate(spec) {
         if (!spec || !kinds.includes(spec.kind) || full) return false;
+        if (spec.kind === "goodnight") spec = Object.assign({scale:75,x:.5,y:.08,style:2},spec);
+        if (spec.kind === "waveform") spec = Object.assign({x:.52,y:.94,style:2},spec);
         const style = typeof spec.style === "string" ? ["glass","surface","minimal"].indexOf(spec.style) : spec.style;
         const item = {kind:spec.kind, style:style >= 0 ? style : 0,
                       color:spec.color || "", scale:spec.scale || 100, text:spec.text || ""};

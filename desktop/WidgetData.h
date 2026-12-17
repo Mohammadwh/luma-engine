@@ -14,6 +14,7 @@ class WidgetData final : public QObject {
     Q_OBJECT
     Q_PROPERTY(int cpu READ cpu NOTIFY systemChanged)
     Q_PROPERTY(int memory READ memory NOTIFY systemChanged)
+    Q_PROPERTY(QVariantList waveform READ waveform NOTIFY waveChanged)
     Q_PROPERTY(QVariantList levels READ levels NOTIFY audioChanged)
     Q_PROPERTY(QString audioStatus READ audioStatus NOTIFY audioChanged)
     Q_PROPERTY(QString title READ title NOTIFY mediaChanged)
@@ -30,6 +31,7 @@ class WidgetData final : public QObject {
     ~WidgetData() override;
     int cpu() const { return cpuPercent; }
     int memory() const { return memoryPercent; }
+    QVariantList waveform() const { return points; }
     QVariantList levels() const { return bars; }
     QString audioStatus() const { return status; }
     QString title() const { return track; }
@@ -47,6 +49,7 @@ class WidgetData final : public QObject {
 
   signals:
     void screenChanged();
+    void waveChanged();
     void audioChanged();
     void systemChanged();
     void mediaChanged();
@@ -63,6 +66,12 @@ class WidgetData final : public QObject {
     quint64 sessionPoll = 0;
     qint64 activeMs = 0;
     QString activeLabel;
+    QProcess monitor;
+    QTimer waveTimer;
+    int waveUsers = 0;
+    QVariantList points;
+    QByteArray samples;
+    void readWave();
     void startAudio();
     void resetAudio(const QString &message);
     void readAudio(const QByteArray &bytes);

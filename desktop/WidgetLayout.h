@@ -18,7 +18,7 @@ inline QString label(const QVariant &value, int limit) {
 inline QVariantList normalize(const QVariant &value) {
     static const QStringList kinds{"clock", "calendar", "spectrum", "system", "media", "text", "analog",
         "weather","image","converter","battery","events","todo","timer","shape","date",
-        "editorial","uptime","news","japanese","world","user","controls","screen","day","captures"};
+        "editorial","uptime","news","japanese","world","user","controls","screen","day","captures","goodnight","waveform"};
     QVariantList clean;
     for (const auto &entry : value.toList()) {
         const auto map = entry.toMap();

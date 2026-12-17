@@ -1,6 +1,6 @@
 # Luma Eclipse
 
-**0.10.0 · Experimental Wayland desktop for Linux**
+**0.10.3 · Experimental Wayland desktop for Linux**
 
 [راهنمای فارسی](docs/guide-fa.md) · [Luma Studio 0.2](#luma-studio-02) · [Contributing](CONTRIBUTING.md)
 
@@ -15,9 +15,12 @@ cd luma-engine
 ./scripts/install-arch.sh
 ```
 
-The installer performs a full system update, installs [official packages](scripts/arch-packages.txt), builds as your regular user and runs the desktop tests before installing the session. Allow several GB of free space. It enables SDDM and graphical boot when no display manager is configured, Bluetooth, and NetworkManager unless iwd or systemd-networkd is enabled. Review the script first if you already manage these services. It does not reboot or change the current session. Reboot when ready and select **Luma (Eclipse 0.10.0)**. For a terminal-only boot use `sudo systemctl set-default multi-user.target` from a TTY. This project is experimental. Device support depends on the kernel and graphics driver.
+The installer performs a full system update, installs [official packages](scripts/arch-packages.txt), builds as your regular user and runs the desktop tests before installing the session. Allow several GB of free space. It enables SDDM and graphical boot when no display manager is configured, Bluetooth, and NetworkManager unless iwd or systemd-networkd is enabled. Review the script first if you already manage these services. It does not reboot or change the current session. Reboot when ready and select **Luma (Eclipse 0.10.3)**. For a terminal-only boot use `sudo systemctl set-default multi-user.target` from a TTY. This project is experimental. Device support depends on the kernel and graphics driver.
 
-- **Settings → Terminal** previews a Fastfetch logo and saves a local PNG for Kitty. Restore original reverts the logo. Run `fastfetch` in Kitty. To show it at startup on a fresh Bash account, optionally add `[[ $- == *i* && -n ${KITTY_WINDOW_ID:-} ]] && fastfetch` to ~/.bashrc once. Existing shell startup files are left untouched.
+- Luma Terminal uses graphical GTK tabs and a separate VTE shell per tab. Use **+** or Ctrl+T for a new tab, Ctrl+Tab and Ctrl+Shift+Tab to switch, Ctrl+Shift+W to close. Existing Kitty settings are preserved.
+- Add **Good Night** or **Line Visualizer** under Personalization → Desktop widgets. The waveform reads only the playback monitor while visible and keeps no audio files.
+- **Settings → Terminal** changes the Fastfetch logo. A fresh account gets the bundled Luma logo and a system summary in every new tab, without modifying shell startup files. Set `LUMA_FETCH=0` before starting Luma Terminal to opt out. Existing Fastfetch shell hooks control their own output. For a custom hook, pass `--data-raw "$LUMA_FETCH_LOGO" --pipe false` to Fastfetch only when that variable is nonempty.
+- **Good Night** and **Line Visualizer** are local widgets. They use the system clock and the default playback monitor. Audio visualization requires a running PipeWire/PulseAudio session. The online store can query the Ryoku and Omarchy catalogs when available. No Ryoku packages, shell files, accounts or background processes are required for the desktop, terminal or built-in widgets.
 - **Personalization → QuickShell** manages local profiles and creates clocks with adjustable placement, time and date, color, size, background, margins and corners. Choose Apply design above to update an unmodified Luma clock. Review third-party shell.qml before launching.
 - The standalone desktop does not need Ryoku or CachyOS. The online gallery imports supported designs into Luma renderers and does not execute remote shell code.
 
@@ -35,7 +38,7 @@ Install these dependencies for Eclipse. The root CMake project builds the separa
 - C and C++20 compilers, the Wayland client development files, `wayland-scanner`, CMake 3.22+, Ninja, pkg-config, GIO Unix development files (`gio-unix-2.0`), libarchive 3.5+ development files (`libarchive` on Arch, `libarchive-dev` on Debian), LayerShellQt development files and Qt 6.6+ with DBus, WaylandClient, QML, Quick, Quick Controls, SVG and Qt Test. Include the QtCore, QtQuick.Dialogs and Qt.labs.folderlistmodel QML modules. Install the Qt image format plugins for WebP and TIFF.
 - Rust and Cargo. The compositor pins [Smithay](https://github.com/Smithay/smithay) 0.7.0. Install development files for Wayland, EGL, Vulkan, DRM, GBM, libudev, libinput, libxkbcommon, libseat and Pixman. Window previews also require the Cairo, Pango, PangoCairo and GObject shared libraries. Install the US and Iranian keymaps from xkeyboard-config.
 - Install `dbus-update-activation-environment` for D-Bus and systemd user services, and `Xwayland` for X11 clients. Native Wayland apps work without Xwayland. Install `xdg-desktop-portal` and `xdg-desktop-portal-gtk`. Luma provides the file chooser and keeps GTK available for other portal interfaces.
-- Kitty for the default terminal shortcut. The integration tests also require Weston with its headless backend and Python 3. Install wl-clipboard to enable the optional clipboard read-back test. Eclipse serves the clipboard itself.
+- Python 3, PyGObject, GTK 3 and VTE 2.91 (vte3 on Arch) for Luma Terminal. Set LUMA_TERMINAL=kitty to use Kitty instead. The integration tests also require Weston with its headless backend and Python 3. Install wl-clipboard to enable the optional clipboard read-back test. Eclipse serves the clipboard itself.
 
 From the repository root, build a local stage, test it, then start a nested session from your graphical desktop.
 
@@ -69,7 +72,7 @@ The compositor builds a reduced-resolution view of the layers behind each glass 
 - Choose a city and click **Enable** to request weather from Open-Meteo. The news ticker also requires **Enable** for each source. Choose **Disable** to withdraw access for that source. Shared profile exports omit picture paths, tasks, events, feed choices and the user card name, and reset running timers. Notes and decorative text are included. Keep these free of private information when sharing.
 - In **Personalization → Store**, browse **All** or choose a category such as **Login screens**, **Clocks** or **Styles**. Each category combines matching items from all catalogs. Narrow windows put extra categories under **More categories**. Search also recognizes Persian category names. In **Styles**, use **Apply theme** on a built-in palette. This resets custom surface and accent colors. **Undo** restores your previous colors. Use **All tags** to narrow a category or search within results. Scroll to load the next images automatically. Open **Preview** for the publisher image and description. Use **Back to results** to resume at the same position.
 - A supported widget can also show its **Luma preview**. **Get & add** adds the native widget. **Get style** imports a login design for review. Only designs that Luma can add or apply appear in results. Luma never runs downloaded plugin code. If no screenshot is published, the description and any available local preview remain accessible. The grid uses static posters. Open a supported animated preview (GIF, animated WebP or APNG) to play it automatically. Motion previews loop silently without controls. Supported video previews require FFmpeg. Leaving the details page stops playback. Login backgrounds imported with **Get style** remain still images. The catalog is cached for 12 hours. Images are requested from the provider on demand and cached separately under `$XDG_CACHE_HOME/luma/store` with a 128 MiB budget per source. Imports live under `$XDG_DATA_HOME/luma/store`.
-- **Personalization → Login screen** previews three layouts, a picture, clock, avatar, power controls and colors. The installed Qt 6 SDDM theme stays inactive until an administrator approves **Apply login screen**. This changes the shared sign-in screen for all accounts and sessions. The activating user controls color and layout sync. Sharing an image takes **Apply picture**, which publishes a JPEG visible before login. To undo, choose **Restore previous theme**. The helper removes only Luma's managed override. From a text console an administrator can run `sudo /usr/local/lib/luma-0.10.0/bin/luma-login-theme restore`. The installer does not log anyone out or restart SDDM. This theme is for sign-in, separate from session locking.
+- **Personalization → Login screen** previews three layouts, a picture, clock, avatar, power controls and colors. The installed Qt 6 SDDM theme stays inactive until an administrator approves **Apply login screen**. This changes the shared sign-in screen for all accounts and sessions. The activating user controls color and layout sync. Sharing an image takes **Apply picture**, which publishes a JPEG visible before login. To undo, choose **Restore previous theme**. The helper removes only Luma's managed override. From a text console an administrator can run `sudo /usr/local/lib/luma-0.10.3/bin/luma-login-theme restore`. The installer does not log anyone out or restart SDDM. This theme is for sign-in, separate from session locking.
 - The default taskbar is now 48 logical pixels tall with 24-pixel icons. Existing custom sizes are retained. **Liquid glass** lives under **Colors & themes**.
 
 For system accounts install AccountsService, polkit with a graphical agent, a supported terminal such as Kitty, and `passwd`. For sign-in customization use SDDM Qt 6 with local QML file reads enabled for its greeter (`QML_XHR_ALLOW_FILE_READ=1`). Install Qt 6 image formats for WebP. Store and online wallpaper downloads require Python 3, with Pillow for images, Qt 6 GIF support for animated previews and FFmpeg with the fd protocol for video stills. Install CAVA with PipeWire or PulseAudio for the spectrum. The media widget uses MPRIS. Test import checks and login rollback without administrator rights using `python3 -I scripts/test-luma-store.py` and `python3 -I scripts/test-login-theme.py`.
@@ -113,7 +116,7 @@ To test the staged chooser on an isolated session bus, install `dbus-run-session
 
 ### Personalization
 
-**Upgrading from 0.7 through 0.9.9** is automatic on first use. The 0.10.0 session reads your existing `~/.config/luma/appearance.json` and uses defaults for new options. If you set `XDG_CONFIG_HOME`, look in its `luma` directory instead. Sessions under the same account share this file. Save a local profile before experimenting if you want to return to your current setup.
+**Upgrading from 0.7 through 0.10.2** is automatic on first use. The 0.10.3 session reads your existing `~/.config/luma/appearance.json` and uses defaults for new options. If you set `XDG_CONFIG_HOME`, look in its `luma` directory instead. Sessions under the same account share this file. Save a local profile before experimenting if you want to return to your current setup.
 
 Open **Settings → Personalization** with **Super+I** or through Start. Use **Ctrl+F** to find a setting and **Alt+Left** to return to the overview. Changes take effect in open Luma windows and panels. **Reset** inside a category restores just that category. **Reset all** on the overview restores the defaults and keeps saved profiles. Confirm either reset when prompted. **Undo** on the overview can reverse up to 32 changes in the current Settings session, including resets and applied profiles.
 
@@ -201,7 +204,7 @@ Select files or folders and press **Ctrl+Shift+Z** or choose **Compress to ZIP�
 
 Use **Open with…** for a one-time choice of app. Right-click an image to set the desktop background or select TTF or OTF files to install fonts for your account. The transfer submenu can copy or move a selection to another folder, duplicate it or create a symbolic link to one item.
 
-### Fullscreen games in 0.10.0
+### Fullscreen games in 0.10.3
 
 Luma honors the initial X11 fullscreen flag and treats borderless, fixed-size game windows matching a monitor as fullscreen. The taskbar cannot receive clicks through a fullscreen surface. Alt+Tab to a normal window restores the desktop, and switching back restores the full output. Resizable maximized windows still use the desktop work area.
 
@@ -209,7 +212,7 @@ Luma honors the initial X11 fullscreen flag and treats borderless, fixed-size ga
 
 Start a screen share in Firefox or another ScreenCast portal client. Allow the request in your browser, select a screen or application window in the Luma dialog, check the still preview and press **Share**. Press Escape to cancel. The red taskbar timer or Super+Shift+S ends the stream. Each new session needs a new selection. The portal sends one video source at a time, up to 20 fps, without audio or the pointer. Window capture uses the selected surface tree and excludes independent popups. Sharing and local video recording cannot run together.
 
-The build needs libpipewire-0.3 headers. At runtime use PipeWire, a session manager such as WirePlumber, xdg-desktop-portal, python-dbus, python-gobject and GTK 3. Log into the 0.10.0 session to start its private broker. The broker uses the compositor's inherited socket. There is no public framebuffer socket.
+The build needs libpipewire-0.3 headers. At runtime use PipeWire, a session manager such as WirePlumber, xdg-desktop-portal, python-dbus, python-gobject and GTK 3. Log into the 0.10.3 session to start its private broker. The broker uses the compositor's inherited socket. There is no public framebuffer socket.
 
 ### Screenshots and screen recording in 0.6.5
 
@@ -225,7 +228,7 @@ Recording requires FFmpeg with the libx264 encoder. Screenshots work without FFm
 
 ### Terminal and power
 
-- Version 0.3.2 fixes a compositor deadlock when a window and its title bar exceed the usable screen height. A terminal can keep its saved size and configuration. The taskbar, terminal shortcuts and Files use the same terminal selection. Set `LUMA_TERMINAL` to an executable name or path before starting Eclipse to override the default Kitty selection.
+- Version 0.3.2 fixes a compositor deadlock when a window and its title bar exceed the usable screen height. A terminal can keep its saved size and configuration. The taskbar, terminal shortcuts and Files use the same terminal selection. Set `LUMA_TERMINAL` to an executable name or path before starting Eclipse to override the default Luma Terminal selection.
 - The power button is in the lower right of Start, opposite the user name. Select **Log out**, **Restart** or **Shut down**, then confirm. Press **Esc** to go back. Save your work before confirming. Restart and shutdown require a native Luma session and systemd permission. Nested sessions can end only their own Luma session.
 - The volume, microphone mute and brightness keys use `wpctl` or `brightnessctl` on the native seat. Brightness needs a compatible backlight.
 
@@ -247,7 +250,7 @@ GTK clients started in Luma use the bundled Eclipse title buttons. Set `LUMA_GTK
 
 ### Optional login session
 
-After testing, review `scripts/install-session.sh` before using it for system-wide installation with sudo. Choose **Luma (Eclipse 0.10.0)** in SDDM for a separate login. The installer leaves the current session running and keeps all previous Luma entries if present. The new compositor starts at the next login to the new entry. Save your work before ending a session. To switch back, choose your usual desktop at the next login.
+After testing, review `scripts/install-session.sh` before using it for system-wide installation with sudo. Choose **Luma (Eclipse 0.10.3)** in SDDM for a separate login. The installer leaves the current session running and keeps all previous Luma entries if present. The new compositor starts at the next login to the new entry. Save your work before ending a session. To switch back, choose your usual desktop at the next login.
 
 The session installer also installs a Luma-only default for the GTK title buttons if GLib and `gsettings-desktop-schemas` are available. For an existing installation run `scripts/test-gtk-layout.sh`, then `sudo scripts/install-gtk-layout.sh`. Fully quit and reopen Firefox for a cached layout to refresh. Explicit user preferences still take priority. The override in `/usr/share/glib-2.0/schemas/55-luma.gschema.override` applies only when the current desktop is Luma.
 

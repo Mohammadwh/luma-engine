@@ -67,3 +67,7 @@ qt6-5compat
 ttf-dejavu
 pipewire-alsa
 polkit-gnome
+cava
+vte3
+accountsservice
+librsvg

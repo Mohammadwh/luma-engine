@@ -18,7 +18,7 @@ Item {
     readonly property bool clear: finish === 2 && !Theme.contrast
     readonly property var provider: typeof widgetData !== "undefined" ? widgetData : null
     readonly property string subscription: !preview && visible && provider &&
-        ["spectrum","media","system"].includes(kind) ? kind : ""
+        ["waveform","spectrum","media","system"].includes(kind) ? kind : ""
     property bool ready: false
     property string watching: ""
     function subscribe(next) {
@@ -30,12 +30,12 @@ Item {
     onSubscriptionChanged: if (ready) subscribe(subscription)
     Component.onCompleted: { ready = true; subscribe(subscription); }
     Component.onDestruction: { ready = false; subscribe(""); }
-    implicitWidth: 288
-    implicitHeight: kind === "calendar" ? 242 : 150
+    implicitWidth: WidgetCatalog.faceWidth(kind)
+    implicitHeight: WidgetCatalog.faceHeight(kind)
     property date now: new Date()
     Timer {
         interval: face.kind === "calendar" ? 15000 : 1000
-        running: face.visible && ["clock","analog","calendar"].includes(face.kind)
+        running: face.visible && ["clock","goodnight","analog","calendar"].includes(face.kind)
         repeat: true
         onTriggered: {
             const next = new Date();
@@ -91,6 +91,8 @@ Item {
         anchors.fill: parent
         sourceComponent: {
             switch (face.kind) {
+            case "goodnight": return greeting
+            case "waveform": return scope
             case "clock": return clock
             case "analog": return analog
             case "calendar": return calendar
@@ -126,6 +128,81 @@ Item {
     Component {
         id: feedCard
         FeedFace { spec: face.spec; preview: face.preview; bright: face.bright; accent: face.accent }
+    }
+    Component {
+        id: greeting
+        Item {
+            id: greetingBox
+            readonly property color ink: face.spec.color || "#e9eaec"
+            readonly property int hour: face.now.getHours()
+            Column {
+                anchors.centerIn: parent
+                spacing: 24
+                Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 2; height: 70; color: greetingBox.ink }
+                Repeater {
+                    model: ["GOOD",greetingBox.hour < 5 || greetingBox.hour >= 21 ? "NIGHT" :
+                        greetingBox.hour < 12 ? "MORNING" : greetingBox.hour < 17 ? "AFTERNOON" : "EVENING"]
+                    Text {
+                        required property string modelData
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: modelData; color: greetingBox.ink
+                        font.family: Theme.fontFamily; font.pixelSize: 26; font.letterSpacing: 10; font.weight: Font.Medium
+                    }
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: Qt.locale("en_US").toString(face.now,"ddd").toUpperCase()
+                    color: greetingBox.ink
+                    font.family: "monospace"; font.bold: true; font.pixelSize: 82; font.letterSpacing: 18
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: Qt.locale("en_US").toString(face.now,"dd MMMM").toUpperCase()
+                    color: greetingBox.ink; font.pixelSize: 22; font.letterSpacing: 4; font.weight: Font.DemiBold
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: Qt.formatTime(face.now, Theme.options.clock12 ? "hh:mm AP" : "hh:mm")
+                    color: greetingBox.ink; font.pixelSize: 22; font.letterSpacing: 3
+                }
+                Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 2; height: 70; color: greetingBox.ink }
+            }
+        }
+    }
+    Component {
+        id: scope
+        Canvas {
+            id: line
+            readonly property var samples: face.preview ? [] : face.provider?.waveform || []
+            readonly property color stroke: face.spec.color || face.bright
+            property real phase: 0
+            onStrokeChanged: requestPaint()
+            onSamplesChanged: requestPaint()
+            onVisibleChanged: if (visible) requestPaint()
+            Timer {
+                running: line.visible && !face.preview && Theme.animations && !line.samples.length
+                repeat: true; interval: 50
+                onTriggered: { line.phase += .09; line.requestPaint() }
+            }
+            onPaint: {
+                const c = getContext("2d")
+                c.reset()
+                c.clearRect(0,0,width,height)
+                const dx = (width-8)/63
+                function y(i) {
+                    const v = samples.length ? samples[i] : Math.sin(i*.48+phase)*(face.preview ? .78 : .14)
+                    return height/2 - v*height*.45*Math.sin(i*Math.PI/63)
+                }
+                c.beginPath()
+                c.moveTo(4,height/2)
+                for (let i=1;i<63;i++) c.quadraticCurveTo(4+i*dx,y(i),4+(i+.5)*dx,(y(i)+y(i+1))/2)
+                c.lineTo(width-4,height/2)
+                c.lineCap="round"
+                c.strokeStyle=stroke
+                c.globalAlpha=.16; c.lineWidth=9; c.stroke()
+                c.globalAlpha=1; c.lineWidth=3; c.stroke()
+            }
+        }
     }
     Component {
         id: clock

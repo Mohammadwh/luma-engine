@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(LumaDesktop VERSION 0.10.0 LANGUAGES C CXX)
+project(LumaDesktop VERSION 0.10.3 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -44,7 +44,7 @@ add_custom_command(OUTPUT wallpaper.png COMMAND luma-wallpaper "${CMAKE_CURRENT_
 add_custom_target(wallpaper ALL DEPENDS wallpaper.png)
 install(FILES ../login/Main.qml ../login/theme.conf ../login/metadata.desktop LoginFace.qml
               "${CMAKE_CURRENT_BINARY_DIR}/wallpaper.png" DESTINATION share/luma/login)
-install(PROGRAMS ../scripts/luma-backgrounds ../scripts/luma-store ../scripts/luma-login-theme DESTINATION bin)
+install(PROGRAMS ../scripts/luma-terminal ../scripts/luma-backgrounds ../scripts/luma-store ../scripts/luma-login-theme DESTINATION bin)
 install(TARGETS luma-desktop luma-file-chooser RUNTIME DESTINATION bin)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/wallpaper.png" qmldir fonts.conf DESTINATION share/luma/desktop)
 install(DIRECTORY ./ DESTINATION share/luma/desktop FILES_MATCHING PATTERN "*.qml" PATTERN "*.svg" PATTERN "themes" EXCLUDE PATTERN "firefox" EXCLUDE)
@@ -147,3 +147,5 @@ target_link_libraries(luma-cast-transport PRIVATE PkgConfig::PIPEWIRE)
 install(TARGETS luma-cast-transport LIBRARY DESTINATION bin)
 install(PROGRAMS ../scripts/luma-cast DESTINATION bin)
 install(FILES lumacast.portal DESTINATION share/xdg-desktop-portal/portals)
+
+install(FILES ../assets/luma.svg DESTINATION share/luma/desktop)

@@ -34,10 +34,14 @@ QtObject {
         entry("controls","Controls","mixer",2,"System & devices","View system controls and adjust them in Desktop widgets.","quick controls تنظیمات"),
         entry("screen","Screen time","monitor",2,"System & devices","Session activity while this widget is tracking time.","usage screen time زمان استفاده"),
         entry("day","Day progress","sun",0,"Clocks","See how much of today has passed.","progress روز"),
+        entry("goodnight","Good Night","clock",0,"Clocks","Time-aware greeting, weekday, date and clock.","goodnight ryoku greeting ساعت"),
+        entry("waveform","Line Visualizer","mixer",3,"Music & audio","A continuous 64-point wave from desktop playback.","ryoku line waveform scope ویژوالایزر"),
         entry("captures","Capture Conveyor","camera",5,"Tools","Luma adaptation. See the latest six PNG screenshots. In Desktop widgets, open a capture, copy its path or reveal it in Files.","screenshot recent history capture conveyor اسکرین شات عکس صفحه")
     ]
     readonly property var kinds: entries.map(e => e.kind)
     readonly property var names: entries.map(e => e.name)
+    function faceWidth(kind) { return kind === "goodnight" ? 431 : kind === "waveform" ? 1056 : 288 }
+    function faceHeight(kind) { return kind === "goodnight" ? 765 : kind === "waveform" ? 86 : kind === "calendar" ? 242 : 150 }
     function family(kind) {
         if (kind === "captures") return "Capture";
         if (kind === "media") return "Media";

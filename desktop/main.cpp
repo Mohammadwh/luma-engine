@@ -63,7 +63,7 @@ int main(int argc, char **argv) {
     }
     QQuickWindow::setDefaultAlphaBuffer(true);
     QGuiApplication app(argc, argv);
-    app.setApplicationVersion("0.10.0");
+    app.setApplicationVersion("0.10.3");
     QQuickStyle::setStyle("Basic");
     Fonts fonts;
     auto args = app.arguments();

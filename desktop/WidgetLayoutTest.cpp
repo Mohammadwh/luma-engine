@@ -73,7 +73,7 @@ class WidgetLayoutTest final : public QObject {
             QVERIFY(QMetaObject::invokeMethod(item(name),"clicked"));
         };
         const auto kinds = QStringLiteral("clock calendar spectrum system media text analog weather image converter "
-            "battery events todo timer shape date editorial uptime news japanese world user controls screen day captures").split(' ');
+            "battery events todo timer shape date editorial uptime news japanese world user controls screen day captures goodnight waveform").split(' ');
         auto *gallery = item("widget-gallery");
         QVERIFY(gallery);
         QVERIFY(root->property("split").toBool());

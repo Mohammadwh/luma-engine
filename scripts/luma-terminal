@@ -1,0 +1,353 @@
+#!/usr/bin/python3 -I
+"""Graphical tabs for Luma. Each terminal owns a separate PTY."""
+import os, pwd, sys, json
+from pathlib import Path
+import gi
+gi.require_version("Gdk","3.0")
+gi.require_version("Gtk","3.0")
+gi.require_version("Vte","2.91")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Vte, Pango
+
+CSS = b"""
+#luma { background:#101520; color:#dae4f6; }
+#luma headerbar, #luma .titlebar { background:#151d2c; color:#dae4f6; border:0; box-shadow:none; }
+#luma headerbar .title { color:#c2cee3; font: 600 10pt Sans; }
+#luma notebook, #luma stack { background:#101520; border:none; }
+#luma header { background:#151d2c; padding:7px 9px 0; border:0; box-shadow:none; }
+#luma tabs { padding:0; margin:0; }
+#luma tab { background:transparent; color:#a9b8d2; padding:0 8px 0 13px;
+ margin:0 2px 6px; min-height:36px; border:1px solid transparent;
+ border-radius:10px; box-shadow:none; transition:background 120ms ease; }
+#luma tab:hover { background:#222e42; }
+#luma tab:checked { background:#2a3952; color:#f2f6ff; border-color:#405777;
+ box-shadow:inset 0 -2px #84beff; }
+#luma tab label { font: 500 10pt Sans; color:inherit; }
+#luma tab image { color:#97bef7; }
+#luma tab:checked image { color:#b7dcff; }
+#luma notebook button { background:transparent; color:#afc4df; border:0;
+ border-radius:7px; min-width:24px; min-height:24px; padding:0; margin:0;
+ box-shadow:none; text-shadow:none; }
+#luma notebook button:hover { background:#415978; color:white; }
+#luma notebook button#add { background:#24334b; color:#b1d5ff;
+ min-width:31px; min-height:31px; margin:0 6px 6px 6px; border-radius:9px; }
+#luma notebook button#add:hover { background:#395677; }
+#luma notebook button#close:hover { background:#91475a; }
+#luma vte-terminal { padding:14px 16px; }
+#luma scrollbar { background:transparent; }
+#luma scrollbar slider { background:#465570; min-width:4px; border:0; }
+"""
+def color(value):
+    c=Gdk.RGBA()
+    c.parse(value)
+    return c
+
+def button(name,icon,tip,action):
+    b=Gtk.Button.new_from_icon_name(icon,Gtk.IconSize.MENU)
+    b.set_name(name)
+    b.set_tooltip_text(tip)
+    b.set_valign(Gtk.Align.CENTER)
+    b.set_focus_on_click(False)
+    b.connect("clicked",lambda *_:action())
+    return b
+
+class FetchLogo(Gtk.Overlay):
+    """Pin the configured local picture to the blank cells printed by Fastfetch."""
+    def __init__(self,term):
+        super().__init__()
+        self.add(term)
+        self.env=[]
+        self.term=term
+        self.pending=0
+        self.cache=None
+        self.closed=False
+        try:
+            config=os.getenv("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+            settings=Path(config)/"fastfetch/config.jsonc"
+            logo=None
+            if settings.exists():
+                with settings.open(encoding="utf-8") as f:
+                    logo=json.load(f).get("logo")
+            if logo is None:
+                asset=Path(__file__).resolve().parents[1]/"share/luma/desktop/luma.svg"
+                logo={"type":"kitty-direct","source":str(asset),"width":24,"height":12}
+            path=os.path.expanduser(logo["source"])
+            if not os.path.isabs(path) or not os.path.isfile(path) or os.stat(path).st_size>32*1024*1024: return
+            if logo.get("type") not in ("kitty-direct","kitty","sixel","iterm"): return
+            self.width=max(12,min(48,int(logo.get("width") or 28)))
+            self.height=max(2,min(36,int(logo.get("height") or self.width//2)))
+            self.pic=GdkPixbuf.Pixbuf.new_from_file_at_scale(path,1000,1000,True)
+        except (OSError,GLib.Error,KeyError,TypeError,ValueError,AttributeError): return
+        # Row codes use only blank braille cells and spaces. No command or
+        # pathname from the terminal is interpreted as an image request.
+        self.codes=[("⠀⠀"+format(i,"06b").replace("0"," ").replace("1","⠀")+"⠀").ljust(self.width) for i in range(self.height)]
+        self.env=["LUMA_FETCH_LOGO="+"\n".join(self.codes)]
+        self.image=Gtk.Image()
+        self.image.set_halign(Gtk.Align.START)
+        self.image.set_valign(Gtk.Align.START)
+        self.image.set_no_show_all(True)
+        self.add_overlay(self.image)
+        self.set_overlay_pass_through(self.image,True)
+        for event in ("contents-changed","size-allocate","map","char-size-changed"):
+            term.connect(event,self.schedule)
+        term.get_vadjustment().connect("value-changed",self.schedule)
+        self.connect("destroy",self.cleanup)
+
+    def cleanup(self,*_):
+        self.closed=True
+        if self.pending: GLib.source_remove(self.pending)
+        self.pending=0
+
+    def schedule(self,*_):
+        if not self.closed and not self.pending and self.term.get_mapped():
+            self.pending=GLib.timeout_add(40,self.refresh_logo)
+
+    def refresh_logo(self):
+        self.pending=0
+        t=self.term
+        if self.closed or not t.get_mapped(): return False
+        text=t.get_text_format(Vte.Format.TEXT) or ""
+        if "⠀⠀" not in text:
+            self.image.hide()
+            return False
+        lines=text.split("\n")
+        found=[]
+        for y,line in enumerate(lines):
+            x=line.find("⠀⠀")
+            if x<0 or line[:x].strip(): continue
+            code=line[x:x+9]
+            if len(code)==9 and code[-1]=="⠀" and not code.strip(" ⠀"):
+                i=int(code[2:8].replace(" ","0").replace("⠀","1"),2)
+                if i<self.height: found.append((x,y,i))
+        if not found:
+            self.image.hide()
+            return False
+        x,y,i=found[0]
+        count=0
+        for row in found:
+            if row!=(x,y+count,i+count): break
+            count+=1
+        cw,ch=t.get_char_width(),t.get_char_height()
+        pad=t.get_style_context().get_padding(Gtk.StateFlags.NORMAL)
+        left,top=pad.left+x*cw,pad.top+(y-i)*ch
+        w,h=cw*self.width,ch*self.height
+        scale=min(w/self.pic.get_width(),h/self.pic.get_height())
+        sw,sh=max(1,round(self.pic.get_width()*scale)),max(1,round(self.pic.get_height()*scale))
+        left+=(w-sw)//2
+        top+=(h-sh)//2
+        first=max(top,pad.top+y*ch)
+        last=min(top+sh,pad.top+(y+count)*ch,t.get_allocated_height()-pad.bottom)
+        if first>=last or left+sw>t.get_allocated_width():
+            self.image.hide()
+            return False
+        state=(left,first,sw,sh,first-top,last-first)
+        if self.cache!=state:
+            scaled=self.pic.scale_simple(sw,sh,GdkPixbuf.InterpType.BILINEAR)
+            self.image.set_from_pixbuf(scaled.new_subpixbuf(0,first-top,sw,last-first))
+            self.image.set_margin_start(left)
+            self.image.set_margin_top(first)
+            self.cache=state
+        self.image.show()
+        return False
+
+
+class Window(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Terminal")
+        self.set_name("luma")
+        self.set_icon_name("utilities-terminal")
+        self.set_default_size(970,620)
+        self.set_size_request(350,200)
+        provider=Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(self.get_screen(),provider,800)
+        self.book=Gtk.Notebook()
+        self.book.set_scrollable(True)
+        self.book.set_show_border(False)
+        self.book.set_can_focus(False)
+        self.book.connect("switch-page",self.switched)
+        self.add(self.book)
+        self.plus=button("add","list-add-symbolic","New tab   Ctrl+T",self.new)
+        self.book.set_action_widget(self.plus,Gtk.PackType.END)
+        self.plus.show_all()
+        self.connect("key-press-event",self.key)
+        self.connect("delete-event",self.leaving)
+        self.connect("destroy",lambda *_:Gtk.main_quit())
+        self.new()
+        self.show_all()
+        GLib.timeout_add(900,self.refresh)
+
+    def active(self):
+        return self.book.get_nth_page(self.book.get_current_page())
+
+    def refresh(self):
+        names={}
+        for page in self.book.get_children():
+            if page.pid:
+                try:
+                    path=os.readlink(f"/proc/{page.pid}/cwd")
+                    if os.path.isdir(path): page.path=path
+                except OSError: pass
+            name=page.custom or ("Home" if page.path==os.path.expanduser("~") else os.path.basename(page.path) or "/")
+            names[name]=names.get(name,0)+1
+            if names[name]>1: name = str(names[name])+"  ·  "+name
+            page.label.set_text(name)
+            page.tab.set_tooltip_text(page.path)
+            if page==self.active(): self.set_title(name+"  ·  Terminal")
+        return True
+
+    def new(self):
+        self.refresh()
+        old=self.active()
+        cwd=old.path if old else os.getcwd()
+        if not os.path.isdir(cwd): cwd=os.path.expanduser("~")
+        page=Gtk.Box()
+        page.pid=0
+        page.path=cwd
+        page.custom=""
+        term=page.term=Vte.Terminal()
+        term.set_scrollback_lines(20000)
+        term.set_font(Pango.FontDescription("JetBrainsMono Nerd Font,Monospace 11"))
+        term.set_colors(color("#e2e8f5"),color("#101520"),[color(x) for x in
+            "#222c40 #ff8599 #99dbb5 #f4cf8c #83b7ff #c7a6fa #7bdddf #d6deeb #7588aa #ffa2ae #b4f4c9 #ffe0a8 #add1ff #e1c6ff #a0ebef #ffffff".split()])
+        term.set_cursor_shape(Vte.CursorShape.IBEAM)
+        term.set_color_cursor(color("#a7ceff"))
+        term.set_allow_hyperlink(True)
+        term.set_mouse_autohide(True)
+        overlay=FetchLogo(term)
+        page.pack_start(overlay,True,True,0)
+        page.pack_end(Gtk.Scrollbar(orientation=Gtk.Orientation.VERTICAL,adjustment=term.get_vadjustment()),False,False,0)
+        page.tab=Gtk.EventBox()
+        page.tab.set_visible_window(False)
+        row=Gtk.Box(spacing=9)
+        page.tab.add(row)
+        row.pack_start(Gtk.Image.new_from_icon_name("utilities-terminal-symbolic",Gtk.IconSize.MENU),False,False,0)
+        page.label=Gtk.Label(xalign=0)
+        page.label.set_width_chars(16)
+        page.label.set_max_width_chars(18)
+        page.label.set_ellipsize(Pango.EllipsizeMode.END)
+        row.pack_start(page.label,True,True,0)
+        row.pack_end(button("close","window-close-symbolic","Close tab   Ctrl+Shift+W",lambda:self.close_page(page)),False,False,0)
+        page.tab.connect("button-press-event",self.tab_click,page)
+        page.tab.show_all()
+        page.show_all()
+        i=self.book.append_page(page,page.tab)
+        self.book.set_tab_reorderable(page,True)
+        self.book.set_current_page(i)
+        self.refresh()
+        term.connect("child-exited",lambda *_:self.remove_page(page))
+        term.connect("button-press-event",self.context)
+        shell=os.getenv("SHELL") or pwd.getpwuid(os.getuid()).pw_shell
+        if not os.path.isabs(shell) or not os.access(shell,os.X_OK): shell="/bin/sh"
+        def started(widget,pid,error,*args):
+            if error:
+                if widget: widget.feed(("Failed to start shell: "+str(error)+"\r\n").encode())
+            else: page.pid=pid
+        # A fresh Arch account needs neither a shell rc hook nor a third-party
+        # wrapper. Preserve existing startup greetings, including the old hook.
+        argv=[shell]
+        root=Path(os.environ.get("XDG_CONFIG_HOME") or Path.home()/".config")
+        rc={"fish":root/"fish/config.fish","bash":Path.home()/".bashrc",
+            "zsh":Path(os.getenv("ZDOTDIR") or Path.home())/".zshrc"}.get(Path(shell).name)
+        try:
+            managed=bool(rc and rc.is_file() and "fastfetch" in rc.read_text(errors="ignore"))
+        except OSError:
+            managed=False
+        if overlay.env and not managed and os.getenv("LUMA_FETCH","1")!="0" and os.access("/usr/bin/fastfetch",os.X_OK):
+            # Pass all variable data as arguments, never interpolate shell text.
+            cmd='if [ -t 1 ]; then /usr/bin/fastfetch --pipe false --data-raw "$LUMA_FETCH_LOGO" "$@"; fi'
+            argv=["/bin/sh","-c",cmd+'; exec "$0"',shell]
+            if not (root/"fastfetch/config.jsonc").exists():
+                argv.extend(["--logo-padding-left","2","--logo-padding-right","4","--logo-padding-top","2",
+                    "--structure","title:separator:os:kernel:uptime:packages:shell:terminal:cpu:gpu:memory:disk:break:colors"])
+        term.spawn_async(Vte.PtyFlags.DEFAULT,cwd,argv,["PWD="+cwd,"TERM=xterm-256color","COLORTERM=truecolor"]+overlay.env,
+                         GLib.SpawnFlags.DEFAULT,None,None,-1,None,started,None)
+
+    def switched(self,book,page,index):
+        def focus():
+            if self.active()==page: page.term.grab_focus()
+            self.refresh()
+            return False
+        GLib.idle_add(focus)
+
+    def remove_page(self,page):
+        i=self.book.page_num(page)
+        if i<0: return
+        self.book.remove_page(i)
+        page.destroy()
+        if not self.book.get_n_pages(): self.destroy()
+
+    def busy(self,page):
+        if not page.pid: return False
+        try: return os.tcgetpgrp(page.term.get_pty().get_fd())!=page.pid
+        except (OSError,AttributeError): return False
+
+    def confirm(self,text):
+        d=Gtk.MessageDialog(transient_for=self,modal=True,message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.CANCEL,text=text)
+        d.add_button("Close",Gtk.ResponseType.ACCEPT)
+        ok=d.run()==Gtk.ResponseType.ACCEPT
+        d.destroy()
+        return ok
+
+    def leaving(self,*_):
+        return (self.book.get_n_pages()>1 or any(map(self.busy,self.book.get_children()))) and not self.confirm("Close all terminal sessions in this window?")
+
+    def close_page(self,page):
+        if not self.busy(page) or self.confirm("Close this tab and stop the running command?"):
+            self.remove_page(page)
+
+    def rename(self,page):
+        d=Gtk.Dialog(title="Rename tab",transient_for=self,modal=True)
+        d.add_button("Cancel",Gtk.ResponseType.CANCEL)
+        d.add_button("Save",Gtk.ResponseType.OK)
+        d.set_default_response(Gtk.ResponseType.OK)
+        entry=Gtk.Entry(text=page.custom or page.label.get_text(),max_length=60,activates_default=True,margin=14)
+        d.get_content_area().add(entry)
+        d.show_all()
+        if d.run()==Gtk.ResponseType.OK: page.custom=entry.get_text().strip()
+        d.destroy()
+        self.refresh()
+
+    def tab_click(self,tab,event,page):
+        if event.button==2: self.close_page(page)
+        elif event.button==1 and event.type==Gdk.EventType.DOUBLE_BUTTON_PRESS: self.rename(page)
+        else: return False
+        return True
+
+    def context(self,term,event):
+        if event.button!=3 or event.state&Gdk.ModifierType.SHIFT_MASK: return False
+        self.menu=Gtk.Menu()
+        for label,fn in [("Copy",lambda:term.copy_clipboard_format(Vte.Format.TEXT)),("Paste",term.paste_clipboard),
+                         ("New tab",self.new),("Rename tab",lambda:self.rename(self.active()))]:
+            item=Gtk.MenuItem(label=label)
+            item.connect("activate",lambda _,action=fn:action())
+            self.menu.append(item)
+        self.menu.show_all()
+        self.menu.popup_at_pointer(event)
+        return True
+
+    def key(self,_,event):
+        if not event.state&Gdk.ModifierType.CONTROL_MASK: return False
+        key=(Gdk.keyval_name(event.keyval) or "").lower()
+        shift=bool(event.state&Gdk.ModifierType.SHIFT_MASK)
+        page=self.active()
+        if not page or event.state&Gdk.ModifierType.MOD1_MASK: return False
+        term=page.term
+        if key=="t": self.new()
+        elif key in ("tab","iso_left_tab","page_up","page_down"):
+            step=-1 if key=="page_up" or (shift and key!="page_down") else 1
+            self.book.set_current_page((self.book.get_current_page()+step)%self.book.get_n_pages())
+        elif shift and key=="w": self.close_page(page)
+        elif shift and key=="r": self.rename(page)
+        elif shift and key=="v": term.paste_clipboard()
+        elif key=="c" and (shift or term.get_has_selection()): term.copy_clipboard_format(Vte.Format.TEXT)
+        elif key in ("plus","equal","minus","0"):
+            term.set_font_scale(1 if key=="0" else max(.6,min(2.6,term.get_font_scale()+(-.1 if key=="minus" else .1))))
+        else: return False
+        return True
+
+if __name__=="__main__":
+    GLib.set_prgname("luma-terminal")
+    GLib.set_application_name("Luma Terminal")
+    win=Window()
+    Gtk.main()

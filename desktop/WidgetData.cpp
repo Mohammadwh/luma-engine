@@ -10,6 +10,7 @@
 #include <time.h>
 #include <QStandardPaths>
 #include <algorithm>
+#include <QtEndian>
 
 namespace {
 constexpr int bands = 32;
@@ -28,6 +29,9 @@ WidgetData::WidgetData(QObject *parent) : QObject(parent) {
     connect(&screenTimer, &QTimer::timeout, this, &WidgetData::pollSession);
     connect(&systemTimer, &QTimer::timeout, this, &WidgetData::sampleSystem);
     connect(&mediaTimer, &QTimer::timeout, this, &WidgetData::pollPlayers);
+    monitor.setStandardErrorFile(QProcess::nullDevice());
+    monitor.setStandardInputFile(QProcess::nullDevice());
+    connect(&waveTimer,&QTimer::timeout,this,&WidgetData::readWave);
     retry.setSingleShot(true);
     connect(&retry, &QTimer::timeout, this, &WidgetData::startAudio);
     visualizer.setStandardErrorFile(QProcess::nullDevice());
@@ -51,6 +55,8 @@ WidgetData::WidgetData(QObject *parent) : QObject(parent) {
 }
 
 WidgetData::~WidgetData() {
+    waveTimer.stop();
+    if (monitor.state()!=QProcess::NotRunning) { monitor.kill(); monitor.waitForFinished(250); }
     if (visualizer.state() != QProcess::NotRunning) {
         audioUsers = 0;
         visualizer.kill();
@@ -91,6 +97,15 @@ void WidgetData::watch(const QString &kind, bool enabled) {
             mediaTimer.stop();
             setTrack({});
         }
+    } else if (kind == "waveform" && update(waveUsers)) {
+        if (enabled) readWave();
+        else {
+            waveTimer.stop();
+            monitor.kill();
+            samples.clear();
+            points.clear();
+            emit waveChanged();
+        }
     } else if (kind == "spectrum" && update(audioUsers)) {
         if (enabled) {
             pulse = false;
@@ -101,6 +116,39 @@ void WidgetData::watch(const QString &kind, bool enabled) {
             resetAudio({});
         }
     }
+}
+
+// Only the default playback monitor. Never fall back to a microphone.
+void WidgetData::readWave() {
+    if (!waveUsers) return;
+    if (monitor.state()==QProcess::NotRunning) {
+        if (!points.isEmpty()) { points.clear(); emit waveChanged(); }
+        samples.clear();
+        monitor.start("/usr/bin/parec",{"--device=@DEFAULT_MONITOR@","--format=s16le","--rate=16000",
+            "--channels=1","--latency-msec=30","--raw"},QIODevice::ReadOnly);
+        waveTimer.start(250);
+        return;
+    }
+    waveTimer.setInterval(33);
+    samples.append(monitor.readAllStandardOutput());
+    constexpr int frame=64*8*2;
+    const int end = samples.size() & ~1;
+    if (end<frame) return;
+    int peak=0, values[64]={};
+    for (int i=0;i<64;++i) {
+        for (int j=0;j<8;++j) {
+            const int x=qFromLittleEndian<qint16>(samples.constData()+end-frame+16*i+2*j);
+            if (qAbs(x)>qAbs(values[i])) values[i]=x;
+            peak=qMax(peak,qAbs(x));
+        }
+    }
+    samples.remove(0,end);
+    QVariantList next;
+    if (peak>8) {
+        next.reserve(64);
+        for (int v:values) next.append(v/double(qMax(peak,500)));
+    }
+    if (points!=next) { points=next; emit waveChanged(); }
 }
 
 void WidgetData::sampleSystem() {
