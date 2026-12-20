@@ -43,7 +43,7 @@ python scripts/test-login-theme.py
 bash scripts/build-session.sh
 stage="$LUMA_BUILD_DIR/stage"
 echo '[3/5] Checking staged programs'
-for app in luma-desktop luma-compositor luma-file-chooser luma-cast.so; do
+for app in luma-desktop luma-compositor luma-file-chooser luma-auth luma-cast.so; do
     libs=$(ldd "$stage/bin/$app")
     if grep -q 'not found' <<<"$libs"; then echo "$libs"; fail "Missing libraries for $app"; fi
 done

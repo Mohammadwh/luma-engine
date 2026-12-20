@@ -1,5 +1,13 @@
 name: Arch Linux desktop
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      draft_tag:
+        description: "Optional draft release tag (e.g. v0.10.3-r4)"
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
@@ -28,7 +36,9 @@ jobs:
           scripts/install-session.sh
           grep -Fxq 'Current=luma-eclipse' /etc/sddm.conf.d/zz-luma.conf
           test -x /usr/local/lib/luma-0.10.3/bin/luma-software
-          test -s /usr/share/wayland-sessions/luma-software-0.10.3.desktop
+          test ! -e /usr/share/wayland-sessions/luma-software-0.10.3.desktop
+          test -x /usr/local/lib/luma-0.10.3/bin/luma-auth
+          test -s /usr/local/lib/luma-0.10.3/share/luma/desktop/Authorize.qml
           echo '[General]' > /usr/share/sddm/themes/luma-eclipse/theme.conf.user
           rm /etc/sddm.conf.d/zz-luma.conf
           scripts/install-session.sh build-session/stage --upgrade
@@ -58,6 +68,8 @@ jobs:
           bundle="luma-$version-arch-x86_64"
           mkdir -p "/tmp/$bundle/compositor" "$GITHUB_WORKSPACE/dist"
           cp -a scripts desktop "/tmp/$bundle/"
+          # Media is already installed under stage/share/luma/desktop.
+          rm -rf "/tmp/$bundle/desktop/motion" "/tmp/$bundle/desktop/logos"
           cp compositor/LICENSE.smithay "/tmp/$bundle/compositor/"
           cp -aL build-session/stage "/tmp/$bundle/stage"
           cd "/tmp/$bundle"
@@ -110,9 +122,34 @@ jobs:
           pacman -S --needed --noconfirm -- "${deps[@]}"
           bash scripts/install-session.sh "$PWD/stage"
           test -x "$(sed -n 's/^TryExec=//p' desktop/luma.desktop)"
-          for app in luma-desktop luma-compositor luma-file-chooser luma-cast.so; do
+          for app in luma-desktop luma-compositor luma-file-chooser luma-auth luma-cast.so; do
             libs=$(ldd /usr/local/lib/luma-*/bin/"$app")
             if grep -q 'not found' <<<"$libs"; then echo "$libs"; exit 1; fi
           done
           grep -Fxq 'Current=luma-eclipse' /etc/sddm.conf.d/zz-luma.conf
-          test -s /usr/share/wayland-sessions/luma-software-*.desktop
+          test ! -e /usr/share/wayland-sessions/luma-software-0.10.3.desktop
+          test -x /usr/local/lib/luma-0.10.3/bin/luma-auth
+          test -s /usr/local/lib/luma-0.10.3/share/luma/desktop/Authorize.qml
+
+  draft:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft_tag != ''
+    needs: verify-runtime
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: luma-arch-x86_64
+      - name: Stage verified archive for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.draft_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v([0-9]+[.][0-9]+[.][0-9]+)(-r[0-9]+)?$ ]]
+          archive="luma-${BASH_REMATCH[1]}-arch-x86_64.tar.zst"
+          sha256sum -c SHA256SUMS
+          test -s "$archive"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "Luma Eclipse $TAG · Arch Linux x86_64" --notes "Arch Linux x86_64" "$archive" SHA256SUMS

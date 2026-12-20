@@ -28,7 +28,7 @@ pub struct Session {
     ctl: UnixDatagram,
     child: Child,
     broker: Option<crate::screenshot::cast::Broker>,
-    policy_agent: Option<Child>,
+    policy_agent: Option<PolicyAgent>,
     check: Instant,
     preview: bool,
     activation_theme: bool,
@@ -155,6 +155,66 @@ fn client(
     cmd
 }
 
+// Keep the agent inside the login session. Each fallback is tried at most
+// once so a broken backend cannot cause a spawn loop.
+struct PolicyAgent {
+    candidates: std::vec::IntoIter<PathBuf>,
+    child: Option<Child>,
+    socket: String,
+    display: Option<u32>,
+}
+
+impl PolicyAgent {
+    fn start(native: PathBuf, socket: &str, display: Option<u32>) -> Self {
+        let mut agent = Self {
+            candidates: vec![
+                native,
+                "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1".into(),
+                "/usr/libexec/polkit-gnome-authentication-agent-1".into(),
+                "/usr/lib/polkit-kde-authentication-agent-1".into(),
+                "/usr/lib/hyprpolkitagent/hyprpolkitagent".into(),
+            ].into_iter(),
+            child: None,
+            socket: socket.into(),
+            display,
+        };
+        agent.tick();
+        agent
+    }
+
+    fn tick(&mut self) {
+        if let Some(child) = self.child.as_mut() {
+            let Ok(Some(status)) = child.try_wait() else { return };
+            warn!(?status, "Authorization agent exited");
+            self.child = None;
+        } else if self.candidates.len() == 0 {
+            return;
+        }
+        for program in self.candidates.by_ref().filter(|p| p.is_file()) {
+            let mut cmd = Command::new(&program);
+            displays(&mut cmd, &self.socket, self.display);
+            match cmd.env_remove("QT_WAYLAND_SHELL_INTEGRATION")
+                .env("QT_QPA_PLATFORM", "wayland").spawn() {
+                Ok(child) => {
+                    self.child = Some(child);
+                    return;
+                }
+                Err(err) => warn!(?program, %err, "Failed to launch authorization agent"),
+            }
+        }
+        warn!("No authorization agent available");
+    }
+}
+
+impl Drop for PolicyAgent {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 impl Session {
     pub(crate) fn start(
         socket: &str,
@@ -196,27 +256,9 @@ impl Session {
         let software_login = env::var("LUMA_SOFTWARE_SESSION").as_deref() == Ok("1")
             && env::var_os("LUMA_PRIVATE_PREVIEW").is_none()
             && env::var_os("XDG_SESSION_ID").is_some();
-        let policy_agent = if native || software_login {
-            [
-                "/usr/lib/hyprpolkitagent/hyprpolkitagent",
-                "/usr/lib/polkit-kde-authentication-agent-1",
-                "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1",
-                "/usr/libexec/polkit-gnome-authentication-agent-1",
-            ]
-            .into_iter()
-            .find(|p| std::path::Path::new(p).is_file())
-            .and_then(|program| {
-                let mut cmd = Command::new(program);
-                displays(&mut cmd, socket, display);
-                cmd.env_remove("QT_WAYLAND_SHELL_INTEGRATION")
-                    .env("QT_QPA_PLATFORM", "wayland")
-                    .spawn()
-                    .inspect_err(|e| warn!(%e, "System authorization agent unavailable"))
-                    .ok()
-            })
-        } else {
-            None
-        };
+        let policy_agent = (native || software_login).then(|| {
+            PolicyAgent::start(executable.with_file_name("luma-auth"), socket, display)
+        });
         info!(?path, "Eclipse desktop started");
         let shell = PathBuf::from(format!("{}.{}", path.display(), child.id()));
         Ok(Self {
@@ -246,6 +288,7 @@ impl Session {
         if let Some(b)=&mut self.broker {b.tick(state);}
         if self.check.elapsed() > Duration::from_millis(500) {
             self.check = Instant::now();
+            if let Some(agent) = &mut self.policy_agent { agent.tick(); }
             if let Ok(Some(status)) = self.child.try_wait() {
                 error!(?status, "Luma shell exited, closing session");
                 state.running.store(false, Ordering::SeqCst);
@@ -439,10 +482,7 @@ impl Session {
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        if let Some(mut agent) = self.policy_agent.take() {
-            let _ = agent.kill();
-            let _ = agent.wait();
-        }
+        drop(self.policy_agent.take());
         if self.activation_theme {
             // The user bus can outlive a graphical session.
             let mut cmd = Command::new("dbus-update-activation-environment");

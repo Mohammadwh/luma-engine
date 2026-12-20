@@ -24,6 +24,8 @@ fi
 test -s "$stage/share/luma/desktop/Languages.qml"
 test -x "$stage/bin/luma-desktop"
 test -x "$stage/bin/luma-file-chooser"
+test -x "$stage/bin/luma-auth"
+test -s "$stage/share/luma/desktop/Authorize.qml"
 test -f "$stage/share/xdg-desktop-portal/portals/luma.portal"
 test -x "$stage/bin/luma-compositor"
 test -f "$stage/share/luma/desktop/Theme.qml"
@@ -81,7 +83,7 @@ mkdir -p /usr/local/lib "$sessions"
 pending=$(mktemp -d /usr/local/lib/.luma.XXXXXX)
 trap 'rm -rf -- "$pending"' EXIT
 install -d "$pending/bin" "$pending/share/luma/desktop/icons"
-for app in luma-compositor luma-desktop luma-file-chooser; do
+for app in luma-compositor luma-desktop luma-file-chooser luma-auth; do
     install -m755 "$stage/bin/$app" "$pending/bin/"
 done
 install -m755 "$stage/bin/luma-cast" "$stage/bin/luma-cast.so" "$pending/bin/"
