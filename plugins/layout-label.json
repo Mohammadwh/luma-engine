@@ -1,7 +1,0 @@
-{
-  "version": 1,
-  "id": "layout-label",
-  "name": "Layout label",
-  "description": "The current Luma layout and connected desktop.",
-  "format": "{layout} · {backend}"
-}

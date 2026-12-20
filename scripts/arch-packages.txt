@@ -51,7 +51,6 @@ adwaita-icon-theme
 xdg-utils
 xdg-user-dirs
 polkit
-tomlplusplus
 python-pillow
 python-dbus
 python-gobject

@@ -25,8 +25,6 @@ Column {
     readonly property var results: defaults ? directory.rows : installed
     readonly property var installed: {
         const items = backend ? Array.from(backend.applications || []) : [];
-        if (!defaults && typeof controls !== "undefined" && typeof controls.hasTool === "function" && controls.hasTool("studio"))
-            items.push({id: "studio", name: "Luma Studio", icon: ""});
         return items.filter(item => !query || [item.name, item.id, item.type, item.current].join(" ").toLowerCase().includes(query));
     }
     function refresh() {
@@ -38,8 +36,7 @@ Column {
     }
     function open(item) {
         message = "";
-        if (item.id === "studio") controls.openTool("studio");
-        else if (!backend.launch(item.id)) message = "Could not open " + item.name + ". Refresh the list and try again.";
+        if (!backend.launch(item.id)) message = "Could not open " + item.name + ". Refresh the list and try again.";
     }
     function save(item, index) {
         const id = item.ids[index];

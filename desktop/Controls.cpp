@@ -30,8 +30,6 @@ QStringList command(const QString &tool) {
         return {"blueman-manager"};
     if (tool == "terminal")
         return {Terminal::program()};
-    if (tool == "studio")
-        return {"luma"};
     return {};
 }
 
