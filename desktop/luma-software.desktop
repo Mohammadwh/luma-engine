@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Luma (Software)
+Comment=Compatibility session for virtual machines without accelerated graphics
+Exec=/usr/local/lib/luma-0.10.3/bin/luma-software --host
+TryExec=/usr/bin/weston
+Type=Application

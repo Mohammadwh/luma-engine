@@ -221,6 +221,27 @@ impl Backend for UdevData {
 }
 
 pub fn run_udev() {
+    // Drop the native event loop, seat and DRM handles before Weston acquires them.
+    match run_native() {
+        Ok(()) => (),
+        #[cfg(feature = "winit")]
+        Err(DeviceAddError::PrimaryGpuMissing) => {
+            use std::os::unix::process::CommandExt;
+            warn!("No accelerated renderer for the primary GPU, switching to software rendering");
+            let Ok(exe) = std::env::current_exe() else {
+                error!("Cannot locate the software session launcher");
+                return;
+            };
+            let err = std::process::Command::new(exe.with_file_name("luma-software"))
+                .arg("--host")
+                .exec();
+            error!("Cannot start Luma software session: {err}");
+        }
+        Err(err) => error!("Failed to initialize the primary device: {err}"),
+    }
+}
+
+fn run_native() -> Result<(), DeviceAddError> {
     let mut event_loop = EventLoop::try_new().unwrap();
     let display = Display::new().unwrap();
     let mut display_handle = display.handle();
@@ -232,7 +253,7 @@ pub fn run_udev() {
         Ok(ret) => ret,
         Err(err) => {
             error!("Could not initialize a session: {}", err);
-            return;
+            return Ok(());
         }
     };
 
@@ -288,7 +309,7 @@ pub fn run_udev() {
         Ok(ret) => ret,
         Err(err) => {
             error!(error = ?err, "Failed to initialize udev backend");
-            return;
+            return Ok(());
         }
     };
 
@@ -391,9 +412,7 @@ pub fn run_udev() {
 
     if let Some((device_id, path)) = primary_device {
         let node = DrmNode::from_dev_id(device_id).expect("failed to get primary node");
-        state
-            .device_added(node, path)
-            .expect("failed to initialize primary node");
+        state.device_added(node, path)?;
     }
 
     let primary_device_id = primary_device.map(|(device_id, _)| device_id);
@@ -551,7 +570,7 @@ pub fn run_udev() {
      */
 
     let Some(socket) = state.socket_name.as_deref() else {
-        return;
+        return Ok(());
     };
     let mut desktop = match crate::session::Session::start(
         socket,
@@ -562,7 +581,7 @@ pub fn run_udev() {
         Ok(session) => session,
         Err(err) => {
             error!("Cannot start Luma desktop: {err}");
-            return;
+            return Ok(());
         }
     };
     let mut displays = display_control::Controller::new(socket)
@@ -582,6 +601,7 @@ pub fn run_udev() {
             display_handle.flush_clients().unwrap();
         }
     }
+    Ok(())
 }
 
 impl DrmLeaseHandler for AnvilState<UdevData> {

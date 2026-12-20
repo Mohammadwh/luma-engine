@@ -23,10 +23,16 @@ Reboot and select **Luma (Eclipse 0.10.3)** on the sign-in screen.
 
 The build log is in build-session/install-*.log. Use LUMA_JOBS=1 on low-memory machines. Repeat installation backs up the matching session under /usr/local/lib/.luma-backup.*. Custom greeter files and other display managers are preserved. Use a working graphics driver with DRM/KMS and enable 3D acceleration in a VM.
 
+On a fresh system the installer selects the bundled Luma greeter for the first boot. Upgrades leave the selected theme, image and user profile unchanged. To opt in on an older installation with no local SDDM theme selection, run `sudo /usr/local/lib/luma-0.10.3/bin/luma-login-theme install-default`. This does not reset an existing profile.
+
+### If the session returns to sign-in
+
+Check `~/.local/share/sddm/wayland-session.log` and `sudo journalctl -b -u sddm` before retrying. If the primary GPU has no usable renderer, Luma switches to software mode automatically. To select it manually, try **Luma (Software)** in the session selector. This runs the desktop inside Weston using software rendering and still requires a working DRM/KMS display. It is slower and lacks native display configuration, screen sharing and some system controls. Choose **Luma (Eclipse 0.10.3)** to return to the native session.
+
 ## Test after reboot
 
 - Open Settings → Languages, add German, change the order and apply. Try Alt+Shift, Super+Space and the taskbar indicator. Remove a layout and sign in again to check persistence.
-- Open Settings → Personalization → Login, choose a style and local image and apply once after upgrading. Authorize the change. Sign out to verify the SDDM greeter. This applies to all accounts and is separate from locking a running desktop.
+- Open Settings → Personalization → Login, choose a style and local image, then apply. Authorize the change. Sign out to verify the SDDM greeter. This applies to all accounts and is separate from locking a running desktop.
 - For startup problems, inspect journalctl -b -u sddm and ~/.local/share/sddm/wayland-session.log.
 
 ## Screenshots

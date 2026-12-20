@@ -40,6 +40,41 @@ class LoginThemeTest(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
+    def test_first_boot(self):
+        self.prior.unlink()
+        self.config.rmdir()
+        self.invoke("install-default")
+        self.assertEqual(self.drop.read_text(), "# Managed by Luma login\n[Theme]\nCurrent=luma-eclipse\n")
+        self.assertFalse(self.profile.exists())
+        self.assertFalse(self.slots.exists())
+        self.invoke("restore")
+        self.assertFalse(self.drop.exists())
+
+    def test_preserve_local_selection(self):
+        self.invoke("install-default")
+        self.assertFalse(self.drop.exists())
+        self.prior.unlink()
+        self.override.write_text("[Theme]\nCurrent=custom\n")
+        self.invoke("install-default")
+        self.assertFalse(self.drop.exists())
+        self.override.unlink()
+        self.profile.write_text("[General]\nLayout=2\n")
+        self.invoke("install-default")
+        self.assertFalse(self.drop.exists())
+
+    def test_preserve_personalization(self):
+        self.prior.unlink()
+        self.invoke("install-default")
+        self.invoke("activate")
+        photo = self.slots / "background.jpg"
+        prefs = self.slots / "appearance.ini"
+        photo.write_bytes(b"custom picture")
+        prefs.write_text("[General]\nAppearance=%7B%22Style%22%3A2%7D\n")
+        before = {p: p.read_bytes() for p in (photo, prefs, self.profile, self.drop)}
+        self.invoke("install-default")
+        for path, content in before.items():
+            self.assertEqual(path.read_bytes(), content)
+
     def test_roundtrip(self):
         self.invoke("activate")
         self.assertIn("SyncUid=1000", self.profile.read_text())

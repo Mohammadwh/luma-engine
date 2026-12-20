@@ -190,7 +190,7 @@ Column {
             spacing: 7
             QuickLabel {
                 width: parent.width
-                text: editor.owner ? "Active on this computer" : editor.backend?.active ? "Managed by another user" : "Login preview"
+                text: editor.owner ? "Active on this computer" : editor.backend?.active ? "Luma is active on this computer" : "Login preview"
                 font.weight: Font.DemiBold
                 color: editor.owner ? Theme.tint : Theme.text
             }

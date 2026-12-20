@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install a new SDDM choice without changing any existing session or greeter settings.
+# Keep upgrades independent of the selected SDDM theme and personal settings.
 set -euo pipefail
 umask 022
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -10,6 +10,11 @@ entry="$sessions/luma-0.10.3.desktop"
 if [[ $EUID != 0 ]]; then
     echo "Install as an administrator with sudo scripts/install-session.sh '$stage'" >&2
     exit 1
+fi
+recovery="$sessions/luma-software-0.10.3.desktop"
+new_recovery=false
+if [[ ! -e "$recovery" && ! -L "$recovery" ]]; then
+    new_recovery=true
 fi
 upgrade=false
 if [[ -e "$dest" || -L "$dest" || -e "$entry" || -L "$entry" ]]; then
@@ -62,6 +67,11 @@ for part in Main.qml LoginFace.qml metadata.desktop theme.conf wallpaper.png; do
             continue
         fi
         [[ ! -L "$greeter/$part" && -f "$greeter/$part" ]] && cmp -s "$stage/share/luma/login/$part" "$greeter/$part" || {
+            if "$upgrade"; then
+                echo "Keeping customized greeter at $greeter ($part differs)." >&2
+                refresh_main=false
+                break
+            fi
             echo "Existing login theme differs at $greeter/$part. No change made." >&2
             exit 1
         }
@@ -99,11 +109,14 @@ fi
 install -Dm644 "$root/compositor/LICENSE.smithay" "$pending/share/licenses/Luma/Smithay.txt"
 install -Dm644 "$root/desktop/luma.desktop" "$pending/share/luma/luma.desktop"
 bash "$root/scripts/install-gtk-layout.sh"
+install -m755 "$root/scripts/luma-software" "$pending/bin/"
+install -m644 "$root/desktop/luma-software.ini" "$pending/share/luma/"
 chmod 755 "$pending"
 backup=$(mktemp -d /usr/local/lib/.luma-backup.XXXXXX)
 rollback() {
     local rc=$?
     trap - EXIT
+    if "$new_recovery"; then rm -f -- "$recovery"; fi
     if [[ -d "$backup/session" ]]; then
         if [[ -d "$dest" ]]; then mv -T "$dest" "$backup/failed"; fi
         mv -T "$backup/session" "$dest"
@@ -130,6 +143,15 @@ elif "$refresh_main"; then
     mv -T "$temp" "$greeter/Main.qml"
 fi
 bash "$root/scripts/install-file-portal.sh" "$dest"
+if "$new_recovery"; then
+    install -m644 "$root/desktop/luma-software.desktop" "$recovery"
+fi
+# Never reselect a theme on upgrade, including after an intentional Restore.
+if ! "$upgrade" && "$install_greeter"; then
+    "$dest/bin/luma-login-theme" install-default
+else
+    echo 'Keeping the existing sign-in theme and personalization.'
+fi
 trap - EXIT
 if ! rmdir "$backup" 2>/dev/null; then echo "Previous files saved in $backup"; fi
 echo 'Luma (Eclipse 0.10.3) is now available in the session chooser.'

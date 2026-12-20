@@ -67,5 +67,5 @@ sudo systemctl enable bluetooth.service
 if ! compgen -G '/dev/dri/card*' >/dev/null; then
     echo 'WARNING: No DRM card detected. Check the GPU driver and VM 3D acceleration before rebooting.'
 fi
-echo 'Apply your SDDM style once in Login settings after upgrading.'
+echo 'If a VM returns to the greeter, try Luma (Software) in the session menu.'
 echo 'Installation finished. Save your work, reboot and choose Luma (Eclipse) at sign-in.'
