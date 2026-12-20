@@ -5,6 +5,7 @@ The unprivileged desktop exports display data to two fixed files. No
 caller-supplied path, template, image or QML is ever opened by this helper.
 """
 import fcntl
+import hashlib
 import os
 import pwd
 import re
@@ -44,7 +45,7 @@ def publish(path, content, owner=0):
     fd, name = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as f:
-            f.write(content.encode("ascii"))
+            f.write(content if isinstance(content,bytes) else content.encode("ascii"))
             f.flush()
             os.fchown(f.fileno(), owner, 0)
             os.fchmod(f.fileno(), 0o644)
@@ -93,7 +94,23 @@ def install_default():
     print("Selected the default Luma Eclipse sign-in screen.")
 
 
-def change(action):
+# Only these two data files from Enfield 1.0.1 may cross into SDDM.
+ENFIELD = (
+    ("bg.mp4",10860752,"9243c65e9d201565df02d4588614707b7d9a2be75721242c635d1863302c4a74"),
+    ("font/Orbitron-VariableFont_wght.ttf",38548,"46eefc7084fd9abffd87547c47f729b6071c7f7a8d5af281266bb09e5461c435"),
+)
+
+def checked_media(stream):
+    media = {}
+    for name, size, digest in ENFIELD:
+        data = stream.read(size)
+        if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError("Enfield media verification failed.")
+        media[Path(name).name] = data
+    return media
+
+
+def change(action, media=None):
     if action == "install-default":
         return install_default()
     config = THEME / "theme.conf.user"
@@ -128,6 +145,11 @@ def change(action):
             raise ValueError("An explicit theme in /etc/sddm.conf has priority.")
     DROP.parent.mkdir(mode=0o755, exist_ok=True)
     protected(DROP.parent, True)
+    if action == "activate-enfield":
+        for name, data in media.items():
+            publish(DATA / name, data)
+        if old == uid and selected == SELECT and all((DATA / str(uid) / n).is_file() for n in NAMES):
+            return
     folder = DATA / str(uid)
     folder.mkdir(mode=0o755, exist_ok=True)
     protected(folder, True)
@@ -146,8 +168,9 @@ def change(action):
 
 
 def main():
-    if os.geteuid() != 0 or sys.argv[1:] not in (["activate"], ["restore"], ["install-default"]):
-        raise ValueError("Usage: luma-login-theme activate|restore|install-default")
+    if os.geteuid() != 0 or sys.argv[1:] not in (["activate"], ["activate-enfield"], ["restore"], ["install-default"]):
+        raise ValueError("Usage: luma-login-theme activate|activate-enfield|restore|install-default")
+    media = checked_media(sys.stdin.buffer) if sys.argv[1] == "activate-enfield" else None
     os.umask(0o022)
     DATA.mkdir(mode=0o755, exist_ok=True)
     protected(DATA, True)
@@ -155,7 +178,7 @@ def main():
     directory = os.open(DATA, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
     try:
         fcntl.flock(directory, fcntl.LOCK_EX)
-        change(sys.argv[1])
+        change(sys.argv[1], media)
     finally:
         os.close(directory)
 

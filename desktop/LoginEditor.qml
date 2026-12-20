@@ -12,6 +12,7 @@ Column {
     readonly property bool ready: !!backend?.available && !backend.busy
     readonly property bool owner: !!backend?.active && !!backend.owner
     readonly property string picture: Theme.options.loginPicture || ""
+    readonly property bool enfield: picture.endsWith("/luma/store/login/enfield/background.jpg")
     readonly property var presets: [
         { title: "Eclipse", detail: "Glass · centered", settings: {loginStyle:0,loginLayout:0,loginDim:24,loginClock:true,loginAvatar:true} },
         { title: "Focus", detail: "Minimal · left", settings: {loginStyle:1,loginLayout:1,loginDim:42,loginClock:false,loginAvatar:false} },
@@ -20,6 +21,7 @@ Column {
     LoginSync { id: spec; autoSync: false }
 
     function pictureName() {
+        if (enfield) return "Enfield · Animated";
         if (!picture) return "Eclipse wallpaper";
         const name = picture.split("/").pop();
         try { return decodeURIComponent(name); } catch (e) { return name; }
@@ -28,6 +30,7 @@ Column {
         if (!ready) return;
         const data = JSON.parse(spec.signature);
         data.Wallpaper = picture;
+        data.Enfield = enfield;
         backend.apply(data);
     }
     LumaPicker {
@@ -81,6 +84,17 @@ Column {
                 previewName: typeof lumaSession !== "undefined" && lumaSession && !lumaSession.anonymous
                              ? lumaSession.displayName || "Luma" : "User"
             }
+            Loader {
+                anchors.fill: parent
+                anchors.margins: 1
+                active: editor.enfield
+                source: "Enfield.qml"
+                onLoaded: {
+                    item.previewName = face.previewName
+                    item.poster = editor.picture
+                    if (!editor.owner) item.media = editor.picture.slice(0,-14)
+                }
+            }
         }
         Grid {
             id: styles
@@ -102,8 +116,8 @@ Column {
                     Accessible.name: text + " · " + modelData.detail
                     Accessible.selected: chosen
                     hoverEnabled: true
-                    readonly property bool chosen: Object.keys(modelData.settings).every(k => Theme.options[k] === modelData.settings[k])
-                    onClicked: Theme.store.apply(modelData.settings)
+                    readonly property bool chosen: !editor.enfield && Object.keys(modelData.settings).every(k => Theme.options[k] === modelData.settings[k])
+                    onClicked: Theme.store.apply(editor.enfield ? Object.assign({},modelData.settings,{loginPicture:""}) : modelData.settings)
                     background: Rectangle {
                         radius: 8
                         color: preset.chosen ? Qt.alpha(Theme.selection,.36) : preset.hovered ? Theme.hover : "#0affffff"
@@ -197,6 +211,7 @@ Column {
             Detail {
                 width: parent.width
                 text: !editor.backend?.available ? "To apply this preview, open Settings in an installed Luma session with SDDM and its Luma theme."
+                    : editor.enfield ? "Apply Enfield’s video, clock and sign-in controls for all users. The first installation needs administrator approval."
                     : editor.owner ? "Colors and layout sync automatically. Apply to update the picture for everyone on this computer."
                     : "Apply to use this login screen and picture for all accounts on this computer. Administrator approval is required."
             }

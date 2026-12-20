@@ -40,6 +40,13 @@ class LoginThemeTest(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
+    def test_enfield_rejects_untrusted_media(self):
+        import io
+        checker = self.invoke.__globals__["checked_media"]
+        with self.assertRaises(ValueError):
+            checker(io.BytesIO(b"untrusted video"))
+        self.assertFalse(self.profile.exists())
+
     def test_first_boot(self):
         self.prior.unlink()
         self.config.rmdir()

@@ -146,7 +146,21 @@ LoginFace {
             }
         }
     }
-    signIn: Component {
+    // Only the packaged component can receive SDDM's authentication context.
+    // If a multimedia dependency is missing, the standard greeter stays usable.
+    Loader {
+        id: live
+        anchors.fill: parent
+        z: 100
+        active: screen.validOwner && screen.prefs.Enfield === true
+        source: "file:///usr/local/lib/luma-0.10.3/share/luma/desktop/Enfield.qml"
+        focus: status === Loader.Ready
+        onLoaded: { item.poster = screen.wallpaper; item.focusField() }
+    }
+    Component { id: emptyPanel; Item {} }
+    signIn: live.status === Loader.Ready ? emptyPanel : normalLogin
+    Component {
+        id: normalLogin
         Item {
             id: form
             property bool manual: userModel.count === 0
@@ -276,7 +290,9 @@ LoginFace {
             }
         }
     }
-    footer: Component {
+    footer: live.status === Loader.Ready ? emptyPanel : normalFooter
+    Component {
+        id: normalFooter
         Item {
             id: tools
             enabled: !screen.busy

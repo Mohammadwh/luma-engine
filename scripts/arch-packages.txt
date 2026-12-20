@@ -8,6 +8,7 @@ qt6-declarative
 qt6-svg
 qt6-wayland
 qt6-imageformats
+qt6-multimedia-ffmpeg
 layer-shell-qt
 libarchive
 glib2-devel

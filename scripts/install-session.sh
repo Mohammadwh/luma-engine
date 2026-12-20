@@ -62,7 +62,7 @@ for part in Main.qml LoginFace.qml metadata.desktop theme.conf wallpaper.png; do
     if ! "$install_greeter"; then
         # Replace only the exact stock entry point from the previous build.
         if [[ "$part" == Main.qml && ${2:-} == --upgrade && ! -L "$greeter/$part" && -f "$greeter/$part" ]] &&
-            [[ $(sha256sum "$greeter/$part" | cut -d' ' -f1) =~ ^(33bad8223d86f316dad6dd28ba691dde51031e137cc7122cb9e3759056dbebf5|e9f7d803d3022c2a65c8785cf1848f91a17f76986c15faa67ef2bdb67fdd4eca)$ ]]; then
+            [[ $(sha256sum "$greeter/$part" | cut -d' ' -f1) =~ ^(22ac4f9b3d88dc4676b79ddb744917703b0c13ed0f2cf0d1dd1caa1a93a782ce|33bad8223d86f316dad6dd28ba691dde51031e137cc7122cb9e3759056dbebf5|e9f7d803d3022c2a65c8785cf1848f91a17f76986c15faa67ef2bdb67fdd4eca)$ ]]; then
             refresh_main=true
             continue
         fi
@@ -106,6 +106,7 @@ done
 if [[ -f "$stage/lib/libLayerShellQtInterface.so.6" ]]; then
     install -Dm755 "$stage/lib/libLayerShellQtInterface.so.6" "$pending/lib/libLayerShellQtInterface.so.6"
 fi
+install -Dm644 "$root/desktop/Enfield.LICENSE" "$pending/share/licenses/Luma/Enfield.txt"
 install -Dm644 "$root/compositor/LICENSE.smithay" "$pending/share/licenses/Luma/Smithay.txt"
 install -Dm644 "$root/desktop/luma.desktop" "$pending/share/luma/luma.desktop"
 bash "$root/scripts/install-gtk-layout.sh"

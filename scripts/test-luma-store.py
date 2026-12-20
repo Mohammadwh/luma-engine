@@ -550,6 +550,23 @@ class StoreTest(unittest.TestCase):
         with self.assertRaises(s.Problem):
             s.download(s.OM_PREVIEWS+"large.jpg",99)
 
+    def test_enfield_caches_verified_motion_separately_from_poster(self):
+        s = self.store
+        row = dict(id="enfield",path="lockscreens/enfield",manifest="manifest.json")
+        base = self.product("login",row,{"content/bg.mp4":b"movie","content/font/test.ttf":b"font",
+                                        "content/Main.qml":b"never run"})
+        assets=(("bg.mp4",5,digest(b"movie")),("font/test.ttf",4,digest(b"font")))
+        with patch.object(s,"ENFIELD",assets), patch.object(s,"still",return_value=b"poster"):
+            spec=s.install("login",row)
+            folder=s.receipt("login",row).parent
+            self.assertEqual((folder/"background.jpg").read_bytes(),b"poster")
+            self.assertEqual((folder/"bg.mp4").read_bytes(),b"movie")
+            self.assertEqual((folder/"test.ttf").read_bytes(),b"font")
+            self.assertNotIn(base+"content/Main.qml",self.urls)
+            self.payloads.clear()
+            self.assertEqual(list(s.enfield_assets()),[b"movie",b"font"])
+            self.assertEqual(s.load_install("login",row),spec)
+
     def test_login_still_and_receipt(self):
         s = self.store
         row = dict(id="pixel-demo",path="lockscreens/pixel-demo",manifest="manifest.json")

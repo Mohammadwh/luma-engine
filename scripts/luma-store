@@ -638,6 +638,26 @@ def widget(category,row,kind):
     if category=="ryoku" and not desktop_host(config): raise Problem("Not a desktop widget.")
     return widget_spec(category,row,kind),data
 
+# Only these two data files from Enfield 1.0.1 may cross into SDDM.
+ENFIELD = (
+    ("bg.mp4",10860752,"9243c65e9d201565df02d4588614707b7d9a2be75721242c635d1863302c4a74"),
+    ("font/Orbitron-VariableFont_wght.ttf",38548,"46eefc7084fd9abffd87547c47f729b6071c7f7a8d5af281266bb09e5461c435"),
+)
+
+def enfield_assets():
+    for name,size,digest in ENFIELD:
+        target=LIB/"login"/"enfield"/Path(name).name
+        try:
+            blob=read(target,size)
+            if hashlib.sha256(blob).hexdigest()==digest:
+                yield blob
+                continue
+        except (OSError,Problem):
+            pass
+        blob=download(BASE+"lockscreens/enfield/content/"+name,size,digest)
+        atomic(target,blob)
+        yield blob
+
 def login(row):
     data,entries,fetch=ryofiles("login",row)
     key=row["id"]
@@ -654,9 +674,12 @@ def login(row):
            "osumania":"background/A Glow.jpg"}
     choices=["content/bg."+ext for ext in ("jpg","jpeg","png","webp","mp4")]
     if key in extra:choices.append("content/"+extra[key])
+    if key=="enfield":
+        video,_font=enfield_assets()
+        choices=["content/bg.mp4"]
     for filename in choices:
         if filename not in entries:continue
-        image=still(fetch(filename,48*MB),filename.endswith(".mp4"))
+        image=still(video if key=="enfield" else fetch(filename,48*MB),filename.endswith(".mp4"))
         target=receipt("login",row).parent/"background.jpg"
         atomic(target,image)
         spec["loginPicture"]=target.as_uri()
@@ -695,6 +718,17 @@ def run(args):
 if __name__=="__main__":
     os.umask(0o077)
     try:
+        if sys.argv[1:]==["--activate-enfield"]:
+            # Download as the desktop user. The root helper independently
+            # checks both digests and never opens a user-provided path.
+            try:
+                payload=b"".join(enfield_assets())
+            except (OSError,Problem) as exc:
+                print("Cannot load Enfield media:",exc,file=sys.stderr)
+                sys.exit(1)
+            sys.exit(subprocess.run(["/usr/bin/pkexec","--disable-internal-agent",
+                "/usr/local/lib/luma-0.10.3/bin/luma-login-theme","activate-enfield"],
+                input=payload).returncode)
         print(json.dumps(run(sys.argv[1:]),ensure_ascii=False))
     except Problem as e:
         print(json.dumps(dict(ok=False,error=str(e),message=str(e))))

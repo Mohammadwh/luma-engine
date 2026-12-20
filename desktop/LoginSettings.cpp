@@ -78,6 +78,7 @@ QByteArray LoginSettings::encoded(const QVariantMap &settings, bool custom) {
                          value.toBool() : QString::fromLatin1(key) != "Clock12");
     }
     obj.insert("Wallpaper", custom);
+    if (custom && settings.value("Enfield").toBool()) obj.insert("Enfield", true);
     return QJsonDocument(obj).toJson(QJsonDocument::Compact);
 }
 
@@ -139,7 +140,12 @@ void LoginSettings::done(const QString &result) {
 void LoginSettings::sync(const QVariantMap &settings) {
     // A profile can adjust colors and layout, but never expose a picture.
     if (working || !owner()) return;
-    const auto data = encoded(settings,sharedPhoto());
+    // Auto-sync must neither opt into a theme nor discard one already applied.
+    auto current = settings;
+    const auto raw = config(path("appearance.ini"));
+    const auto appearance = QJsonDocument::fromJson(QByteArray::fromPercentEncoding(raw.mid(raw.indexOf('=')+1)));
+    current.insert("Enfield",appearance.object().value("Enfield").toBool());
+    const auto data = encoded(current,sharedPhoto());
     if (data == sent) return;
     if (!writeFile(path("appearance.ini"),profileBytes(data))) {
         if (feedback != "Could not sync the sign-in screen.")
@@ -162,7 +168,9 @@ void LoginSettings::apply(const QVariantMap &settings) {
     auto *worker = QThread::create([url,image]{ *image = photo(url); });
     connect(worker,&QThread::finished,this,[this,image]{
         if (image->isEmpty()) return done("Choose a local PNG, JPEG or WebP picture under 64 MB.");
-        if (owner()) save(*image);
+        const bool ready = QFileInfo("/var/lib/luma-login/bg.mp4").size() == 10860752 &&
+                           QFileInfo("/var/lib/luma-login/Orbitron-VariableFont_wght.ttf").size() == 38548;
+        if (owner() && (!pending.value("Enfield").toBool() || ready)) save(*image);
         else runHelper(true,*image);
     });
     connect(worker,&QThread::finished,worker,&QObject::deleteLater);
@@ -208,5 +216,9 @@ void LoginSettings::runHelper(bool enable, const QByteArray &image) {
             done("Previous sign-in theme restored for the next sign-in.");
         }
     });
+    if (enable && pending.value("Enfield").toBool()) {
+        proc->start("/usr/local/lib/luma-0.10.3/bin/luma-store",QStringList{"--activate-enfield"});
+        return;
+    }
     proc->start("/usr/bin/pkexec",{"--disable-internal-agent",helper,enable ? "activate" : "restore"});
 }
