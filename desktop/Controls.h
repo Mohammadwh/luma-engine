@@ -86,6 +86,9 @@ class Controls final : public QObject {
     QTimer m_clear;
     bool m_focus = false, m_airplane = false;
     bool m_hasAirplane = false;
+    void writeVolume(int value);
+    int m_nextVolume = -1;
+    quint64 m_volumeRevision = 0;
     int m_volume = -1;
     bool m_muted = false;
     const bool m_private;

@@ -13,6 +13,7 @@
 #include <QStandardPaths>
 #include <QSysInfo>
 #include <cmath>
+#include <utility>
 
 namespace {
 QString executable(const QString &name) { return QStandardPaths::findExecutable(name); }
@@ -124,8 +125,10 @@ void Controls::refresh() {
     m_blue->refresh();
     m_energy->refresh();
     m_audio->refresh();
-    request(
-        "volume", "wpctl", {"get-volume", "@DEFAULT_AUDIO_SINK@"}, [this](bool ok, const QString &data) {
+    if (!m_pending.contains("write-volume"))
+        request("volume", "wpctl", {"get-volume", "@DEFAULT_AUDIO_SINK@"},
+                [this, revision=m_volumeRevision](bool ok, const QString &data) {
+            if (revision != m_volumeRevision) return;
             static const QRegularExpression volume("Volume:\\s+([0-9]+(?:\\.[0-9]+)?)");
             const auto m = volume.match(data);
             m_volume = ok && m.hasMatch() ? qRound(qBound(0., m.captured(1).toDouble(), 10.) * 100) : -1;
@@ -227,11 +230,30 @@ void Controls::toggle(const QString &control) {
 }
 
 void Controls::setLevel(const QString &control, int value) {
-    if (control == "volume" && m_volume >= 0)
-        apply("wpctl",
-              {"set-volume", "@DEFAULT_AUDIO_SINK@", QString::number(qBound(0, value, 100)) + "%"});
+    if (control == "volume" && m_volume >= 0 && !m_private)
+        writeVolume(qBound(0, value, 100));
     else if (control == "brightness")
         m_energy->setBrightness(value);
+}
+
+// Serialize wpctl writes independently of the other quick actions. A slow
+// sink only needs the most recent pending position, including a drag back.
+void Controls::writeVolume(int value) {
+    if (m_pending.contains("write-volume")) {
+        m_nextVolume = value;
+        return;
+    }
+    ++m_volumeRevision;
+    request("write-volume", "wpctl", {"set-volume", "@DEFAULT_AUDIO_SINK@", QString::number(value) + "%"},
+            [this, value](bool ok, const QString &) {
+        const int next = std::exchange(m_nextVolume, -1);
+        if (next >= 0 && (next != value || !ok)) {
+            writeVolume(next);
+            return;
+        }
+        if (ok) m_volume = value;
+        else notify("Could not adjust the volume. Check your audio output.");
+    });
 }
 
 bool Controls::hasTool(const QString &tool) const {

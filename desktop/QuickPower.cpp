@@ -194,30 +194,46 @@ void QuickPower::refreshDisplay() {
     m_reading = true;
     emit changed();
     run(this, [root = m_root] { return readDisplay(root); }, [this](const Display &data) {
+        if (data.connector != m_display.connector || data.selector != m_display.selector)
+            m_nextBrightness = -1;
         m_display = data;
         m_reading = false;
         if (data.selector.isEmpty())
             m_externalRead.invalidate();
         else
             m_externalRead.start();
+        flushBrightness();
         emit changed();
     });
 }
 
 void QuickPower::setBrightness(int value) {
-    if (m_private || m_busy || m_reading || brightness() < 0)
-        return;
-    value = qBound(1, value, 100);
+    if (m_private || brightness() < 0) return;
+    m_nextBrightness = qBound(1, value, 100);
+    flushBrightness();
+}
+
+// DDC writes may take longer than a drag. Keep only the latest target and
+// never run overlapping commands against a monitor.
+void QuickPower::flushBrightness() {
+    if (m_busy || m_reading || m_nextBrightness < 0) return;
+    const int value = m_nextBrightness;
+    m_nextBrightness = -1;
+    if (brightness() < 0) return;
     if (value == brightness())
         return;
+    m_target = value;
     m_busy = true;
     emit changed();
     run(this, [root = m_root, display = m_display, value] { return writeDisplay(root, display, value); },
         [this, value](bool success) {
             m_busy = false;
+            m_target = -1;
             if (success) {
                 m_display.level = value;
+                flushBrightness();
             } else {
+                m_nextBrightness = -1;
                 m_display = {};
                 m_externalRead.invalidate();
                 emit notice("Could not set display brightness. Check the monitor and permissions.");
@@ -238,6 +254,7 @@ void QuickPower::setProfile(const QString &id) {
             m_profile = id;
         else
             emit notice("Power mode is unavailable. Check power profile permissions.");
+        flushBrightness();
         emit changed();
         refresh();
     });

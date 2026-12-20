@@ -10,14 +10,14 @@ Column {
     // Positions match InputPreferences::letter in the compositor. The second
     // label is a fixed alternative, independent of the editable Win key.
     readonly property var actions: [
-        ["Files", ""], ["Settings", ""], ["Show desktop", ""], ["Start", "Win + S"],
-        ["Quick settings", ""], ["Minimize", ""], ["Clipboard", ""], ["Notifications", ""],
+        ["Files", ""], ["Settings", ""], ["Show desktop", ""], ["Run program", ""],
+        ["Quick settings", ""], ["Minimize all", "Win + Shift + M restores"], ["Clipboard", ""], ["Notifications", ""],
         ["System tray", ""], ["Close window", "Alt + F4"], ["Terminal", "Win + Enter"],
         ["Task view", "Win + Tab"], ["Snip or record", "Win + Shift + S"],
         ["Previous desktop", "Win + Ctrl + Left"], ["Next desktop", "Win + Ctrl + Right"], ["Photos", ""]
     ]
     readonly property string bindings: Theme.shortcutKeys
-    readonly property string letters: "ABCDEFGHIJKLMNOPQRTUVWXY"
+    readonly property string letters: "ABCDEFGHIJKMNOPQRTUVWXY"
     // A profile change in another window invalidates a pending swap.
     onBindingsChanged: if (picker && picker.visible) picker.close()
     onVisibleChanged: if (!visible && picker) picker.close()
@@ -105,6 +105,34 @@ Column {
                     }
                 }
             }
+        }
+    }
+
+    Caption {
+        width: parent.width
+        text: "Windows shortcuts"
+        font.bold: true
+    }
+    Repeater {
+        model: [
+            ["Win + L", "Lock session"], ["Win / Win + S / Ctrl + Esc", "Start and search"],
+            ["Ctrl + Shift + Esc", "Task manager"], ["Win + Space / Alt + Shift", "Switch input language"],
+            ["Win + 1 … 0", "Activate taskbar app · Shift opens another instance"],
+            ["Win + Home", "Minimize other windows or restore them"],
+            ["Win + arrows / Win + Z", "Snap windows / layouts"],
+            ["Alt + Tab / Alt + Shift + Tab", "Cycle windows forward / backward"],
+            ["Win + Ctrl + 1 … 4", "Go to a desktop"],
+            ["Win + Ctrl + D / F4", "Find an empty desktop / merge with neighbour"],
+            ["Win + Pause", "System information"],
+            ...[["W","Desktop widgets"],["P","Displays"],["X","Start context menu"],["K","Bluetooth"],
+                ["G","Capture tools"],["Q","Search"],["T","Cycle tasks"]]
+                .filter(pair => !editor.bindings.includes(pair[0])).map(pair => ["Win + "+pair[0],pair[1]])
+        ]
+        delegate: Row {
+            required property var modelData
+            width: editor.width
+            Caption { width: parent.width*.45; text: parent.modelData[0]; color: Theme.tint }
+            Caption { width: parent.width*.55; text: parent.modelData[1] }
         }
     }
 
@@ -197,7 +225,7 @@ Column {
                 width: parent.width
                 font.pixelSize: Theme.px(13)
                 color: picker.owner >= 0 ? Theme.tint : Theme.muted
-                text: picker.failure ? picker.failure : picker.owner < 0 ? "Choose or type a letter. Win + S opens Start. Win + Z opens snap layouts."
+                text: picker.failure ? picker.failure : picker.owner < 0 ? "Choose or type a letter. Win + L, S and Z are reserved."
                     : "Win + " + picker.pending + " is assigned to " + editor.actions[picker.owner][0] +
                       (picker.previous === "-" ? ". Move it here?" : ". Swap with Win + " + picker.previous + "?")
             }

@@ -270,6 +270,23 @@ class AppMenuTest : public QObject {
         visible("quick-slider-volume")->forceActiveFocus();
         QTest::keyClick(&panel, Qt::Key_Right);
         QTRY_COMPARE(lastAction(), QStringLiteral("volume-51"));
+        for (const auto &name : {QString("volume"), QString("brightness")}) {
+            auto *slider = visible(("quick-slider-" + name).toLatin1().constData());
+            QVERIFY(slider);
+            auto position = [&](double x) {
+                return slider->mapToScene({slider->width()*x, slider->height()/2}).toPoint();
+            };
+            QTest::mousePress(&panel, Qt::LeftButton, {}, position(.25));
+            QTest::mouseMove(&panel, position(.35));
+            QTRY_VERIFY(lastAction().startsWith(name+"-"));
+            const auto first = lastAction();
+            QTest::mouseMove(&panel, position(.70));
+            QTRY_VERIFY(lastAction() != first);
+            QVERIFY(slider->property("pressed").toBool());
+            QTest::mouseMove(&panel, position(.55));
+            QTest::mouseRelease(&panel, Qt::LeftButton, {}, position(.55));
+            QCOMPARE(lastAction(), name+"-"+QString::number(qRound(slider->property("value").toDouble())));
+        }
         QVERIFY(!visible("quick-network-Guest"));
         QVERIFY(click(&panel, "quick-tile-wifi"));
         QCOMPARE(lastAction(), QStringLiteral("toggle-wifi"));

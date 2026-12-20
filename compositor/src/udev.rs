@@ -197,6 +197,15 @@ impl Backend for UdevData {
         self.session.seat()
     }
 
+    fn set_cursor_theme(&mut self, name: &str, size: u32) {
+        self.pointer_image = if name.is_empty() {
+            crate::cursor::Cursor::load()
+        } else {
+            crate::cursor::Cursor::themed(name, size)
+        };
+        self.pointer_images.clear();
+    }
+
     fn reset_buffers(&mut self, output: &Output) {
         if let Some(id) = output.user_data().get::<UdevOutputId>() {
             if let Some(gpu) = self.backends.get_mut(&id.device_id) {
@@ -1403,6 +1412,7 @@ impl AnvilState<UdevData> {
 
         let schedule_render = match submit_result {
             Ok(user_data) => {
+                crate::lock::presented(&output);
                 if let Some(mut feedback) = user_data.flatten() {
                     feedback.presented(clock, Refresh::fixed(frame_duration), seq as u64, flags);
                 }
@@ -1832,6 +1842,7 @@ fn render_surface<'a>(
             .drm_output
             .queue_frame(Some(output_presentation_feedback))
             .map_err(Into::<SwapBuffersError>::into)?;
+        crate::lock::queued(output);
     }
 
     Ok((rendered, states))

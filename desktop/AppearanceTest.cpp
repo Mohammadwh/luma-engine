@@ -9,6 +9,8 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QQuickView>
+#include "CursorThemes.h"
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -26,6 +28,74 @@ QQuickItem *findItem(QQuickItem *item, const QString &name) {
 class AppearanceTest : public QObject {
     Q_OBJECT
   private slots:
+    void switchMovies() {
+        Appearance store;
+        QVERIFY(store.reset());
+        const auto root=QStringLiteral(LUMA_QML_DIR "/");
+        QQuickView view;
+        view.rootContext()->setContextProperty("lumaAppearance",&store);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.resize(320,180);
+        view.setSource(QUrl::fromLocalFile(root+"WallpaperView.qml"));
+        QCOMPARE(view.status(),QQuickView::Ready);
+        view.show();
+        for (auto clip : {"eclipse","silk"}) {
+            const auto url=QUrl::fromLocalFile(root+"motion/"+clip+".mp4");
+            QVERIFY(store.setWallpaper(url));
+            QTRY_VERIFY(view.findChild<QObject*>("wallpaperPlayer"));
+            auto *player=view.findChild<QObject*>("wallpaperPlayer");
+            QTRY_COMPARE(player->property("source").toUrl(),url);
+            const auto start=player->property("position").toLongLong();
+            QTRY_VERIFY_WITH_TIMEOUT(player->property("position").toLongLong()>start+120,6000);
+        }
+        QVERIFY(store.reset());
+    }
+    void visualPresets() {
+        Appearance store;
+        QVERIFY(store.reset());
+        const auto root=QStringLiteral(LUMA_QML_DIR "/");
+        QQuickView view;
+        view.rootContext()->setContextProperty("lumaAppearance",&store);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.resize(970,860);
+        view.setSource(QUrl::fromLocalFile(root+"TerminalLogo.qml"));
+        QCOMPARE(view.status(),QQuickView::Ready);
+        view.show();
+        auto click=[&](QString name) {
+            auto *item=findItem(view.rootObject(),name);
+            QVERIFY2(item,qPrintable(name));
+            QVERIFY(QMetaObject::invokeMethod(item,"clicked"));
+        };
+        for (auto logo : {"luma","planet","terminal","code","photos","music","cube","browser"}) {
+            const auto path=QUrl::fromLocalFile(root+"logos/"+logo+".png");
+            QVERIFY(!QImage(path.toLocalFile()).isNull());
+            click("preset-logo-"+path.toString());
+            QCOMPARE(view.rootObject()->property("chosen").toUrl(),path);
+        }
+        view.setSource(QUrl::fromLocalFile(root+"Personalization.qml"));
+        QCOMPARE(view.status(),QQuickView::Ready);
+        view.rootObject()->setProperty("active","effects");
+        auto themes=store.cursorThemes();
+        qInfo()<<"Xcursor designs"<<themes.size();
+        QVERIFY(!CursorThemes::valid("../foo"));
+        if (!themes.isEmpty()) {
+            auto name=themes.first().toMap()["name"].toString();
+            click("preset-cursor-"+name);
+            QCOMPARE(store.options()["cursorTheme"].toString(),name);
+            QVERIFY(store.apply({{"pointerSize",100}}));
+            QCOMPARE(store.options()["pointerSize"].toInt(),64);
+        }
+        view.rootObject()->setProperty("active","background");
+        for (auto name : {"borealis","eclipse","solstice","silk"}) {
+            const auto path=QUrl::fromLocalFile(root+"motion/"+name+".mp4");
+            click("preset-motion-"+path.toString());
+            QCOMPARE(store.wallpaperUrl(),path);
+            QCOMPARE(store.options()["wallpaperMode"].toInt(),0);
+            QVERIFY(!store.options()["rotationEnabled"].toBool());
+        }
+        QVERIFY(store.reset());
+    }
+
     void material() {
         GlassProvider provider;
         const auto image = provider.requestImage("111024/733ed0/9", nullptr, {});
@@ -442,7 +512,7 @@ class AppearanceTest : public QObject {
                 QTRY_VERIFY(item("shortcut-key-F"));
                 QTest::keyClick(window, Qt::Key_F);
                 QTRY_COMPARE(appearance.options().value("shortcutKeys").toString(),
-                             QStringLiteral("FIDRAMVNBQ------"));
+                             QStringLiteral("FIDRAMVNB-------"));
                 QVERIFY(appearance.undo());
             } else if (name == "profiles") {
                 QTRY_VERIFY(item("profile-manager"));

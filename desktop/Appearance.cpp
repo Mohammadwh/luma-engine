@@ -336,6 +336,8 @@ bool Appearance::setStartLogo(const QUrl &image) {
     return commit({{"barStartPicture",image.toString()}, {"barStart",4}});
 }
 
+QVariantList Appearance::cursorThemes() const { return CursorThemes::list(); }
+
 bool Appearance::setWallpaper(const QUrl &image) {
     const QString name = image.toLocalFile();
     if (!image.isEmpty() && (!image.isLocalFile() || !image.host().isEmpty() ||

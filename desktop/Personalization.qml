@@ -504,6 +504,27 @@ Column {
         }
     }
     Loader {
+        width: page.width
+        active: page.active === "effects"
+        visible: active
+        sourceComponent: CursorPicker {}
+    }
+    Loader {
+        width: page.width
+        active: page.active === "background"
+        visible: active
+        sourceComponent: DesignShelf {
+            category: "motion"
+            heading: "Luma Motion  ·  Animated backgrounds"
+            entries: [["borealis","Northern Lights"],["eclipse","Eclipse Orbit"],["solstice","Solstice Lake"],["silk","Violet Silk"]].map(pair => ({
+                key: Qt.resolvedUrl("motion/"+pair[0]+".mp4").toString(),
+                icon: Qt.resolvedUrl("motion/"+pair[0]+".webp"), name:pair[1]
+            }))
+            selected: Theme.options.wallpaperMode===0 ? String(Theme.store?.wallpaperUrl || "") : ""
+            onPick: entry => Theme.store.setWallpaper(entry.key)
+        }
+    }
+    Loader {
         id: backgrounds
         width: page.width
         active: page.active === "background"
@@ -604,6 +625,7 @@ Column {
                     case "barHideDelay": case "barRevealDelay": return !!Theme.options.barAutoHide;
                     case "barPillWidth": case "barPillHeight": case "barPillDuration":
                         return !!Theme.options.barElastic && Theme.options.barIndicator !== 2;
+                    case "pointerSize": return !!Theme.options.cursorTheme;
                     case "cursorDuration": case "cursorStrength": return !!Theme.options.cursorMode;
                     case "marqueeDuration": case "marqueeInactive": return !!Theme.options.marqueeFade;
                     case "scrollDuration": return !!Theme.options.smoothScroll;

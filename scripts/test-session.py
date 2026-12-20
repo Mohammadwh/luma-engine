@@ -64,6 +64,30 @@ def client(*args, display):
                     process.wait()
 
 
+def check_snip(server, display):
+    # Match current_exe().with_file_name() after an upgrade. Only send generated
+    # pixels to the picker on the isolated compositor, never to the host.
+    picker = Path(f"/proc/{server.pid}/exe").readlink().with_name("luma-desktop")
+    trace = runtime / "snip-wayland.log"
+    with trace.open("wb") as errors, (runtime / "frame.raw").open("w+b") as frame:
+        frame.write(bytes((30, 45, 70, 255)) * (320 * 180))
+        frame.seek(0)
+        env = dict(os.environ, WAYLAND_DISPLAY=display, QT_QPA_PLATFORM="wayland", WAYLAND_DEBUG="client")
+        with subprocess.Popen([picker, "--snip", "320", "180", "nested"], env=env,
+                              stdin=frame, stdout=subprocess.PIPE, stderr=errors) as process:
+            try:
+                def mapped():
+                    if process.poll() is not None:
+                        raise RuntimeError(f"Snip exited early: {process.returncode}")
+                    data = trace.read_bytes()
+                    return b"luma-snip" in data and b".attach(wl_buffer" in data
+                wait_for(mapped, "Snip overlay with a rendered frame")
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+            print("Snip · picker launched and rendered on the nested output")
+
+
 def test():
     if Path.home() != runtime / "home" or os.getenv("LUMA_PRIVATE_PREVIEW") != "1":
         raise RuntimeError("Run scripts/test-session.sh to create an isolated test environment")
@@ -186,6 +210,7 @@ def test():
                         send(panel)
                         time.sleep(0.65)
                 expect(1, 2)
+                check_snip(server, display)
                 send("test-print")
                 image = check_screenshot(pictures / "Screenshots")
                 if shutil.which("wl-paste"):

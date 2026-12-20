@@ -37,6 +37,7 @@ pub enum KeyboardFocusTarget {
     Window(Window),
     LayerSurface(LayerSurface),
     Popup(PopupKind),
+    Lock(WlSurface),
 }
 
 impl IsAlive for KeyboardFocusTarget {
@@ -45,6 +46,7 @@ impl IsAlive for KeyboardFocusTarget {
         match self {
             KeyboardFocusTarget::Window(w) => w.alive(),
             KeyboardFocusTarget::LayerSurface(l) => l.alive(),
+            KeyboardFocusTarget::Lock(p) => p.alive(),
             KeyboardFocusTarget::Popup(p) => p.alive(),
         }
     }
@@ -326,6 +328,9 @@ impl<BackendData: Backend> KeyboardTarget<AnvilState<BackendData>> for KeyboardF
             KeyboardFocusTarget::LayerSurface(l) => {
                 KeyboardTarget::enter(l.wl_surface(), seat, data, keys, serial)
             }
+            KeyboardFocusTarget::Lock(p) => {
+                KeyboardTarget::enter(p, seat, data, keys, serial)
+            }
             KeyboardFocusTarget::Popup(p) => {
                 KeyboardTarget::enter(p.wl_surface(), seat, data, keys, serial)
             }
@@ -347,6 +352,9 @@ impl<BackendData: Backend> KeyboardTarget<AnvilState<BackendData>> for KeyboardF
             },
             KeyboardFocusTarget::LayerSurface(l) => {
                 KeyboardTarget::leave(l.wl_surface(), seat, data, serial)
+            }
+            KeyboardFocusTarget::Lock(p) => {
+                KeyboardTarget::leave(p, seat, data, serial)
             }
             KeyboardFocusTarget::Popup(p) => {
                 KeyboardTarget::leave(p.wl_surface(), seat, data, serial)
@@ -375,6 +383,9 @@ impl<BackendData: Backend> KeyboardTarget<AnvilState<BackendData>> for KeyboardF
             KeyboardFocusTarget::LayerSurface(l) => {
                 KeyboardTarget::key(l.wl_surface(), seat, data, key, state, serial, time)
             }
+            KeyboardFocusTarget::Lock(p) => {
+                KeyboardTarget::key(p, seat, data, key, state, serial, time)
+            }
             KeyboardFocusTarget::Popup(p) => {
                 KeyboardTarget::key(p.wl_surface(), seat, data, key, state, serial, time)
             }
@@ -399,6 +410,9 @@ impl<BackendData: Backend> KeyboardTarget<AnvilState<BackendData>> for KeyboardF
             },
             KeyboardFocusTarget::LayerSurface(l) => {
                 KeyboardTarget::modifiers(l.wl_surface(), seat, data, modifiers, serial)
+            }
+            KeyboardFocusTarget::Lock(p) => {
+                KeyboardTarget::modifiers(p, seat, data, modifiers, serial)
             }
             KeyboardFocusTarget::Popup(p) => {
                 KeyboardTarget::modifiers(p.wl_surface(), seat, data, modifiers, serial)
@@ -544,6 +558,7 @@ impl WaylandFocus for KeyboardFocusTarget {
         match self {
             KeyboardFocusTarget::Window(w) => w.wl_surface(),
             KeyboardFocusTarget::LayerSurface(l) => Some(Cow::Borrowed(l.wl_surface())),
+            KeyboardFocusTarget::Lock(p) => Some(Cow::Borrowed(p)),
             KeyboardFocusTarget::Popup(p) => Some(Cow::Borrowed(p.wl_surface())),
         }
     }
@@ -619,6 +634,7 @@ impl From<KeyboardFocusTarget> for PointerFocusTarget {
             KeyboardFocusTarget::LayerSurface(surface) => {
                 PointerFocusTarget::from(surface.wl_surface())
             }
+            KeyboardFocusTarget::Lock(p) => PointerFocusTarget::from(p),
             KeyboardFocusTarget::Popup(popup) => PointerFocusTarget::from(popup.wl_surface()),
         }
     }

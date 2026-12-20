@@ -11,11 +11,6 @@ if [[ $EUID != 0 ]]; then
     echo "Install as an administrator with sudo scripts/install-session.sh '$stage'" >&2
     exit 1
 fi
-recovery="$sessions/luma-software-0.10.3.desktop"
-new_recovery=false
-if [[ ! -e "$recovery" && ! -L "$recovery" ]]; then
-    new_recovery=true
-fi
 upgrade=false
 if [[ -e "$dest" || -L "$dest" || -e "$entry" || -L "$entry" ]]; then
     if [[ ${2:-} != --upgrade || ! -d "$dest" || -L "$dest" || -L "$entry" ||
@@ -92,10 +87,19 @@ done
 install -m755 "$stage/bin/luma-cast" "$stage/bin/luma-cast.so" "$pending/bin/"
 install -Dm644 "$stage/share/xdg-desktop-portal/portals/lumacast.portal" "$pending/share/xdg-desktop-portal/portals/lumacast.portal"
 assets="$stage/share/luma/desktop"
+install -Dm644 "$stage/share/luma/lock/shell.qml" "$pending/share/luma/lock/shell.qml"
 install -m755 "$stage/bin/luma-terminal" "$stage/bin/luma-backgrounds" "$stage/bin/luma-login-theme" "$stage/bin/luma-store" "$pending/bin/"
 install -m644 "$assets/luma.svg" "$assets"/*.qml "$assets"/fonts.conf "$assets"/qmldir "$assets"/wallpaper.png "$pending/share/luma/desktop/"
 install -d -m755 "$pending/share/luma/desktop/backgrounds"
 install -m644 "$assets"/backgrounds/*.webp "$pending/share/luma/desktop/backgrounds/"
+for name in borealis eclipse silk solstice; do
+    for ext in mp4 webp; do
+        install -Dm644 "$assets/motion/$name.$ext" "$pending/share/luma/desktop/motion/$name.$ext"
+    done
+done
+for name in luma planet code terminal photos browser music cube; do
+    install -Dm644 "$assets/logos/$name.png" "$pending/share/luma/desktop/logos/$name.png"
+done
 install -m644 "$assets"/icons/*.svg "$pending/share/luma/desktop/icons/"
 for asset in applications/luma-files.desktop applications/luma-photos.desktop applications/luma-mimeapps.list \
              xdg-desktop-portal/portals/luma.portal xdg-desktop-portal/luma-portals.conf luma/firefox/luma-caption.css \
@@ -117,7 +121,6 @@ backup=$(mktemp -d /usr/local/lib/.luma-backup.XXXXXX)
 rollback() {
     local rc=$?
     trap - EXIT
-    if "$new_recovery"; then rm -f -- "$recovery"; fi
     if [[ -d "$backup/session" ]]; then
         if [[ -d "$dest" ]]; then mv -T "$dest" "$backup/failed"; fi
         mv -T "$backup/session" "$dest"
@@ -131,22 +134,34 @@ rollback() {
     exit "$rc"
 }
 trap rollback EXIT
-if "$upgrade"; then mv -T "$dest" "$backup/session"; fi
+if "$upgrade"; then
+    # /proc/self/exe follows the rename. Running compositors launch Snip and
+    # other helpers next to their own binary, even after an in-place upgrade.
+    # Allow only owners of live Luma processes to traverse the backup parent.
+    declare -A granted=()
+    for proc in /proc/[0-9]*; do
+        [[ "$proc/exe" -ef "$dest/bin/luma-compositor" ||
+           "$proc/exe" -ef "$dest/bin/luma-desktop" ||
+           "$proc/exe" -ef "$dest/bin/luma-file-chooser" ]] || continue
+        owner=$(stat -c %u "$proc") || continue
+        [[ "$owner" != 0 && -z ${granted[$owner]:-} ]] || continue
+        setfacl -m "u:$owner:--x" "$backup"
+        granted[$owner]=1
+    done
+    mv -T "$dest" "$backup/session"
+fi
 mv -T "$pending" "$dest"
 if ! "$upgrade"; then install -m644 "$dest/share/luma/luma.desktop" "$entry"; fi
 if "$install_greeter"; then
     install -d -m755 "$greeter"
     install -m644 "$stage"/share/luma/login/{Main.qml,LoginFace.qml,metadata.desktop,theme.conf,wallpaper.png} "$greeter/"
 elif "$refresh_main"; then
-    cp "$greeter/Main.qml" "$backup/Main.qml"
+    install -m600 "$greeter/Main.qml" "$backup/Main.qml"
     temp=$(mktemp "$greeter/.Main.XXXXXX")
     install -m644 "$stage/share/luma/login/Main.qml" "$temp"
     mv -T "$temp" "$greeter/Main.qml"
 fi
 bash "$root/scripts/install-file-portal.sh" "$dest"
-if "$new_recovery"; then
-    install -m644 "$root/desktop/luma-software.desktop" "$recovery"
-fi
 # Never reselect a theme on upgrade, including after an intentional Restore.
 if ! "$upgrade" && "$install_greeter"; then
     "$dest/bin/luma-login-theme" install-default

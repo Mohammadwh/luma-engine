@@ -5,12 +5,15 @@ import QtQuick.Controls
 Slider {
     id: level
     required property int reading
+    // Nonzero for device controls. Other settings still commit on release.
+    property int liveInterval: 0
     property bool quiet: false
     property string unit: "%"
     signal commit(int percent)
     from: 0
     to: 100
     stepSize: 1
+    live: true
     snapMode: Slider.SnapAlways
     padding: 0
     implicitHeight: 34
@@ -32,10 +35,27 @@ Slider {
     onReadingChanged: sync()
     onMoved: {
         dirty = true;
-        if (!pressed) delayed.restart();
+        if (liveInterval > 0) {
+            // Throttle, do not debounce: continuous motion must keep producing updates.
+            if (!delayed.running) {
+                submit();
+                delayed.start();
+            }
+        } else if (!pressed) delayed.restart();
     }
-    onPressedChanged: if (!pressed) submit()
-    Timer { id: delayed; interval: 90; onTriggered: level.submit() }
+    onPressedChanged: if (!pressed) {
+        delayed.stop();
+        submit();
+    }
+    Timer {
+        id: delayed
+        interval: level.liveInterval || 90
+        onTriggered: {
+            if (!level.dirty) return;
+            level.submit();
+            if (level.liveInterval && level.pressed) restart();
+        }
+    }
     Timer { id: reconcile; interval: 4200; onTriggered: level.sync() }
     ToolTip.visible: enabled && (pressed || hovered || visualFocus)
     ToolTip.text: Math.round(value) + unit

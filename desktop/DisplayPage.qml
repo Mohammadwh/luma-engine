@@ -227,6 +227,7 @@ Column {
                 id: level
                 Layout.fillWidth: true
                 Accessible.name: "Brightness"
+                liveInterval: 80
                 reading: page.energy?.brightness ?? -1
                 from: 1
                 onCommit: percent => controls.setLevel("brightness", percent)

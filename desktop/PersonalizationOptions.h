@@ -1,5 +1,6 @@
 #pragma once
 #include "WidgetLayout.h"
+#include "CursorThemes.h"
 #include <QColor>
 #include <QUrl>
 #include <QStringList>
@@ -99,11 +100,13 @@ inline const QList<Section> &sections() {
             toggle("animations","Interface animations"),
             slider("motionSpeed", "Animation speed",100,40,220,"%")
         }},
-        {"effects","Motion & pointer","sun","Window animations, cursor trails, scrolling", {
+        {"effects","Motion & pointer","sun","Cursor themes, pointer size, trails and scrolling", {
             choice("windowOpen","Open a window",motions,2),
             choice("windowMinimize","Minimize and restore",motions,6),
             choice("windowClose","Close a window",motions,2),
             choice("windowSwitch","Switch and resize",motions,1),
+            {"cursorTheme","Cursor theme","cursor",QString()},
+            slider("pointerSize","Pointer size",24,16,64),
             choice("cursorMode","Pointer trail",{"Off","Motion blur","Afterimages","Both"}),
             slider("cursorDuration","Trail duration",110,30,300," ms"),
             slider("cursorStrength","Trail opacity",65,10,100,"%"),
@@ -238,7 +241,7 @@ inline const QList<Section> &sections() {
             toggle("toastTime","Show timestamp")
         }},
         {"keys","Keyboard shortcuts","terminal","Customize Win shortcuts", {
-            {"shortcutKeys","Shortcuts","bindings",QStringLiteral("EIDRAMVNBQ------")}
+            {"shortcutKeys","Shortcuts","bindings",QStringLiteral("EIDRAMVNB-------")}
         }},
         {"profiles","Profiles","user","Save, import and export", {}}
     };
@@ -253,7 +256,7 @@ inline bool binary(const QString &key) {
 inline bool validKeys(const QString &keys) {
     if (keys.size() != 16) return false;
     for (const auto c : keys)
-        if (c != '-' && (c < 'A' || c > 'Z' || c == 'S' || c == 'Z' || keys.count(c) != 1))
+        if (c != '-' && (c < 'A' || c > 'Z' || c == 'S' || c == 'L' || c == 'Z' || keys.count(c) != 1))
             return false;
     return true;
 }
@@ -279,7 +282,9 @@ inline void extendOptions(QVariantMap &out, const QVariantMap &in) {
             if (out.contains(f.key) || f.key.isEmpty()) continue;
             const auto v = in.value(f.key);
             QVariant result = f.initial;
-            if (f.kind == "widgets") {
+            if (f.kind == "cursor") {
+                if (CursorThemes::valid(v.toString())) result=v.toString();
+            } else if (f.kind == "widgets") {
                 result = LumaWidgets::normalize(v);
             } else if (f.kind == "picture") {
                 const auto url = QUrl(v.toString());
@@ -295,7 +300,8 @@ inline void extendOptions(QVariantMap &out, const QVariantMap &in) {
                 if (ok) result = std::clamp(value, f.low, f.high);
             } else if (f.kind == "bindings") {
                 // Preserve other assignments on profiles made before Snap Layouts.
-                const auto keys = v.toString().replace('Z', '-');
+                auto keys = v.toString().replace('Z', '-').replace('L', '-');
+                if (keys == "EIDRAMVNBQ------") keys = "EIDRAMVNB-------";
                 if (LumaOptions::validKeys(keys)) result = keys;
             } else if (f.kind == "font") {
                 if (v.toString().size() <= 120 && v.metaType().id() == QMetaType::QString)

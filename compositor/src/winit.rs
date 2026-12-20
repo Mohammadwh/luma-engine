@@ -453,6 +453,7 @@ pub fn run_winit() {
                     if let Some(damage) = render_output_result.damage {
                         if let Err(err) = backend.submit(Some(damage)) {
                             warn!("Failed to submit buffer: {}", err);
+                        } else {crate::lock::queued(&output);crate::lock::presented(&output);
                         }
                     }
 

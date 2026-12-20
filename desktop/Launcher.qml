@@ -422,7 +422,7 @@ Rectangle {
         color: Theme.text
         selectionColor: Theme.selection
         selectedTextColor: "#ffffff"
-        placeholderText: "Search apps and folders"
+        placeholderText: desk.runMode ? "Run a program with arguments, then press Enter" : "Search apps and folders"
         placeholderTextColor: Theme.muted
         background: Rectangle {
             color: Theme.base
@@ -456,7 +456,7 @@ Rectangle {
             onClicked: field.clear()
         }
         onTextChanged: launcher.resetCursor()
-        onAccepted: launcher.run(launcher.shown[launcher.current])
+        onAccepted: desk.runMode ? desk.runProgram(text) : launcher.run(launcher.shown[launcher.current])
         Keys.priority: Keys.BeforeItem
         // The search box keeps focus while arrows navigate app results.
         // Route keyboard context requests to the highlighted app in that case.

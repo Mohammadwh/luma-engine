@@ -61,6 +61,7 @@ Column {
         }
         QuickSlider {
             objectName: "widget-volume"
+            liveInterval: 40
             Accessible.name: "Volume"
             Layout.fillWidth: true
             Layout.minimumWidth: 80

@@ -38,6 +38,7 @@ class Appearance final : public QObject {
     Q_INVOKABLE bool setStartLogo(const QUrl &image);
     QString error() const { return message; }
     Q_INVOKABLE bool apply(const QVariantMap &changes);
+    Q_INVOKABLE QVariantList cursorThemes() const;
     Q_INVOKABLE bool setWallpaper(const QUrl &image);
     Q_INVOKABLE bool reset();
     Q_INVOKABLE bool resetKeys(const QStringList &keys);

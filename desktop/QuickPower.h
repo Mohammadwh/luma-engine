@@ -20,7 +20,7 @@ class QuickPower final : public QObject {
     bool charging() const { return m_charging; }
     QString profile() const { return m_profile; }
     QStringList profiles() const { return m_profiles; }
-    int brightness() const { return m_display.level; }
+    int brightness() const { return m_target >= 0 ? m_target : m_display.level; }
     bool busy() const { return m_busy; }
     bool readingDisplay() const { return m_reading; }
 
@@ -49,6 +49,9 @@ class QuickPower final : public QObject {
     bool m_charging = false, m_busy = false, m_refreshing = false, m_reading = false;
     QString m_profile;
     QStringList m_profiles;
+    int m_target = -1;
+    int m_nextBrightness = -1;
+    void flushBrightness();
     int m_revision = 0;
     Display m_display;
     QElapsedTimer m_externalRead;

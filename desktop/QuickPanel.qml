@@ -393,7 +393,7 @@ Rectangle {
                         visible: row.reading >= 0
                         Accessible.name: row.audio ? "Volume" : "Brightness"
                         reading: row.reading
-                        enabled: row.reading >= 0 && (row.audio ? !controls.busy : !controls.energy.busy && !controls.energy.readingDisplay)
+                        liveInterval: row.audio ? 40 : 80
                         quiet: row.audio && controls.muted
                         from: row.audio ? 0 : 1
                         onCommit: percent => controls.setLevel(row.modelData,percent)

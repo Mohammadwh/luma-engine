@@ -166,6 +166,16 @@ where
     R: GlassRenderer + ImportAll + ImportMem,
     R::TextureId: Clone + 'static,
 {
+    if crate::lock::active() {
+        use smithay::backend::renderer::element::{surface::render_elements_from_surface_tree,Kind};
+        let mut elements=Vec::new();
+        if let Some(l)=crate::lock::surface(output) {
+            let parts:Vec<WaylandSurfaceRenderElement<R>>=render_elements_from_surface_tree(
+                renderer,l.wl_surface(),(0,0),output.current_scale().fractional_scale(),1.,Kind::Unspecified);
+            elements.extend(parts.into_iter().map(|e|OutputRenderElements::Custom(CustomRenderElements::Surface(e))));
+        }
+        return (elements,Color32F::new(0.025,0.035,0.065,1.));
+    }
     let mut output_render_elements = custom_elements
         .into_iter()
         .map(OutputRenderElements::from)

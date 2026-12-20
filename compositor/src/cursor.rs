@@ -25,7 +25,11 @@ impl Cursor {
             .and_then(|s| s.parse().ok())
             .unwrap_or(24);
 
-        let theme = CursorTheme::load(&name);
+        Self::themed(&name, size)
+    }
+
+    pub fn themed(name: &str, size: u32) -> Cursor {
+        let theme = CursorTheme::load(name);
         let icons = load_icon(&theme, CursorIcon::Default)
             .map_err(|err| warn!("Unable to load xcursor: {}, using fallback cursor", err))
             .unwrap_or_else(|_| {

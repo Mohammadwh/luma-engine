@@ -342,6 +342,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     // must not pull focus from the region picker covering that menu. Use
     // the same stacking order for commits, key events and layer removal.
     pub(crate) fn focus_exclusive_layer(&mut self, serial: smithay::utils::Serial) -> bool {
+        if crate::lock::active(){return true;}
         let Some(keyboard) = self.seat.get_keyboard() else {
             return false;
         };

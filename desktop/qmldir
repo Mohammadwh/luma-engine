@@ -78,3 +78,5 @@ BackgroundGallery 1.0 BackgroundGallery.qml
 Equalizer 1.0 Equalizer.qml
 NativeCard 1.0 NativeCard.qml
 Timepiece 1.0 Timepiece.qml
+DesignShelf 1.0 DesignShelf.qml
+CursorPicker 1.0 CursorPicker.qml

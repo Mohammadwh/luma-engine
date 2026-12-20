@@ -1,4 +1,5 @@
 #include "Desk.h"
+#include "CursorThemes.h"
 #include <QFileSystemWatcher>
 #include <QSaveFile>
 #include <QFile>
@@ -196,10 +197,36 @@ Desk::Desk(bool shell) {
                     continue;
                 }
                 if (count == 1) {
-                    if (msg[0] == 'A')
-                        toggle("quick");
-                    else if (msg[0] == 'L')
+                    const auto code = static_cast<quint8>(msg[0]);
+                    if (code >= 0x80 && code <= 0x99) {
+                        const int index = code & 15;
+                        if (index >= groups.size()) continue;
+                        const auto group = groups.at(index).toMap();
+                        const auto windows = group.value("windows").toList();
+                        const auto id = group.value("launch").toString();
+                        if (code >= 0x90) {
+                            if (!id.isEmpty()) newWindow(id);
+                        } else if (!windows.isEmpty()) {
+                            int next = 0;
+                            for (int n=0; n<windows.size(); ++n)
+                                if (windows[n].toMap().value("active").toBool()) next = (n+1)%windows.size();
+                            taskAction(windows[next].toMap().value("key").toUInt(), false);
+                        } else if (!id.isEmpty()) launch(id);
+                    } else if (msg[0] == 'R' || msg[0] == 'L') {
+                        const bool run = msg[0] == 'R';
+                        if (panel == "launcher" && run != commandMode) toggle("launcher");
+                        commandMode = run;
                         toggle("launcher");
+                    } else if (msg[0] == 'p') openSettings("Displays");
+                    else if (msg[0] == 'w') openSettings("widgets");
+                    else if (msg[0] == 'k') openSettings("Bluetooth");
+                    else if (msg[0] == 'j') openSettings("System");
+                    else if (msg[0] == 'x') contextMenu("start", QPoint(12,12));
+                    else if (msg[0] == 't') {
+                        if (!QProcess::startDetached("kitty", {"--title", "Task Manager", "btop"}))
+                            emit launchNotice("Could not start the task manager");
+                    } else if (msg[0] == 'A')
+                        toggle("quick");
                     else if (msg[0] == 'B')
                         toggle("tray");
                     else if (msg[0] == 'N')
@@ -259,6 +286,12 @@ void Desk::saveCapture(quint64 stamp) {
         emit captureResult(QByteArrayLiteral("X"));
 }
 void Desk::setInputPreferences(const QVariantMap &options) {
+    const auto theme=options.value("cursorTheme").toString();
+    const auto size=qBound(16,options.value("pointerSize",24).toInt(),64);
+    QByteArray cursor("U");
+    cursor.append(char(size));
+    if (!theme.isEmpty() && !CursorThemes::file(theme).isEmpty()) cursor.append(theme.toLatin1());
+    pendingCursor = cursor==cursorPacket ? QByteArray() : cursor;
     const auto bytes = QByteArray("K") + options.value("shortcutKeys").toString().toLatin1()
         + (options.value("edgeSnap", true).toBool() ? '1' : '0')
         + (options.value("focusFollowsMouse").toBool() ? '1' : '0')
@@ -288,6 +321,30 @@ void Desk::setInputPreferences(const QVariantMap &options) {
     sendInputPreferences();
 }
 void Desk::sendInputPreferences() {
+    if (!pendingCursor.isEmpty() && sendMessage(pendingCursor)) {
+        const auto previous=cursorPacket.mid(2);
+        cursorPacket=pendingCursor;
+        pendingCursor.clear();
+        const auto theme=cursorPacket.mid(2);
+        if ((!theme.isEmpty() || !previous.isEmpty()) && qgetenv("LUMA_PRIVATE_PREVIEW")!="1") {
+            static const auto original=qgetenv("XCURSOR_THEME");
+            static const auto originalSize=qgetenv("XCURSOR_SIZE");
+            const auto name=theme.isEmpty() ? original : theme;
+            const auto size=theme.isEmpty() ? originalSize : QByteArray::number(int(cursorPacket.at(1)));
+            if (name.isEmpty()) qunsetenv("XCURSOR_THEME"); else qputenv("XCURSOR_THEME",name);
+            if (size.isEmpty()) qunsetenv("XCURSOR_SIZE"); else qputenv("XCURSOR_SIZE",size);
+            // GTK and portal clients observe the desktop interface settings.
+            if (QFileInfo::exists("/usr/bin/gsettings")) {
+                auto set=[](QString key,QByteArray value) {
+                    QStringList args{value.isEmpty() ? "reset" : "set","org.gnome.desktop.interface",key};
+                    if (!value.isEmpty()) args << QString::fromUtf8(value);
+                    QProcess::startDetached("/usr/bin/gsettings",args);
+                };
+                set("cursor-theme",name);
+                set("cursor-size",size);
+            }
+        }
+    }
     if (!pendingLayouts.isEmpty() && sendMessage(pendingLayouts)) pendingLayouts.clear();
     if (!pendingEffects.isEmpty() && sendMessage(pendingEffects)) {
         currentEffects = pendingEffects;
@@ -321,6 +378,7 @@ void Desk::toggle(const QString &which) {
     if (!powerMessage.isEmpty())
         setPowerState(false);
     panel = (panel == which) ? QString() : which;
+    if (panel != "launcher") commandMode = false;
     if (panel.isEmpty())
         selected.clear();
     if (panel != "context")
@@ -514,6 +572,22 @@ void Desk::activateTrayItem() {
         }
     }
     emit launchNotice("This notification has no open application or action.");
+}
+
+void Desk::runProgram(const QString &line) {
+    if (powerPending || panel != "launcher" || !commandMode) return;
+    auto args = QProcess::splitCommand(line.trimmed());
+    if (args.isEmpty()) return;
+    const auto program = args.takeFirst();
+    QProcess child;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.remove("QT_WAYLAND_SHELL_INTEGRATION");
+    child.setProcessEnvironment(env);
+    child.setProgram(program);
+    child.setArguments(args);
+    child.setWorkingDirectory(QDir::homePath());
+    if (child.startDetached()) toggle(panel);
+    else emit launchNotice("Cannot run " + program);
 }
 
 void Desk::launch(const QString &id) {

@@ -105,6 +105,7 @@ Column {
     }
     component AudioLevel: RowLayout {
         id: audioLevel
+        property int liveInterval: 0
         required property string label
         required property int reading
         required property bool muted
@@ -127,6 +128,7 @@ Column {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             Accessible.name: audioLevel.label
+            liveInterval: audioLevel.liveInterval
             reading: audioLevel.reading
             quiet: audioLevel.muted
             onCommit: percent => audioLevel.adjust(percent)
@@ -452,6 +454,7 @@ Column {
                     reading: controls.volume
                     muted: controls.muted
                     onToggle: controls.toggle("muted")
+                    liveInterval: 40
                     onAdjust: percent => controls.setLevel("volume", percent)
                 }
                 Caption {

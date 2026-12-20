@@ -31,6 +31,7 @@ pub struct Session {
     policy_agent: Option<Child>,
     check: Instant,
     preview: bool,
+    activation_theme: bool,
     shell: PathBuf,
     last_tasks: Vec<u8>,
     last_bar: Vec<u8>,
@@ -63,10 +64,14 @@ fn displays(cmd: &mut Command, socket: &str, display: Option<u32>) {
     }
 }
 
-// D-Bus and systemd launch apps independently of the panel. Publish only the
-// display and desktop identity, never the shell control socket or its private
-// configuration. A preview must never point host services at a nested output.
-fn publish_displays(socket: &str, display: Option<u32>) {
+fn use_gtk_theme(share: &std::path::Path) -> bool {
+    env::var("LUMA_GTK_THEME").as_deref() != Ok("0")
+        && share.join("themes/LumaEclipse/gtk-3.0/gtk.css").is_file()
+}
+
+// D-Bus-activated GTK clients (e.g. gedit) do not inherit panel variables.
+// Publish only display identity and GTK discovery, never the control channel.
+fn publish_displays(socket: &str, display: Option<u32>, share: Option<&std::path::Path>) {
     let mut cmd = Command::new("dbus-update-activation-environment");
     displays(&mut cmd, socket, display);
     cmd.args([
@@ -81,6 +86,14 @@ fn publish_displays(socket: &str, display: Option<u32>) {
     } else {
         cmd.arg("DISPLAY=");
     }
+    if let Some(share) = share {
+        prepend(&mut cmd, "XDG_DATA_DIRS", share, "/usr/local/share:/usr/share");
+        cmd.env("GTK_THEME", "LumaEclipse").args(["GTK_THEME", "XDG_DATA_DIRS"]);
+    }
+    update_activation(cmd);
+}
+
+fn update_activation(mut cmd: Command) {
     // Bound the delay in case the user's bus is unavailable at login.
     let Ok(mut child) = cmd.spawn() else {
         warn!("dbus-update-activation-environment unavailable");
@@ -128,9 +141,7 @@ fn client(
             &share,
             "/usr/local/share:/usr/share",
         );
-        if share.join("themes/LumaEclipse/gtk-3.0/gtk.css").is_file()
-            && env::var("LUMA_GTK_THEME").as_deref() != Ok("0")
-        {
+        if use_gtk_theme(&share) {
             cmd.env("GTK_THEME", "LumaEclipse");
         }
     }
@@ -163,9 +174,9 @@ impl Session {
             cmd.env("GDK_BACKEND","wayland");
             crate::screenshot::cast::Broker::spawn(cmd).map_err(|e|warn!(%e,"Screen sharing unavailable")).ok()
         } else {None};
-        if native {
-            publish_displays(socket, display);
-        }
+        let theme = executable.parent().and_then(|bin| bin.parent())
+            .map(|root| root.join("share"))
+            .filter(|share| native && use_gtk_theme(share));
         let mut command = client(socket, display, &executable, &path);
         if let Err(err) = thumbnails.attach(&mut command) {
             warn!(%err, "Taskbar previews unavailable");
@@ -177,6 +188,9 @@ impl Session {
             .inspect_err(|_| {
                 let _ = fs::remove_file(&path);
             })?;
+        if native {
+            publish_displays(socket, display, theme.as_deref());
+        }
         // The Weston recovery session also owns a logind login, even
         // though it uses winit. Ordinary nested previews must not register.
         let software_login = env::var("LUMA_SOFTWARE_SESSION").as_deref() == Ok("1")
@@ -215,6 +229,7 @@ impl Session {
             capture_notice: None,
             paste: Default::default(),
             path,
+            activation_theme: theme.is_some(),
             ctl,
             child,
             broker,
@@ -224,6 +239,8 @@ impl Session {
         })
     }
     pub fn dispatch<B: Backend>(&mut self, state: &mut AnvilState<B>) {
+        state.lock_tick();
+        if crate::lock::active(){return;}
         #[cfg(feature="xwayland")]
         self.game_cursor.tick(state);
         if let Some(b)=&mut self.broker {b.tick(state);}
@@ -283,6 +300,17 @@ impl Session {
                         }
                     }
                 }
+                [b'U', size, name @ ..] if is_shell => {
+                    if (16..=72).contains(size) && name.len() <= 100
+                        && !name.starts_with(b".")
+                        && name.iter().all(|c| c.is_ascii_alphanumeric() || b"-_. +".contains(c))
+                    {
+                        if let Ok(theme) = std::str::from_utf8(name) {
+                            state.backend_data.set_cursor_theme(theme, u32::from(*size));
+                        }
+                    }
+                    continue;
+                }
                 [b'J', data @ ..] if is_shell => {
                     if let Some(prefs) = crate::effects::Effects::parse(data) {
                         // Switching between native and composited surfaces changes
@@ -339,6 +367,7 @@ impl Session {
                 b"desktop" if is_shell || preview => state.toggle_desktop(),
                 b"power" => state.panel_action = Some(b'P'),
                 // The automated capture probe is absent from real sessions.
+                b"test-lock" if preview => state.start_locker(),
                 b"test-print" if preview => state.request_screenshot(),
                 b"test-tab" if preview => state.step_switcher(false),
                 b"test-reverse" if preview => state.step_switcher(true),
@@ -413,6 +442,15 @@ impl Drop for Session {
         if let Some(mut agent) = self.policy_agent.take() {
             let _ = agent.kill();
             let _ = agent.wait();
+        }
+        if self.activation_theme {
+            // The user bus can outlive a graphical session.
+            let mut cmd = Command::new("dbus-update-activation-environment");
+            cmd.env("GTK_THEME", env::var_os("GTK_THEME").unwrap_or_default())
+                .env("XDG_DATA_DIRS", env::var_os("XDG_DATA_DIRS")
+                    .unwrap_or_else(|| "/usr/local/share:/usr/share".into()))
+                .args(["--systemd", "GTK_THEME", "XDG_DATA_DIRS"]);
+            update_activation(cmd);
         }
         let _ = self.child.kill();
         let _ = self.child.wait();

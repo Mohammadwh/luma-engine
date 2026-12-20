@@ -24,7 +24,10 @@ Rectangle {
     Image {
         id: picture
         anchors.fill: parent
-        source: root.mode === 0 && !(root.live && Theme.videoBackground && playerReady) ? Theme.wallpaperUrl : ""
+        readonly property string clip: String(Theme.store?.wallpaperUrl || "")
+        readonly property url poster: Theme.videoBackground && clip.startsWith(Qt.resolvedUrl("motion/").toString())
+            ? clip.replace(/\.mp4$/i, ".webp") : Theme.wallpaperUrl
+        source: root.mode === 0 && !playerReady ? poster : ""
         readonly property bool playerReady: movie.item?.ready ?? false
         autoTransform: true
         smooth: true
@@ -52,14 +55,19 @@ Rectangle {
         active: root.live && Theme.videoBackground
         sourceComponent: VideoOutput {
             id: output
-            readonly property bool ready: player.hasVideo && player.error === MediaPlayer.NoError
+            readonly property bool ready: player.position > 0 && player.hasVideo && player.error === MediaPlayer.NoError
             fillMode: root.fit === 2 ? VideoOutput.Stretch : root.fit === 1 ? VideoOutput.PreserveAspectFit : VideoOutput.PreserveAspectCrop
             MediaPlayer {
                 id: player
+                objectName: "wallpaperPlayer"
                 source: Theme.store.wallpaperUrl
                 videoOutput: output
                 loops: MediaPlayer.Infinite
-                autoPlay: true
+                // Source changes can leave an existing player stopped at LoadedMedia.
+                onMediaStatusChanged: {
+                    if (mediaStatus === MediaPlayer.LoadedMedia && playbackState === MediaPlayer.StoppedState)
+                        Qt.callLater(play)
+                }
                 // No audio output is connected.
                 onErrorOccurred: (error, message) => console.warn("Wallpaper:", message)
             }

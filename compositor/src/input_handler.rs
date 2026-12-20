@@ -108,6 +108,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     fn process_common_key_action(&mut self, action: KeyAction) {
         match action {
             KeyAction::None => (),
+            KeyAction::Lock => self.start_locker(),
             KeyAction::Panel(p) => self.panel_action = Some(p),
             KeyAction::Desk(n) => {
                 self.finish_switcher(false);
@@ -120,7 +121,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             }
             KeyAction::DeskLane(on) => self.focus_desktop_cards(on),
             KeyAction::Close => self.close_window(),
-            KeyAction::Minimize => self.minimize_window(),
+            KeyAction::Minimize => self.minimize_group(false),
+            KeyAction::RestoreAll => self.restore_group(),
+            KeyAction::KeepActive => self.minimize_group(true),
+            KeyAction::DeskChange(new) => self.change_workspace(new),
+            KeyAction::RotateTasks => self.cycle_window(),
             KeyAction::Cycle(reverse) => self.step_switcher(reverse),
             KeyAction::Overview => self.toggle_overview(),
             KeyAction::ShowDesktop => self.toggle_desktop(),
@@ -174,7 +179,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     fn keyboard_key_to_action<B: InputBackend>(&mut self, evt: B::KeyboardKeyEvent) -> KeyAction {
         let keycode = evt.key_code();
         let state = evt.state();
-        debug!(?keycode, ?state, "key");
+
         let serial = SCOUNTER.next_serial();
         let time = Event::time_msec(&evt);
         // Match releases by physical key even when the active group changed.
@@ -184,6 +189,16 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         let keyboard = self.seat.get_keyboard().unwrap();
 
+        // Never forward early typing to the app behind the starting locker.
+        if self.lock_starting() && !crate::lock::active() {
+            keyboard.input_intercept(self, keycode, state, |_,_,_| ());
+            return KeyAction::None;
+        }
+        if crate::lock::active(){
+            self.lock_focus();
+            keyboard.input(self,keycode,state,serial,time,|_,_,_|FilterResult::<()>::Forward);
+            return KeyAction::None;
+        }
         let exclusive = self.focus_exclusive_layer(serial);
 
         let inhibited = keyboard
@@ -222,6 +237,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                         "keysym"
                     );
 
+                    if state==KeyState::Pressed && modifiers.logo && !modifiers.alt && !modifiers.ctrl && !modifiers.shift
+                        && handle.raw_latin_sym_or_raw_current_sym()==Some(Keysym::l) {
+                        data.taps=ModifierTaps::Idle;
+                        data.suppressed_keys.push(keycode);
+                        return FilterResult::Intercept(KeyAction::Lock);
+                    }
                     if switching || inhibited || picking {
                         data.taps = ModifierTaps::Idle;
                     } else {
@@ -345,7 +366,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                                             action,
                                             KeyAction::VtSwitch(_)
                                                 | KeyAction::Panel(
-                                                    b'P' | b'L' | b'A' | b'V' | b'N' | b'B'
+                                                    _
                                                 )
                                                 | KeyAction::Screenshot
                                                 | KeyAction::Snip
@@ -751,6 +772,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         event: InputEvent<B>,
         output_name: &str,
     ) {
+        if (crate::lock::active() || self.lock_starting()) && !matches!(&event,InputEvent::Keyboard{..}) {return;}
         match event {
             InputEvent::Keyboard { event } => match self.keyboard_key_to_action::<B>(event) {
                 KeyAction::ScaleUp => {
@@ -834,6 +856,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                     | KeyAction::ShowDesktop
                     | KeyAction::Minimize
                     | KeyAction::Panel(_)
+                    | KeyAction::Lock
+                    | KeyAction::RestoreAll
+                    | KeyAction::KeepActive
+                    | KeyAction::DeskChange(_)
+                    | KeyAction::RotateTasks
                     | KeyAction::Desk(_)
                     | KeyAction::Files
                     | KeyAction::Photos
@@ -922,6 +949,7 @@ impl AnvilState<UdevData> {
         dh: &DisplayHandle,
         event: InputEvent<B>,
     ) {
+        if (crate::lock::active() || self.lock_starting()) && !matches!(&event,InputEvent::Keyboard{..}) {return;}
         match event {
             InputEvent::Keyboard { event, .. } => match self.keyboard_key_to_action::<B>(event) {
                 #[cfg(feature = "udev")]
@@ -1106,6 +1134,11 @@ impl AnvilState<UdevData> {
                     | KeyAction::ShowDesktop
                     | KeyAction::Minimize
                     | KeyAction::Panel(_)
+                    | KeyAction::Lock
+                    | KeyAction::RestoreAll
+                    | KeyAction::KeepActive
+                    | KeyAction::DeskChange(_)
+                    | KeyAction::RotateTasks
                     | KeyAction::Desk(_)
                     | KeyAction::Files
                     | KeyAction::Photos
@@ -1694,6 +1727,11 @@ fn clamp_to_output(pos: Point<f64, Logical>, area: Rectangle<i32, Logical>) -> P
 #[allow(dead_code)] // some of these are only read if udev is enabled
 #[derive(Debug)]
 enum KeyAction {
+    Lock,
+    RestoreAll,
+    KeepActive,
+    DeskChange(bool),
+    RotateTasks,
     Panel(u8),
     Desk(u8),
     Neighbor(bool),
@@ -1739,7 +1777,7 @@ pub(crate) struct InputPreferences {
 impl Default for InputPreferences {
     fn default() -> Self {
         Self {
-            keys: *b"EIDRAMVNBQ------",
+            keys: *b"EIDRAMVNB-------",
             edge_snap: true,
             accent: 0x733ed0,
             follow_pointer: false,
@@ -1786,17 +1824,27 @@ impl InputPreferences {
         }
         // Accept older preference packets with a user-assigned Z, but
         // keep the built-in Snap Layouts shortcut reachable.
+        if key == b'L' { return Some(KeyAction::Lock); }
         if key == b'Z' {
             return Some(KeyAction::Snap("layouts"));
         }
         if key == b'S' {
             return Some(KeyAction::Panel(b'L'));
         }
-        Some(match self.keys.iter().position(|k| *k == key)? {
+        let Some(slot) = self.keys.iter().position(|k| *k == key) else {
+            return Some(match key {
+                b'W' | b'K' | b'P' | b'X' => KeyAction::Panel(key.to_ascii_lowercase()),
+                b'Q' => KeyAction::Panel(b'L'),
+                b'G' => KeyAction::Snip,
+                b'T' => KeyAction::RotateTasks,
+                _ => return None,
+            });
+        };
+        Some(match slot {
             0 => KeyAction::Files,
             1 => KeyAction::Settings,
             2 => KeyAction::ShowDesktop,
-            3 => KeyAction::Panel(b'L'),
+            3 => KeyAction::Panel(b'R'),
             4 => KeyAction::Panel(b'A'),
             5 => KeyAction::Minimize,
             6 => KeyAction::Panel(b'V'),
@@ -1827,7 +1875,8 @@ fn binding_for_key(
         && !(xkb::KEY_XF86Switch_VT_1..=xkb::KEY_XF86Switch_VT_12).contains(&sym.raw())
     {
         let raw = handle.raw_latin_sym_or_raw_current_sym().unwrap_or(sym);
-        if !mods.shift || (mods.logo && matches!(raw, Keysym::s | Keysym::e)) {
+        if !mods.shift || (mods.logo && (matches!(raw, Keysym::s | Keysym::e | Keysym::m)
+            || (xkb::KEY_0..=xkb::KEY_9).contains(&raw.raw()))) {
             binding = raw;
         }
     }
@@ -1877,6 +1926,34 @@ fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Optio
         _ => (),
     }
     let ctrl_alt = modifiers.ctrl && modifiers.alt;
+    if modifiers.ctrl && !modifiers.logo && !modifiers.alt && keysym == Keysym::Escape {
+        return Some(KeyAction::Panel(if modifiers.shift { b't' } else { b'L' }));
+    }
+    if modifiers.alt && !modifiers.ctrl && !modifiers.logo && keysym == Keysym::Escape {
+        return Some(KeyAction::RotateTasks);
+    }
+    if modifiers.logo && !modifiers.alt {
+        if modifiers.ctrl && !modifiers.shift {
+            match keysym {
+                Keysym::d => return Some(KeyAction::DeskChange(true)),
+                Keysym::F4 => return Some(KeyAction::DeskChange(false)),
+                Keysym::_1 | Keysym::_2 | Keysym::_3 | Keysym::_4 =>
+                    return Some(KeyAction::Desk((keysym.raw() - xkb::KEY_1 + 1) as u8)),
+                _ => (),
+            }
+        } else if !modifiers.ctrl {
+            if (xkb::KEY_0..=xkb::KEY_9).contains(&keysym.raw()) {
+                let index = ((keysym.raw() - xkb::KEY_0 + 9) % 10) as u8;
+                return Some(KeyAction::Panel((if modifiers.shift { 0x90 } else { 0x80 }) + index));
+            }
+            match keysym {
+                Keysym::Home => return Some(KeyAction::KeepActive),
+                Keysym::Pause => return Some(KeyAction::Panel(b'j')),
+                Keysym::m | Keysym::M if modifiers.shift => return Some(KeyAction::RestoreAll),
+                _ => (),
+            }
+        }
+    }
     if (modifiers.logo
         && (keysym == Keysym::Escape
             || (modifiers.shift && matches!(keysym, Keysym::e | Keysym::E))))
@@ -1913,9 +1990,7 @@ fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Optio
         ))
     } else if (modifiers.logo && keysym == Keysym::Return) || (ctrl_alt && keysym == Keysym::t) {
         Some(KeyAction::Terminal)
-    } else if modifiers.logo && (xkb::KEY_1..=xkb::KEY_4).contains(&keysym.raw()) {
-        Some(KeyAction::Desk((keysym.raw() - xkb::KEY_1 + 1) as u8))
-    } else if modifiers.logo && modifiers.shift && keysym == Keysym::M {
+    } else if modifiers.logo && modifiers.alt && keysym == Keysym::minus {
         Some(KeyAction::ScaleDown)
     } else if modifiers.logo && modifiers.shift && keysym == Keysym::P {
         Some(KeyAction::ScaleUp)
@@ -1966,7 +2041,7 @@ mod shortcut_tests {
 
     #[test]
     fn input_updates_validate_the_whole_packet() {
-        let packet = b"EIDRAMVNBQ------10";
+        let packet = b"EIDRAMVNB-------10";
         assert_eq!(
             InputPreferences::parse(packet),
             Some(InputPreferences::default())
@@ -1975,12 +2050,12 @@ mod shortcut_tests {
         assert!(custom.follow_pointer && !custom.edge_snap);
         assert!(InputPreferences::parse(b"----------------00").is_some());
         assert_eq!(
-            InputPreferences::parse(b"EIDRAMVNBQ------10ab090f")
+            InputPreferences::parse(b"EIDRAMVNB-------10ab090f")
                 .unwrap()
                 .accent,
             0xab090f
         );
-        assert!(InputPreferences::parse(b"EIDRAMVNBQ------10ab09#f").is_none());
+        assert!(InputPreferences::parse(b"EIDRAMVNB-------10ab09#f").is_none());
         for n in 0..packet.len() {
             assert!(InputPreferences::parse(&packet[..n]).is_none());
         }
@@ -1989,8 +2064,8 @@ mod shortcut_tests {
             b"EEDRAMVNBQ------10",
             b"1IDRAMVNBQ------10",
             b"eIDRAMVNBQ------10",
-            b"EIDRAMVNBQ------02",
-            b"EIDRAMVNBQ------10!",
+            b"EIDRAMVNB-------02",
+            b"EIDRAMVNB-------10!",
         ] {
             assert!(InputPreferences::parse(bad).is_none());
         }
@@ -2036,7 +2111,7 @@ mod shortcut_tests {
             assert!(matches!(remap(41), Some(KeyAction::Files)));
             assert!(matches!(remap(28), Some(KeyAction::Terminal)));
             assert!(matches!(remap(32), Some(KeyAction::Overview)));
-            assert!(matches!(remap(46), Some(KeyAction::Snip)));
+            assert!(matches!(remap(46), Some(KeyAction::Lock)));
             assert!(matches!(remap(44), Some(KeyAction::Neighbor(false))));
             assert!(matches!(remap(45), Some(KeyAction::Neighbor(true))));
             assert!(matches!(remap(33), Some(KeyAction::Photos)));
@@ -2107,6 +2182,19 @@ mod shortcut_tests {
             }
             assert!(matches!(chord(&[37, 64, 69]), Some(KeyAction::VtSwitch(3))));
             assert!(matches!(chord(&[123]), Some(KeyAction::Media("wpctl", _))));
+            assert!(matches!(chord(&[133,46]),Some(KeyAction::Lock)));
+            assert!(chord(&[37,46]).is_none());
+            assert!(matches!(chord(&[133,27]),Some(KeyAction::Panel(b'R'))));
+            assert!(matches!(chord(&[133,24]),Some(KeyAction::Panel(b'L'))));
+            assert!(matches!(chord(&[133,33]),Some(KeyAction::Panel(b'p'))));
+            assert!(matches!(chord(&[133,25]),Some(KeyAction::Panel(b'w'))));
+            assert!(matches!(chord(&[133,50,58]),Some(KeyAction::RestoreAll)));
+            assert!(matches!(chord(&[133,37,40]),Some(KeyAction::DeskChange(true))));
+            assert!(matches!(chord(&[133,37,70]),Some(KeyAction::DeskChange(false))));
+            assert!(matches!(chord(&[37,50,9]),Some(KeyAction::Panel(b't'))));
+            assert!(matches!(chord(&[133,10]),Some(KeyAction::Panel(0x80))));
+            assert!(matches!(chord(&[133,50,19]),Some(KeyAction::Panel(0x99))));
+            assert!(matches!(chord(&[133,37,13]),Some(KeyAction::Desk(4))));
             chord(&[133, 65]); // Super Space
         }
     }

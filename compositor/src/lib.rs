@@ -12,6 +12,7 @@ mod cursor_fx;
 pub mod drawing;
 pub mod focus;
 pub mod input_handler;
+mod lock;
 pub(crate) mod effects;
 pub mod policy;
 pub mod render;

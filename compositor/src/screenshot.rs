@@ -416,7 +416,8 @@ fn prepare(
     let (width, height) = if let Some(socket) = picker {
         // Hand the frozen frame to the bundled layer via a private pipe. The full
         // desktop is never persisted or published during a region capture.
-        let mut child = Command::new(env::current_exe()?.with_file_name("luma-desktop"))
+        let picker_path = env::current_exe()?.with_file_name("luma-desktop");
+        let mut child = Command::new(&picker_path)
             .env_remove("DISPLAY")
             .env_remove("QT_WAYLAND_SHELL_INTEGRATION")
             .env_remove("LUMA_CONTROL")
@@ -428,7 +429,8 @@ fn prepare(
             .arg(name)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .spawn()?;
+            .spawn()
+            .map_err(|e| format!("Cannot launch Snip at {}: {e}", picker_path.display()))?;
         let sent = child.stdin.take().unwrap().write_all(&pixels);
         if sent.is_err() {
             let _ = child.kill();

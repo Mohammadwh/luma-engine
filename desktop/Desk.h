@@ -27,6 +27,7 @@ class Desk : public QObject {
     Q_PROPERTY(QStringList inputLayouts READ inputLayouts NOTIFY layoutChanged)
     Q_PROPERTY(int layoutIndex READ layoutIndex NOTIFY layoutChanged)
     Q_PROPERTY(QString popup READ popup NOTIFY popupChanged)
+    Q_PROPERTY(bool runMode READ runMode NOTIFY popupChanged)
     Q_PROPERTY(bool powerBusy READ powerBusy NOTIFY powerChanged)
     Q_PROPERTY(QString powerError READ powerError NOTIFY powerChanged)
     Q_PROPERTY(int visibleApps READ visibleApps NOTIFY workspaceChanged)
@@ -80,6 +81,8 @@ class Desk : public QObject {
     QString powerError() const { return powerMessage; }
     Q_INVOKABLE bool available(const QString &id) const { return catalog && catalog->available(id); }
     Q_INVOKABLE void launch(const QString &id);
+    bool runMode() const { return commandMode; }
+    Q_INVOKABLE void runProgram(const QString &line);
     Q_INVOKABLE void toggle(const QString &which);
     Q_INVOKABLE void powerAction(const QString &action);
     int layoutIndex() const { return group; }
@@ -116,10 +119,12 @@ class Desk : public QObject {
     QStringList layouts{"us", "ir"};
     QByteArray requestedLayouts, pendingLayouts;
     int channel = -1, number = 1, charge = -1, visible = 0, group = 0;
+    QByteArray cursorPacket, pendingCursor;
     QByteArray address, inputPacket, pendingInput, currentEffects, pendingEffects;
     QStringList covered;
     void sendInputPreferences();
     QString panel, choice, selected, target;
+    bool commandMode = false;
     QPoint anchor;
     quint32 menuWindow = 0;
     bool maximized = false;

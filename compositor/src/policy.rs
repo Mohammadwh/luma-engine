@@ -239,6 +239,7 @@ impl<B: Backend> AnvilState<B> {
     }
 
     pub(crate) fn focus_window(&mut self, window: Option<WindowElement>) {
+        if crate::lock::active(){return;}
         if let Some(window) = &window {
             #[cfg(feature = "xwayland")]
             if let (Some(wm), Some(surface)) = (self.xwm.as_mut(), window.0.x11_surface()) {
@@ -533,35 +534,71 @@ impl<B: Backend> AnvilState<B> {
         }
     }
 
+    // Four persistent desks. Closing a desk merges its windows into a neighbour.
+    pub fn change_workspace(&mut self, new: bool) {
+        let here = self.desk_number();
+        if new {
+            for i in 1..4 {
+                let n = (here - 1 + i) % 4 + 1;
+                if !self.policy.hidden.iter().any(|h| h.desk == n && h.window.alive()) {
+                    self.switch_desk(n);
+                    break;
+                }
+            }
+        } else {
+            let target = if here == 1 { 2 } else { here - 1 };
+            self.switch_desk(target);
+            let parked = std::mem::take(&mut self.policy.shown_desktop[(here-1) as usize]);
+            self.policy.shown_desktop[(target-1) as usize].extend(parked);
+            for mut h in std::mem::take(&mut self.policy.hidden) {
+                if h.desk == here {
+                    h.desk = target;
+                    if !h.minimized && h.window.alive() {
+                        self.restore_window(h);
+                        continue;
+                    }
+                }
+                self.policy.hidden.push(h);
+            }
+            self.focus_top();
+        }
+    }
+
+    pub fn minimize_group(&mut self, keep:bool) {
+        self.finish_switcher(false);
+        let active = if keep { self.active_window() } else { None };
+        let windows: Vec<_> = self.space.elements().filter(|w|w.is_task() && Some(*w)!=active.as_ref()).cloned().collect();
+        if windows.is_empty() {
+            if keep { self.restore_group(); }
+            return;
+        }
+        for w in &windows { self.hide_window(w.clone(),true); }
+        self.policy.shown_desktop[self.policy.index as usize].extend(windows);
+        self.focus_window(active);
+    }
+
     /// Only restore windows hidden by this invocation, in their original z-order.
     pub fn toggle_desktop(&mut self) {
         self.finish_switcher(false);
-        let windows: Vec<_> = self
-            .space
-            .elements()
-            .filter(|w| w.is_task())
-            .cloned()
-            .collect();
-        if windows.is_empty() {
-            let desk = self.desk_number();
-            for w in std::mem::take(&mut self.policy.shown_desktop[self.policy.index as usize]) {
-                if let Some(i) = self
-                    .policy
-                    .hidden
-                    .iter()
-                    .position(|h| h.desk == desk && h.minimized && h.window == w && w.is_task())
-                {
-                    let item = self.policy.hidden.remove(i);
-                    self.restore_window(item);
-                }
-            }
-            self.focus_top();
+        if self.space.elements().any(|w|w.is_task()) {
+            self.minimize_group(false);
         } else {
-            for w in &windows {
-                self.hide_window(w.clone(), true);
-            }
-            self.policy.shown_desktop[self.policy.index as usize] = windows;
-            self.focus_window(None);
+            self.restore_group();
         }
+    }
+    pub fn restore_group(&mut self) {
+        let desk = self.desk_number();
+        for w in std::mem::take(&mut self.policy.shown_desktop[self.policy.index as usize]) {
+            if let Some(i) = self
+                .policy
+                .hidden
+                .iter()
+                .position(|h| h.desk == desk && h.minimized && h.window == w && w.is_task())
+            {
+                let item = self.policy.hidden.remove(i);
+                self.restore_window(item);
+            }
+        }
+        self.focus_top();
     }
 }

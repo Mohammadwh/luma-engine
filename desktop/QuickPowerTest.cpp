@@ -130,6 +130,21 @@ echo "test,backlight,20,40%,50"
         QCOMPARE(power.brightness(), -1);
         QCOMPARE(log().count("setvcp"), 1);
     }
+    void dragCoalescesAndCanReturnToStart() {
+        monitor();
+        QuickPower power;
+        power.m_root = root;
+        power.refreshDisplay();
+        QTRY_COMPARE(power.brightness(), 15);
+        power.setBrightness(70);
+        QVERIFY(power.busy());
+        power.setBrightness(90);
+        power.setBrightness(40);
+        power.setBrightness(15);
+        QTRY_VERIFY(!power.busy());
+        QCOMPARE(power.brightness(), 15);
+        QCOMPARE(log(), "--display 1 getvcp 10 --terse\n--display 1 setvcp 10 140\n--display 1 setvcp 10 30\n");
+    }
     void invalidMonitorReading() {
         monitor();
         QVERIFY(QDir().mkpath(root + "/i2c-10"));

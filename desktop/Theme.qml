@@ -65,7 +65,7 @@ QtObject {
     readonly property url wallpaperUrl: options.wallpaper && !videoBackground ? store.wallpaperUrl : defaultWallpaper
     readonly property real wallpaperDim: (options.dim ?? 0) / 100
 
-    readonly property string shortcutKeys: options.shortcutKeys ?? "EIDRAMVNBQ------"
+    readonly property string shortcutKeys: options.shortcutKeys ?? "EIDRAMVNB-------"
     function shortcut(index, prefix = "") {
         const letter = shortcutKeys[index];
         return letter && letter !== "-" ? prefix + "Win+" + letter : "";

@@ -127,6 +127,7 @@ use smithay::{
 
 #[derive(Debug, Default)]
 pub struct ClientState {
+    pub(crate) locker: bool,
     pub compositor_state: CompositorClientState,
     pub security_context: Option<SecurityContext>,
 }
@@ -148,6 +149,8 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     // desktop
     pub space: Space<WindowElement>,
     pub panel_action: Option<u8>,
+    pub(crate) locker: Option<crate::lock::Locker>,
+    pub(crate) lock_manager: smithay::wayland::session_lock::SessionLockManagerState,
     pub(crate) window_menu: Option<WindowElement>,
     pub capture: crate::screenshot::Capture,
     pub(crate) thumbnails: crate::session::thumbnails::Thumbnails,
@@ -723,12 +726,13 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
 
         AnvilState {
             backend_data,
-            display_handle: dh,
+            display_handle: dh.clone(),
             socket_name,
             running: Arc::new(AtomicBool::new(true)),
             handle,
             space: Space::default(),
             panel_action: None,
+            locker:None,lock_manager:crate::lock::manager::<BackendData>(&dh),
             window_menu: None,
             capture: Default::default(),
             thumbnails: Default::default(),
@@ -944,6 +948,9 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         render_element_states: &RenderElementStates,
     ) {
         let time = time.into();
+        if let Some(lock) = crate::lock::surface(output) {
+            smithay::desktop::utils::send_frames_surface_tree(lock.wl_surface(), output, time, None, |_,_| Some(output.clone()));
+        }
         let throttle = Some(Duration::from_secs(1));
 
         #[allow(clippy::mutable_key_type)]
@@ -1222,6 +1229,7 @@ pub trait Backend {
     const HAS_GESTURES: bool = false;
     fn seat_name(&self) -> String;
     fn reset_buffers(&mut self, output: &Output);
+    fn set_cursor_theme(&mut self, _name: &str, _size: u32) {}
     fn early_import(&mut self, surface: &WlSurface);
     fn update_led_state(&mut self, led_state: LedState);
 }

@@ -43,6 +43,17 @@ Column {
         }
         Text { anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 12; color: "#9badcc"; text: "Preview" }
     }
+    DesignShelf {
+        category: "logo"
+        width: parent.width
+        heading: "Built-in logos"
+        entries: ["Luma","Planet","Code","Terminal","Photos","Browser","Music","Cube"].map(name => {
+            const path=Qt.resolvedUrl("logos/"+name.toLowerCase()+".png").toString()
+            return {key:path,name:name,icon:path}
+        })
+        selected: page.chosen.toString()
+        onPick: entry => page.chosen=entry.key
+    }
     Rectangle {
         width: parent.width; height: actions.implicitHeight+32
         radius: 9; color: "#0dffffff"; border.color: Theme.line
@@ -56,9 +67,9 @@ Column {
             }
             Flow {
                 width: parent.width; spacing: 10
-                QuickButton { text: "Choose image"; glyph: "image"; framed: true; enabled: page.editable; onClicked: picker.open() }
+                QuickButton { text: "Choose image"; showLabel:true; glyph: "image"; framed: true; enabled: page.editable; onClicked: picker.open() }
                 QuickButton {
-                    text: "Apply"; framed: true
+                    text: "Apply"; primary: true
                     enabled: page.editable && logo.status === Image.Ready
                     onClicked: page.manager.setTerminalLogo(logo.source, Math.round(size.value), false)
                 }
