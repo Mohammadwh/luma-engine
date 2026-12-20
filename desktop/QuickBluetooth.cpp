@@ -47,6 +47,7 @@ QVariantList buildList(const Objects &objects, const QString &controller) {
         const int charge = it->value(battery).value("Percentage", -1).toInt();
         groups[connected ? 0 : paired ? 1 : 2].append(QVariantMap{
             {"id", id}, {"name", name.left(128)}, {"connected", connected}, {"paired", paired},
+            {"phone",data.value("Icon").toString().contains("phone")},
             {"icon", icon(data.value("Icon").toString())},
             {"battery", connected && charge >= 0 && charge <= 100 ? charge : -1}});
     }

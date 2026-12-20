@@ -75,3 +75,6 @@ CaptureOptions 1.0 CaptureOptions.qml
 QuickShellPage 1.0 QuickShellPage.qml
 QuickPanelEditor 1.0 QuickPanelEditor.qml
 BackgroundGallery 1.0 BackgroundGallery.qml
+Equalizer 1.0 Equalizer.qml
+NativeCard 1.0 NativeCard.qml
+Timepiece 1.0 Timepiece.qml

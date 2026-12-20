@@ -26,6 +26,9 @@ private slots:
         QVERIFY(!settings.approve("news","https://example.com",true));
         QVERIFY(!settings.approve("weather","https://example.com",true));
         QVERIFY(!settings.approve("shell","Berlin",true));
+        QVERIFY(!settings.approve("github","user/path",true));
+        QVERIFY(settings.approve("github","test-user",true));
+        QVERIFY(desk.allowed("github","test-user"));
         QVERIFY(settings.approve("weather","Berlin",true));
         QVERIFY(desk.allowed("weather","Berlin"));
         QVERIFY(!desk.allowed("weather","Tehran"));

@@ -60,7 +60,6 @@ Rectangle {
         ]);
     }
     WallpaperView { anchors.fill: parent }
-    WidgetLayer {}
     AppMenu { id: menu }
     MouseArea {
         id: pad
@@ -108,6 +107,7 @@ Rectangle {
             }
         }
     }
+    WidgetLayer {}
     Repeater {
         id: icons
         model: desktop.items

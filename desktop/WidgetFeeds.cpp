@@ -7,6 +7,7 @@
 #include <QNetworkReply>
 #include <QStandardPaths>
 #include <QUrlQuery>
+#include <QRegularExpression>
 #include <QXmlStreamReader>
 #include <cmath>
 
@@ -39,7 +40,10 @@ WidgetFeeds::WidgetFeeds(QObject *parent)
                   + "/luma/widget-feeds.ini",QSettings::IniFormat) {}
 
 QString WidgetFeeds::token(const QString &kind, const QString &source) {
-    if (kind == "news") {
+    if (kind == "github") {
+        static const QRegularExpression account("^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$");
+        if (!account.match(source).hasMatch()) return {};
+    } else if (kind == "news") {
         if (!news.contains(source)) return {};
     } else if (kind == "weather") {
         if (source.size() < 2 || source.size() > 100 || source != source.simplified()
@@ -87,15 +91,33 @@ QUrl WidgetFeeds::weatherUrl(const QByteArray &geo, QString *name) {
     query.addQueryItem("latitude",QString::number(lat,'f',4));
     query.addQueryItem("longitude",QString::number(lon,'f',4));
     query.addQueryItem("current","temperature_2m,weather_code");
+    query.addQueryItem("hourly","temperature_2m");
+    query.addQueryItem("daily","temperature_2m_max");
+    query.addQueryItem("timezone","auto");
+    query.addQueryItem("forecast_days","4");
     endpoint.setQuery(query);
     return endpoint;
 }
 
 QVariantMap WidgetFeeds::forecast(const QByteArray &data, const QString &place) {
-    const auto current = QJsonDocument::fromJson(data).object()["current"].toObject();
+    const auto root=QJsonDocument::fromJson(data).object();
+    const auto current = root["current"].toObject();
     const auto temp = current["temperature_2m"].toDouble(999);
     if (!std::isfinite(temp) || temp < -100 || temp > 80) return failure("Weather unavailable");
-    return {{"place",place},{"temperature",qRound(temp)},
+    auto series = [&](QString key, QString field, int start) {
+        const auto part=root[key].toObject();
+        const auto times=part["time"].toArray(), values=part[field].toArray();
+        QStringList result;
+        for (int i=start; i<start+4 && i<times.size() && i<values.size(); ++i) {
+            if (!values[i].isDouble()) continue;
+            const auto time=times[i].toString();
+            const auto label=key=="daily" ? QDate::fromString(time,Qt::ISODate).toString("ddd") : time.mid(11,5);
+            result << label + "  " + QString::number(qRound(values[i].toDouble())) + "°";
+        }
+        return result;
+    };
+    return {{"hours",series("hourly","temperature_2m",current["time"].toString().mid(11,2).toInt()+1)},
+            {"days",series("daily","temperature_2m_max",0)},{"place",place},{"temperature",qRound(temp)},
             {"condition",condition(current["weather_code"].toInt(-1))}};
 }
 
@@ -167,7 +189,22 @@ void WidgetFeeds::refresh(const QString &kind, const QString &source) {
     if (entry.job || entry.next > QDateTime::currentSecsSinceEpoch()) return;
     const auto job = entry.job = ++sequence;
     if (entry.data.isEmpty()) entry.data = failure("Updating…");
-    if (kind == "news") {
+    if (kind == "github") {
+        load(key,job,QUrl("https://api.github.com/users/"+source+"/events/public?per_page=50"),
+             [this,key](const QByteArray &data) {
+            const auto events=QJsonDocument::fromJson(data);
+            if (!events.isArray()) return finish(key,failure("Activity unavailable"));
+            QVariantList days;
+            for (int i=0;i<28;++i) days << 0;
+            const auto today=QDate::currentDate();
+            for (const auto &value : events.array()) {
+                const auto date=QDateTime::fromString(value.toObject()["created_at"].toString(),Qt::ISODate).toLocalTime().date();
+                const auto index=date.daysTo(today);
+                if (date.isValid() && index>=0 && index<28) days[27-index]=days[27-index].toInt()+1;
+            }
+            finish(key,{{"activity",days}});
+        });
+    } else if (kind == "news") {
         load(key,job,QUrl(news.value(source)),[this,key](const QByteArray &data) {
             const auto titles = headlines(data);
             if (titles.isEmpty()) return finish(key,failure("Headlines unavailable"));

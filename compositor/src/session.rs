@@ -317,6 +317,7 @@ impl Session {
                 [b'Q', stamp @ ..] if is_shell && stamp.len() == 8 => {
                     state.capture.save_copy(u64::from_be_bytes(stamp.try_into().unwrap()));
                 }
+                b"open-capture" if is_shell => state.request_region(),
                 b"stop-recording" if is_shell => state.capture.stop_recording(),
                 b"logout" if is_shell => {
                     state.running.store(false, Ordering::SeqCst);

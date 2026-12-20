@@ -18,7 +18,6 @@ Item {
     anchors.rightMargin: 12 + (edge === 3 ? bar : 0)
     anchors.topMargin: 12 + (edge === 1 ? bar : 0)
     anchors.bottomMargin: 12 + (edge === 0 ? bar : 0)
-    enabled: editing
     function factor(spec) {
         return Math.max(0, Math.min((spec.scale || 100) / 100, width / WidgetCatalog.faceWidth(spec.kind), height / faceHeight(spec)));
     }
@@ -31,6 +30,7 @@ Item {
         model: layer.visible ? layer.items : []
         delegate: Item {
             id: tile
+            enabled: layer.editing || ["action","media"].includes(WidgetCatalog.byKey[modelData.kind]?.base)
             required property int index
             required property var modelData
             objectName: (layer.editing ? "widget-preview-" : "widget-desktop-") + index

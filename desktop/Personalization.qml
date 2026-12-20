@@ -123,7 +123,7 @@ Column {
         id: browse
         currentFolder: Core.StandardPaths.writableLocation(Core.StandardPaths.PicturesLocation)
         title: "Choose a desktop background"
-        nameFilters: ["Pictures (*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff *.avif)", "All files (*)"]
+        nameFilters: ["Wallpapers (*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff *.avif *.gif *.mp4 *.m4v *.mov *.mkv *.webm)", "Animated (*.gif *.webp *.mp4 *.m4v *.mov *.mkv *.webm)", "All files (*)"]
         onAccepted: Theme.store.setWallpaper(selectedFile)
     }
     AccentDialog {
@@ -479,6 +479,7 @@ Column {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 42
                 Layout.preferredHeight: 128
+                livePreview: true
                 sample: true
             }
             Column {
@@ -491,7 +492,7 @@ Column {
                 }
                 Action {
                     objectName: "appearance-browse"
-                    text: page.compact ? "Browse…" : "Choose picture…"
+                    text: page.compact ? "Browse…" : "Picture or video…"
                     onClicked: browse.open()
                 }
                 Action {

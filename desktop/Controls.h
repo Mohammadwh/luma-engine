@@ -28,6 +28,7 @@ class Controls final : public QObject {
     Q_PROPERTY(bool focusAvailable READ focusAvailable NOTIFY changed)
     Q_PROPERTY(bool airplane READ airplane NOTIFY changed)
     Q_PROPERTY(bool airplaneAvailable READ airplaneAvailable NOTIFY changed)
+    Q_PROPERTY(QString appScheme MEMBER m_scheme NOTIFY changed)
     Q_PROPERTY(int volume READ volume NOTIFY changed)
     Q_PROPERTY(bool muted READ muted NOTIFY changed)
     Q_PROPERTY(int brightness READ brightness NOTIFY changed)
@@ -61,6 +62,8 @@ class Controls final : public QObject {
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void toggle(const QString &control);
     Q_INVOKABLE void setLevel(const QString &control, int value);
+    Q_INVOKABLE void loadEffect(const QString &preset);
+    Q_INVOKABLE void readScheme();
     Q_INVOKABLE bool hasTool(const QString &tool) const;
     Q_INVOKABLE void openTool(const QString &tool);
 
@@ -78,6 +81,7 @@ class Controls final : public QObject {
     QuickBluetooth *m_blue = new QuickBluetooth(this);
     QuickPower *m_energy = new QuickPower(this);
     QuickAudio *m_audio = new QuickAudio(this);
+    QString m_scheme;
     QString m_message, m_focusTool, m_beforeSaver;
     QTimer m_clear;
     bool m_focus = false, m_airplane = false;

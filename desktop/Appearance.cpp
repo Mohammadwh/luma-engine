@@ -2,6 +2,7 @@
 #include "GlassTexture.h"
 #include "PersonalizationOptions.h"
 #include <QBuffer>
+#include <QProcess>
 #include <QColor>
 #include <QDir>
 #include <QFileInfo>
@@ -17,6 +18,19 @@
 #include <cstdint>
 
 namespace {
+static bool playableBackground(const QString &path) {
+    const auto suffix = QFileInfo(path).suffix().toLower();
+    if (!QStringList{"mp4","m4v","mov","webm","mkv"}.contains(suffix))
+        return QImageReader(path).canRead();
+    QProcess probe;
+    probe.start("/usr/bin/ffprobe",{"-v","error","-protocol_whitelist","file",
+        "-format_whitelist","mov,matroska,webm","-select_streams","V:0",
+        "-show_entries","stream=width,height","-of","csv=p=0",path});
+    if (!probe.waitForFinished(2500) || probe.exitCode()!=0) return false;
+    const auto dims = probe.readAllStandardOutput().trimmed().split(',');
+    return dims.size() >= 2 && dims[0].toInt()>0 && dims[1].toInt()>0;
+}
+
 // Keep only a local path in private preferences. The UI receives a small
 // re-encoded raster, never a URL supplied by a downloaded theme.
 QUrl logoThumbnail(const QUrl &url) {
@@ -325,8 +339,8 @@ bool Appearance::setStartLogo(const QUrl &image) {
 bool Appearance::setWallpaper(const QUrl &image) {
     const QString name = image.toLocalFile();
     if (!image.isEmpty() && (!image.isLocalFile() || !image.host().isEmpty() ||
-        !QFileInfo(name).isAbsolute() || !QFileInfo(name).isFile() || !QImageReader(name).canRead()))
-        return report("Choose a readable image on this computer.");
+        !QFileInfo(name).isAbsolute() || !QFileInfo(name).isFile() || !playableBackground(name)))
+        return report("Choose a local picture, GIF, MP4, MOV, MKV or WebM video.");
     return commit({{"wallpaper", name}, {"wallpaperMode", 0}, {"rotationEnabled",false}});
 }
 
@@ -399,7 +413,7 @@ bool Appearance::loadProfile(const QString &input) {
         return report("This profile no longer exists.");
     const auto wallpaper = settings.value("wallpaper").toString();
     if (!wallpaper.isEmpty() && (!QFileInfo(wallpaper).isAbsolute() || !QFileInfo(wallpaper).isFile()
-        || !QImageReader(wallpaper).canRead()))
+        || !playableBackground(wallpaper)))
         return report("This profile's background image is no longer available.");
     return commit(settings);
 }
@@ -468,7 +482,7 @@ bool Appearance::importProfile(const QUrl &file) {
         || options.contains("barStartPicture") || options.value("barStart").toInt() == 4)
         return report("The theme has no settings or references a local image.");
     for (const auto &entry : options.value("desktopWidgets").toList()) {
-        if (entry.toMap().contains("picture"))
+        if (entry.toMap().contains("picture") || entry.toMap().contains("city"))
             return report("A shared widget cannot reference a local picture.");
     }
     auto portable = options;

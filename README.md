@@ -29,6 +29,15 @@ On a fresh system the installer selects the bundled Luma greeter for the first b
 
 Check `~/.local/share/sddm/wayland-session.log` and `sudo journalctl -b -u sddm` before retrying. If the primary GPU has no usable renderer, Luma switches to software mode automatically. To select it manually, try **Luma (Software)** in the session selector. This runs the desktop inside Weston using software rendering and still requires a working DRM/KMS display. It is slower and lacks native display configuration, screen sharing and some system controls. Choose **Luma (Eclipse 0.10.3)** to return to the native session.
 
+## Desktop widgets and animated backgrounds
+
+Open **Settings → Personalization → Desktop widgets**. The ii, iRiS, Python and Desktop collections run inside Luma. They keep the previous layout IDs, so existing placements survive upgrades. The 131 entries use native Luma designs and shared components. No Ryoku installation, copied configuration or QuickShell process is needed for them. The separate QuickShell settings page still manages external scripts.
+
+- Search for **Line Equalizer** to display the playback waveform. It uses the default output monitor. The other spectrum styles use CAVA.
+- Choose a city or GitHub username and press **Enable** to request weather or public activity. Each computer needs its own approval. Personal paths and cities stay out of exported themes.
+- Bluetooth charge and CPU temperature require hardware reporting those values. The inbox displays the new-message count from `~/Maildir/new` when available. Mail and AI shortcuts open the default mail handler and ChatGPT respectively. EasyEffects presets require EasyEffects and a locally installed preset.
+- Choose **Personalization → Background → Picture or video** for a local animated GIF, WebP or video. Videos loop silently. Selecting a file stops slideshow rotation.
+
 ## Test after reboot
 
 - Open Settings → Languages, add German, change the order and apply. Try Alt+Shift, Super+Space and the taskbar indicator. Remove a layout and sign in again to check persistence.

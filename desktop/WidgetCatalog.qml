@@ -4,10 +4,14 @@ import QtQuick
 // Widgets and the Store share the same local templates and search vocabulary.
 // The first seven entries keep the original replacement menu order.
 QtObject {
-    readonly property var groups: ["Time & date", "Planning", "System", "Media", "Design", "Information"]
+    readonly property var groups: ["Time & date", "Planning", "System", "Media", "Design", "Information","ii","iRiS","Python","Desktop"]
     function entry(kind, name, icon, group, section, description, aliases) {
         return {kind, name, icon, group, section, description, aliases}
     }
+    readonly property var nativeCards: typeof lumaFaces === "undefined" ? [] : lumaFaces
+    readonly property var byKey: { const map = {}; for (const f of nativeCards) map[f.key]=f; return map }
+    readonly property var modes: ["Line","Bars","Split","Dots","Segments","Wave","Ribbon","Curtain","Frame","Radial","Orb","Spiral","Aura"]
+    function polar(k) { return ["eq_radial","eq_orb","eq_spiral","eq_aura"].includes(k) }
     readonly property var entries: [
         entry("clock","Clock","clock",0,"Clocks","Local time and date with a day or night indicator.","digital ساعت"),
         entry("calendar","Month calendar","grid",0,"Calendars","The current month with today highlighted.","month تقویم"),
@@ -37,12 +41,25 @@ QtObject {
         entry("goodnight","Good Night","clock",0,"Clocks","Time-aware greeting, weekday, date and clock.","goodnight ryoku greeting ساعت"),
         entry("waveform","Line Visualizer","mixer",3,"Music & audio","A continuous 64-point wave from desktop playback.","ryoku line waveform scope ویژوالایزر"),
         entry("captures","Capture Conveyor","camera",5,"Tools","Luma adaptation. See the latest six PNG screenshots. In Desktop widgets, open a capture, copy its path or reveal it in Files.","screenshot recent history capture conveyor اسکرین شات عکس صفحه")
-    ]
+    ].concat(modes.map(m => entry("eq_"+m.toLowerCase(),m+" Equalizer","mixer",3,"Music & audio",
+        "Live desktop audio · "+m+" spectrum","ryoku visualizer cava اکولایزر "+(m==="Line"?"خطی":""))),
+        nativeCards.map(f => {
+            const g = 6+["ii","iris","python","native"].indexOf(f.family)
+            return entry(f.key,f.name+" · "+["ii","iRiS","Python","Desktop"][g-6],"grid",g,"Tools",
+                "Built into Luma. Add it to the desktop and customize its placement and color.", "ryoku "+f.id+" "+f.base)
+        }))
     readonly property var kinds: entries.map(e => e.kind)
     readonly property var names: entries.map(e => e.name)
-    function faceWidth(kind) { return kind === "goodnight" ? 431 : kind === "waveform" ? 1056 : 288 }
-    function faceHeight(kind) { return kind === "goodnight" ? 765 : kind === "waveform" ? 86 : kind === "calendar" ? 242 : 150 }
+    function faceWidth(kind) { if (byKey[kind]) return byKey[kind].w; if (kind?.startsWith("eq_")) return kind==="eq_line" ? 1056 : polar(kind) ? 268 : 520; return kind === "goodnight" ? 431 : kind === "waveform" ? 1056 : 288 }
+    function faceHeight(kind) { if (byKey[kind]) return byKey[kind].h; if (kind?.startsWith("eq_")) return kind==="eq_line" ? 100 : polar(kind) ? 268 : 144; return kind === "goodnight" ? 765 : kind === "waveform" ? 86 : kind === "calendar" ? 242 : 150 }
+    function resolved(spec) {
+        const item = byKey[spec?.kind]
+        if (!item) return spec || {}
+        return Object.assign({},spec,{kind:item.base,faceId:item.id})
+    }
     function family(kind) {
+        kind = byKey[kind]?.base || kind
+        if (kind === "github") return "Feed";
         if (kind === "captures") return "Capture";
         if (kind === "media") return "Media";
         if (["weather","news"].includes(kind)) return "Feed";

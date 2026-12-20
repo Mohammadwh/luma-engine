@@ -7,7 +7,9 @@ Item {
     id: face
     required property var spec
     property bool preview: false
-    readonly property string kind: spec?.kind || ""
+    readonly property var resolved: WidgetCatalog.resolved(spec)
+    readonly property var detail: WidgetCatalog.byKey[spec?.kind]
+    readonly property string kind: resolved.kind || ""
     readonly property int finish: spec?.style ?? 0
     readonly property bool monochrome: spec?.design === "nothing"
     readonly property color accent: spec?.color || (monochrome ? "#f8f8f7" : Theme.accent)
@@ -18,7 +20,8 @@ Item {
     readonly property bool clear: finish === 2 && !Theme.contrast
     readonly property var provider: typeof widgetData !== "undefined" ? widgetData : null
     readonly property string subscription: !preview && visible && provider &&
-        ["waveform","spectrum","media","system"].includes(kind) ? kind : ""
+        (kind.startsWith("eq_") || ["waveform","spectrum","media","system","metric"].includes(kind))
+        ? (kind === "metric" ? "system" : kind === "eq_line" ? "waveform" : kind.startsWith("eq_") ? "spectrum" : kind) : ""
     property bool ready: false
     property string watching: ""
     function subscribe(next) {
@@ -30,8 +33,8 @@ Item {
     onSubscriptionChanged: if (ready) subscribe(subscription)
     Component.onCompleted: { ready = true; subscribe(subscription); }
     Component.onDestruction: { ready = false; subscribe(""); }
-    implicitWidth: WidgetCatalog.faceWidth(kind)
-    implicitHeight: WidgetCatalog.faceHeight(kind)
+    implicitWidth: WidgetCatalog.faceWidth(spec?.kind)
+    implicitHeight: WidgetCatalog.faceHeight(spec?.kind)
     property date now: new Date()
     Timer {
         interval: face.kind === "calendar" ? 15000 : 1000
@@ -87,9 +90,13 @@ Item {
         color: face.bright
     }
     Loader {
-        objectName: "widget-face-" + face.kind
+        objectName: "widget-face-" + face.spec?.kind
         anchors.fill: parent
         sourceComponent: {
+            if (face.kind.startsWith("eq_")) return equalizer
+            if (face.kind === "dial") return timepiece
+            if (face.detail && (["metric","devices","action","github","weather","media"].includes(face.kind)
+                || ["photo_weather_2x1","photo_minimal_temp_2x1"].includes(face.detail.id))) return nativeCard
             switch (face.kind) {
             case "goodnight": return greeting
             case "waveform": return scope
@@ -104,6 +111,29 @@ Item {
             }
         }
     }
+    Component {
+        id: equalizer
+        Equalizer {
+            mode: face.kind.slice(3)
+            ink: face.spec.color || face.bright
+            sample: face.preview
+            levels: face.preview ? [] : ((mode === "line" ? face.provider?.waveform : face.provider?.levels) || [])
+        }
+    }
+    Component {
+        id: timepiece
+        Timepiece { design: face.detail.id; ink: face.bright; preview: face.preview }
+    }
+    Component {
+        id: nativeCard
+        NativeCard {
+            spec: face.resolved
+            info: face.detail
+            preview: face.preview
+            ink: face.bright
+            dataSource: face.provider
+        }
+    }
     readonly property var extra: ({Capture: captureCard, Photo: photoCard, System: systemCard, Planner: plannerCard, Decor: decorCard, Feed: feedCard})
     Component {
         id: captureCard
@@ -111,23 +141,23 @@ Item {
     }
     Component {
         id: photoCard
-        PhotoFace { spec: face.spec; preview: face.preview; bright: face.bright; accent: face.accent }
+        PhotoFace { spec: face.resolved; preview: face.preview; bright: face.bright; accent: face.accent }
     }
     Component {
         id: systemCard
-        SystemFace { spec: face.spec; preview: face.preview; bright: face.bright; accent: face.accent }
+        SystemFace { spec: face.resolved; preview: face.preview; bright: face.bright; accent: face.accent }
     }
     Component {
         id: plannerCard
-        PlannerFace { spec: face.spec; preview: face.preview; bright: face.bright; accent: face.accent }
+        PlannerFace { spec: face.resolved; preview: face.preview; bright: face.bright; accent: face.accent }
     }
     Component {
         id: decorCard
-        DecorFace { spec: face.spec; preview: face.preview; bright: face.bright; accent: face.accent }
+        DecorFace { spec: face.resolved; preview: face.preview; bright: face.bright; accent: face.accent }
     }
     Component {
         id: feedCard
-        FeedFace { spec: face.spec; preview: face.preview; bright: face.bright; accent: face.accent }
+        FeedFace { spec: face.resolved; preview: face.preview; bright: face.bright; accent: face.accent }
     }
     Component {
         id: greeting
@@ -548,7 +578,7 @@ Item {
             Ink {
                 anchors { left: parent.left; right: parent.right; top: parent.top; bottom: parent.bottom;
                           leftMargin: 21; rightMargin: 21; topMargin: 31; bottomMargin: 15 }
-                text: face.spec?.text || "Your note"
+                text: face.spec?.text || (face.detail?.id === "quote" ? "Make each day count." : "Your note")
                 wrapMode: Text.Wrap
                 font.pixelSize: 24; font.weight: Font.Medium
                 minimumPixelSize: 14; fontSizeMode: Text.Fit

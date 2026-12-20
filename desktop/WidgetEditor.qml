@@ -30,6 +30,7 @@ Column {
     property int current: 0
     readonly property int selected: Math.max(0,Math.min(current,entries.length - 1))
     readonly property var active: entries[selected] || null
+    readonly property var optionsSpec: WidgetCatalog.resolved(active)
     readonly property bool full: entries.length >= 16
     readonly property bool narrow: width < 490
     readonly property int edge: Theme.barEdge
@@ -62,8 +63,10 @@ Column {
     }
     function addTemplate(spec) {
         if (!spec || !kinds.includes(spec.kind) || full) return false;
-        if (spec.kind === "goodnight") spec = Object.assign({scale:75,x:.5,y:.08,style:2},spec);
-        if (spec.kind === "waveform") spec = Object.assign({x:.52,y:.94,style:2},spec);
+        if (spec.kind.startsWith("eq_") || WidgetCatalog.byKey[spec.kind]?.base === "dial")
+            spec = Object.assign({style:2},spec);
+        if (spec.kind === "goodnight" || spec.kind === "ryoku_clock") spec = Object.assign({scale:75,x:.5,y:.08,style:2},spec);
+        if (spec.kind === "waveform" || spec.kind === "eq_line") spec = Object.assign({x:.52,y:.94,style:2},spec);
         const style = typeof spec.style === "string" ? ["glass","surface","minimal"].indexOf(spec.style) : spec.style;
         const item = {kind:spec.kind, style:style >= 0 ? style : 0,
                       color:spec.color || "", scale:spec.scale || 100, text:spec.text || ""};
@@ -567,11 +570,12 @@ Column {
                     TextField {
                         id: note
                         objectName: "widget-text"
-                        visible: editor.active?.kind === "text"
+                        readonly property bool effect: !!editor.optionsSpec.faceId?.startsWith("easyeffects_preset")
+                        visible: editor.optionsSpec.kind === "text" || effect
                         width: parent.width
                         height: 39
                         maximumLength: 120
-                        placeholderText: "Write a note for your desktop"
+                        placeholderText: effect ? "EasyEffects preset name" : "Write a note for your desktop"
                         text: editor.active?.text || ""
                         color: Theme.text
                         placeholderTextColor: Theme.muted
@@ -599,44 +603,54 @@ Column {
     }
     Component {
         id: captureOptions
-        CaptureOptions { spec: editor.active || ({}) }
+        CaptureOptions { spec: editor.optionsSpec }
     }
     Component {
         id: mediaOptions
-        MediaOptions { spec: editor.active || ({}) }
+        MediaOptions { spec: editor.optionsSpec }
     }
     Component {
         id: photoOptions
-        PhotoOptions {
-            spec: editor.active || ({})
-            onPatch: changes => editor.modify(changes)
+        Column {
+            spacing: 8
+            PhotoOptions {
+                width: parent.width
+                spec: editor.optionsSpec
+                onPatch: changes => editor.modify(changes)
+            }
+            FeedOptions {
+                width: parent.width
+                visible: ["photo_weather_2x1","photo_minimal_temp_2x1"].includes(editor.optionsSpec.faceId)
+                spec: ({kind:"weather",text:editor.active?.city || ""})
+                onPatch: changes => editor.modify({city:changes.text})
+            }
         }
     }
     Component {
         id: systemOptions
         SystemOptions {
-            spec: editor.active || ({})
+            spec: editor.optionsSpec
             onPatch: changes => editor.modify(changes)
         }
     }
     Component {
         id: plannerOptions
         PlannerOptions {
-            spec: editor.active || ({})
+            spec: editor.optionsSpec
             onPatch: changes => editor.modify(changes)
         }
     }
     Component {
         id: decorOptions
         DecorOptions {
-            spec: editor.active || ({})
+            spec: editor.optionsSpec
             onPatch: changes => editor.modify(changes)
         }
     }
     Component {
         id: feedOptions
         FeedOptions {
-            spec: editor.active || ({})
+            spec: editor.optionsSpec
             onPatch: changes => editor.modify(changes)
         }
     }

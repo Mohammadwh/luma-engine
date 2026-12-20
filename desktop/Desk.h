@@ -70,6 +70,7 @@ class Desk : public QObject {
     int recordingState() const { return recordState; }
     quint32 recordingSeconds() const { return recordSeconds; }
     Q_INVOKABLE void stopRecording();
+    Q_INVOKABLE void openCapture() { if (recordState == 0) sendMessage("open-capture"); }
     void activateApplication(const QString &entry, const QString &name, bool hasAction);
     void saveCapture(quint64 stamp);
     int visibleApps() const { return visible; }

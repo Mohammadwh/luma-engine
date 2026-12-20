@@ -96,7 +96,7 @@ class StorePageTest final : public QObject {
         QSignalSpy used(root,SIGNAL(useWidget(QVariant)));
         QTRY_VERIFY(item("store-grid"));
         auto *grid = item("store-grid");
-        QTRY_COMPARE(grid->property("count").toInt(),29);
+        QTRY_COMPARE(grid->property("count").toInt(),42);
         QTRY_VERIFY(item("store-card-ryoku:item1"));
         QVERIFY(!item("store-compatible"));
         QVERIFY(!item("store-card-omarchy:item0"));
@@ -339,7 +339,7 @@ class StorePageTest final : public QObject {
         view.setSource(QUrl::fromLocalFile(QStringLiteral(LUMA_QML_DIR "/StorePage.qml")));
         QCOMPARE(view.status(),QQuickView::Ready);
         auto *root=view.rootObject();
-        QTRY_COMPARE(findItem(root,"store-grid")->property("count").toInt(),28);
+        QTRY_COMPARE(findItem(root,"store-grid")->property("count").toInt(),41);
         QSignalSpy used(root,SIGNAL(useWidget(QVariant)));
         auto *add=findItem(root,"store-get-builtin:clock");
         QVERIFY(add && add->isEnabled());

@@ -39,7 +39,7 @@ test -f "$stage/share/luma/desktop/TaskMenu.qml"
 test -f "$stage/share/luma/desktop/Launcher.qml"
 test -f "$stage/share/luma/desktop/Personalization.qml"
 test -f "$stage/share/luma/desktop/Snip.qml"
-for asset in SettingsHome.qml TerminalLogo.qml BackgroundGallery.qml QuickShellPage.qml QuickPanelEditor.qml CaptureFace.qml CaptureOptions.qml StartLogo.qml StartLogoEditor.qml StorePage.qml WidgetEditor.qml WidgetLayer.qml WidgetFace.qml WidgetCatalog.qml MediaOptions.qml {Feed,System,Planner,Decor,Photo}{Face,Options}.qml LoginEditor.qml LoginFace.qml LoginSync.qml BarHint.qml SmoothWheel.qml ExplorerStyle.qml TaskbarStyles.qml AppsPage.qml GeneralSettings.qml DeviceSettings.qml DisplayPage.qml GlassPane.qml TaskbarPreview.qml \
+for asset in SettingsHome.qml TerminalLogo.qml BackgroundGallery.qml QuickShellPage.qml QuickPanelEditor.qml CaptureFace.qml CaptureOptions.qml StartLogo.qml StartLogoEditor.qml StorePage.qml WidgetEditor.qml WidgetLayer.qml WidgetFace.qml NativeCard.qml Timepiece.qml Equalizer.qml WidgetCatalog.qml MediaOptions.qml {Feed,System,Planner,Decor,Photo}{Face,Options}.qml LoginEditor.qml LoginFace.qml LoginSync.qml BarHint.qml SmoothWheel.qml ExplorerStyle.qml TaskbarStyles.qml AppsPage.qml GeneralSettings.qml DeviceSettings.qml DisplayPage.qml GlassPane.qml TaskbarPreview.qml \
              fonts.conf WallpaperView.qml Preference{Select,Row}.qml PalettePreview.qml ThemePreview.qml QuickPanel.qml QuickLabel.qml QuickButton.qml QuickSlider.qml QuickDetails.qml \
              ProfileManager.qml ShortcutEditor.qml ClipboardPanel.qml EditMenu.qml ShellMenu.qml AppMenu.qml \
              ArchiveDialog.qml OpenWithDialog.qml PortalChooser.qml LumaPicker.qml AccentDialog.qml icons/archive.svg \

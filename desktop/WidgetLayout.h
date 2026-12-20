@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QVariant>
+#include "NativeCatalog.h"
 #include <QDir>
 #include <QStringList>
 #include <algorithm>
@@ -18,12 +19,13 @@ inline QString label(const QVariant &value, int limit) {
 inline QVariantList normalize(const QVariant &value) {
     static const QStringList kinds{"clock", "calendar", "spectrum", "system", "media", "text", "analog",
         "weather","image","converter","battery","events","todo","timer","shape","date",
-        "editorial","uptime","news","japanese","world","user","controls","screen","day","captures","goodnight","waveform"};
+        "editorial","uptime","news","japanese","world","user","controls","screen","day","captures","goodnight","waveform","eq_bars","eq_split","eq_dots","eq_segments","eq_wave","eq_ribbon","eq_curtain","eq_line","eq_frame","eq_radial","eq_orb","eq_spiral","eq_aura"};
     QVariantList clean;
     for (const auto &entry : value.toList()) {
         const auto map = entry.toMap();
-        const auto kind = map.value("kind").toString();
-        if (!kinds.contains(kind)) continue;
+        const auto keyName = map.value("kind").toString();
+        const auto kind = widgetBase(keyName);
+        if (!kinds.contains(keyName) && !nativeFaces().contains(keyName)) continue;
         const auto number = [&](const char *key, double fallback, double low, double high) {
             bool ok;
             const auto val = map.value(key).toDouble(&ok);
@@ -37,9 +39,10 @@ inline QVariantList normalize(const QVariant &value) {
         int limit = 0;
         if (kind=="text" || kind=="editorial" || kind=="japanese") limit = 120;
         if (kind=="world" || kind=="weather" || kind=="news") limit = 100;
-        if (kind=="user") limit = 64;
+        if (kind=="user" || kind=="github") limit = 64;
+        if (keyName.startsWith("ryoku_iiEasyeffectsPreset")) limit = 120;
         const auto text = label(map.value("text"),limit);
-        QVariantMap widget{{"kind",kind}, {"style",int(number("style",0,0,2))},
+        QVariantMap widget{{"kind",keyName}, {"style",int(number("style",0,0,2))},
                            {"x",number("x",.95,0,1)}, {"y",number("y",.06,0,1)},
                            {"scale",int(number("scale",100,65,170))},
                            {"color",color}, {"text",text}};
@@ -50,6 +53,8 @@ inline QVariantList normalize(const QVariant &value) {
         static const QMap<QString,int> variants{{"image",2},{"converter",2},{"shape",5},
             {"date",1},{"editorial",2},{"japanese",2},{"day",1}};
         if (variants.contains(kind)) widget.insert("variant",int(number("variant",0,0,variants[kind])));
+        if (map.contains("city") && (keyName=="ryoku_iiPhotoWeather2x1" || keyName=="ryoku_iiPhotoMinimalTemp2x1"))
+            widget["city"] = label(map.value("city"),100);
         if (kind=="image" || kind=="converter") {
             const auto path = map.value("picture").toString();
             if (path.size() < 4096 && path.startsWith('/') && !path.contains(QChar::Null))
@@ -93,11 +98,12 @@ inline QVariantList portable(const QVariantList &entries) {
     QVariantList result;
     for (const auto &value : entries) {
         auto row = value.toMap();
-        const auto kind = row.value("kind").toString();
+        const auto kind = widgetBase(row.value("kind").toString());
         row.remove("picture");
+        row.remove("city");
         if (kind=="todo") row["tasks"]=QVariantList{};
         if (kind=="events") row["events"]=QVariantList{};
-        if (kind=="weather" || kind=="news" || kind=="user") row["text"]=QString();
+        if (kind=="weather" || kind=="news" || kind=="user" || kind=="github") row["text"]=QString();
         if (kind=="timer") { row["until"]=0; row["seconds"]=row.value("duration"); }
         result << row;
     }

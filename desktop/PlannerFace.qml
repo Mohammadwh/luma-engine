@@ -22,9 +22,10 @@ Item {
     readonly property var openTasks: tasks.filter(t => !t.done)
     readonly property var events: Array.from(spec?.events || [])
         .filter(e => e.at >= Math.floor(now/60000)*60000)
+        .filter(e => face.spec.faceId !== "calendar_upcoming_3days" || e.at < now+3*86400000)
         .sort((a,b) => a.at-b.at)
     readonly property bool agenda: kind === "events"
-    readonly property var rows: agenda ? events.slice(0,2)
+    readonly property var rows: agenda ? events.slice(0,spec.faceId==="calendar_next_event" ? 1:2)
         : openTasks.concat(tasks.filter(t => t.done)).slice(0,3)
     onVisibleChanged: if (visible) now = Date.now()
     onUntilChanged: now = Date.now()
@@ -41,7 +42,7 @@ Item {
     }
     Ink {
         x: 18; y: 13; height: 20
-        text: face.agenda ? "UPCOMING" : face.kind === "todo" ? "TO DO" : "TIMER"
+        text: face.spec?.faceId === "water_reminder" ? "WATER BREAK" : face.agenda ? "UPCOMING" : face.kind === "todo" ? "TO DO" : "TIMER"
         font.pixelSize: 11
         font.weight: Font.DemiBold
         font.letterSpacing: 1.6
@@ -164,7 +165,7 @@ Item {
                 x: 116; y: 104; height: 20
                 color: Theme.muted
                 font.pixelSize: 13
-                text: !face.remaining ? "Complete" : face.until ? "Ends " +
+                text: !face.remaining ? (face.spec.faceId==="water_reminder" ? "Drink water" : "Complete") : face.until ? "Ends " +
                       Qt.formatTime(new Date(face.until),Theme.options.clock12 ? "h:mm AP" : "hh:mm") : "Countdown"
             }
         }

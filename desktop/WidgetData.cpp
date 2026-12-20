@@ -5,6 +5,8 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QFile>
+#include <QStorageInfo>
+#include <QDirIterator>
 #include <QDateTime>
 #include <QTimeZone>
 #include <time.h>
@@ -151,6 +153,15 @@ void WidgetData::readWave() {
     if (points!=next) { points=next; emit waveChanged(); }
 }
 
+int WidgetData::localMailCount() const {
+    const auto inbox = QDir::homePath()+"/Maildir/new";
+    if (!QDir(inbox).isReadable()) return -1;
+    QDirIterator entries(inbox,QDir::Files | QDir::NoSymLinks);
+    int count=0;
+    while (count<1000 && entries.hasNext()) { entries.next(); ++count; }
+    return count;
+}
+
 void WidgetData::sampleSystem() {
     int nextCpu = -1, nextRam = -1;
     QFile stat("/proc/stat");
@@ -181,7 +192,28 @@ void WidgetData::sampleSystem() {
             }
         }
     }
-    if (cpuPercent == nextCpu && memoryPercent == nextRam) return;
+    QStorageInfo disk(QDir::homePath());
+    const int used = disk.isReady() && disk.bytesTotal()>0 ?
+        std::clamp(qRound(100.*(1.-double(disk.bytesAvailable())/disk.bytesTotal())),0,100) : -1;
+    int hottest = -1;
+    QDir sensors("/sys/class/hwmon");
+    for (const auto &folder : sensors.entryList({"hwmon*"}, QDir::Dirs)) {
+        QDir sensor(sensors.filePath(folder));
+        QFile name(sensor.filePath("name"));
+        if (!name.open(QIODevice::ReadOnly)) continue;
+        const auto chip = name.readLine().trimmed();
+        if (chip!="coretemp" && chip!="k10temp" && chip!="zenpower" && chip!="cpu_thermal") continue;
+        for (const auto &file : sensor.entryList({"temp*_input"}, QDir::Files)) {
+            QFile input(sensor.filePath(file));
+            if (!input.open(QIODevice::ReadOnly)) continue;
+            bool ok;
+            const auto temp = input.readLine().trimmed().toInt(&ok);
+            if (ok && temp>0 && temp<150000) hottest=qMax(hottest,qRound(temp/1000.));
+        }
+    }
+    if (cpuPercent == nextCpu && memoryPercent == nextRam && used==diskPercent && hottest==degrees) return;
+    diskPercent = used;
+    degrees = hottest;
     cpuPercent = nextCpu;
     memoryPercent = nextRam;
     emit systemChanged();

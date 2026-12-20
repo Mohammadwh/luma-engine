@@ -12,6 +12,9 @@
 // are idle until a corresponding widget is actually on the desktop.
 class WidgetData final : public QObject {
     Q_OBJECT
+    Q_PROPERTY(int storage MEMBER diskPercent NOTIFY systemChanged)
+    Q_PROPERTY(int temperature MEMBER degrees NOTIFY systemChanged)
+    Q_INVOKABLE int localMailCount() const;
     Q_PROPERTY(int cpu READ cpu NOTIFY systemChanged)
     Q_PROPERTY(int memory READ memory NOTIFY systemChanged)
     Q_PROPERTY(QVariantList waveform READ waveform NOTIFY waveChanged)
@@ -80,6 +83,7 @@ class WidgetData final : public QObject {
     QString playerOwner;
     QStringList actions;
     int systemUsers = 0, audioUsers = 0, mediaUsers = 0;
+    int diskPercent = -1, degrees = -1;
     int cpuPercent = -1, memoryPercent = -1;
     quint64 previousTotal = 0, previousIdle = 0, mediaPoll = 0;
     QTimer systemTimer, mediaTimer, retry;

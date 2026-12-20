@@ -54,9 +54,29 @@ class WidgetLayoutTest final : public QObject {
         QCOMPARE(LumaWidgets::normalize(clean),clean);
     }
 
+    void nativeProfiles() {
+        for (auto it=nativeFaces().cbegin(); it!=nativeFaces().cend(); ++it) {
+            const QVariantMap spec{{"kind",it.key()},{"picture","/private/photo.png"},
+                {"city","Test City"},{"text","private"},{"source","file:///tmp/other.qml"}};
+            auto saved=LumaWidgets::normalize(QVariantList{spec});
+            QCOMPARE(saved.size(),1);
+            QCOMPARE(LumaWidgets::normalize(saved),saved);
+            const auto shared=LumaWidgets::portable(saved);
+            QCOMPARE(shared.size(),1);
+            auto clean=shared.first().toMap();
+            QCOMPARE(clean["kind"].toString(),it.key());
+            QVERIFY(!clean.contains("source") && !clean.contains("picture") && !clean.contains("city"));
+            if (widgetBase(it.key())=="github") QVERIFY(clean["text"].toString().isEmpty());
+        }
+    }
+
     void gallery() {
         QQmlEngine engine;
         WidgetStore service;
+        QVariantList hosted;
+        for (const auto &face : nativeFaces()) hosted << face;
+        QCOMPARE(hosted.size(),131);
+        engine.rootContext()->setContextProperty("lumaFaces",hosted);
         engine.rootContext()->setContextProperty("lumaAppearance",&service);
         QQuickView view(&engine,nullptr);
         view.setResizeMode(QQuickView::SizeRootObjectToView);
@@ -73,7 +93,7 @@ class WidgetLayoutTest final : public QObject {
             QVERIFY(QMetaObject::invokeMethod(item(name),"clicked"));
         };
         const auto kinds = QStringLiteral("clock calendar spectrum system media text analog weather image converter "
-            "battery events todo timer shape date editorial uptime news japanese world user controls screen day captures goodnight waveform").split(' ');
+            "battery events todo timer shape date editorial uptime news japanese world user controls screen day captures goodnight waveform eq_line eq_radial eq_dots eq_wave eq_ribbon eq_curtain eq_segments eq_bars eq_split eq_aura eq_orb eq_spiral eq_frame").split(' ') + nativeFaces().keys();
         auto *gallery = item("widget-gallery");
         QVERIFY(gallery);
         QVERIFY(root->property("split").toBool());

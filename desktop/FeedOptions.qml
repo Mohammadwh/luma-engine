@@ -9,9 +9,10 @@ Column {
     signal patch(var patch)
     spacing: 7
     readonly property var feeds: typeof widgetFeeds !== "undefined" ? widgetFeeds : null
+    readonly property bool github: spec?.kind === "github"
     readonly property bool weather: spec?.kind === "weather"
     readonly property string saved: spec?.text || ""
-    readonly property string candidate: weather ? city.text.trim().replace(/\s+/g," ") : channel.currentText
+    readonly property string candidate: weather || github ? city.text.trim().replace(/\s+/g," ") : channel.currentText
     readonly property bool approved: {
         if (!feeds || !saved) return false;
         const revision = feeds.revision;
@@ -33,13 +34,13 @@ Column {
         TextField {
             id: city
             objectName: "widget-weather-city"
-            visible: panel.weather
+            visible: panel.weather || panel.github
             Layout.fillWidth: true
             Layout.minimumWidth: 40
             Layout.preferredHeight: 36
             maximumLength: 100
-            placeholderText: "Enter a city"
-            Accessible.name: "City for weather"
+            placeholderText: panel.github ? "GitHub username" : "Enter a city"
+            Accessible.name: placeholderText
             text: panel.saved
             selectByMouse: true
             color: Theme.text
@@ -57,7 +58,7 @@ Column {
         PreferenceSelect {
             id: channel
             objectName: "widget-news-channel"
-            visible: !panel.weather
+            visible: !panel.weather && !panel.github
             Accessible.name: "News source"
             Layout.fillWidth: true
             Layout.minimumWidth: 40
@@ -68,7 +69,7 @@ Column {
             objectName: "widget-feed-permission"
             readonly property bool revoke: panel.approved && panel.candidate === panel.saved
             text: revoke ? "Disable" : "Enable"
-            enabled: !!panel.feeds && panel.candidate.length >= 2
+            enabled: !!panel.feeds && panel.candidate.length >= (panel.github ? 1 : 2)
             primary: !revoke
             framed: true
             onClicked: {
@@ -88,6 +89,7 @@ Column {
         color: Theme.muted
         font.pixelSize: Theme.px(12)
         text: panel.problem || (!panel.feeds ? "Online feeds are unavailable."
+            : panel.github ? "Enable to fetch the latest 50 public GitHub events for this username every 20 minutes."
             : panel.weather ? "Enable to send this city to Open-Meteo for weather updates. Your device location stays private."
                             : "Enable to fetch headlines from this source every 20 minutes.")
     }

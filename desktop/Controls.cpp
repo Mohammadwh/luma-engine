@@ -19,6 +19,9 @@ QString executable(const QString &name) { return QStandardPaths::findExecutable(
 
 // Only expose explicit desktop utilities. No caller-provided program, arguments or shell string.
 QStringList command(const QString &tool) {
+    if (tool == "effects-toggle") return {"easyeffects","--bypass-toggle"};
+    if (tool == "effects") return {"easyeffects"};
+    if (tool == "inbox") return {"xdg-open","mailto:"};
     if (tool == "network") {
         if (!executable("nmtui-connect").isEmpty() && !executable("kitty").isEmpty())
             return {"kitty", "-e", "nmtui-connect"};
@@ -175,10 +178,31 @@ void Controls::apply(const QString &program, const QStringList &args) {
     emit changed();
 }
 
+void Controls::loadEffect(const QString &preset) {
+    if (m_private || preset.isEmpty() || preset.size()>120 || preset.contains('/') || preset.contains(QChar::Null)) return;
+    if (!hasTool("effects")) { notify("Install EasyEffects first."); return; }
+    apply("easyeffects",{"--load-preset="+preset});
+}
+
+void Controls::readScheme() {
+    if (m_private || executable("gsettings").isEmpty()) return;
+    request("app-scheme","gsettings",{"get","org.gnome.desktop.interface","color-scheme"},
+        [this](bool ok,const QString &value) {
+            m_scheme = ok ? value.trimmed().remove(QChar(39)) : QString();
+            emit changed();
+        });
+}
+
 void Controls::toggle(const QString &control) {
     if (m_private)
         return;
-    if (control == "wifi")
+    if (control == "app-scheme" && !m_scheme.isEmpty()) {
+        request("action","gsettings",{"set","org.gnome.desktop.interface","color-scheme",
+            m_scheme=="prefer-dark" ? "default" : "prefer-dark"},[this](bool ok,const QString &) {
+                if (!ok) notify("Cannot change application colors.");
+                readScheme();
+            });
+    } else if (control == "wifi")
         m_wireless->toggle();
     else if (control == "bluetooth")
         m_blue->toggle();

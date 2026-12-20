@@ -61,7 +61,8 @@ QtObject {
     readonly property bool taskbarLeft: options.taskbarLeft ?? false
     readonly property bool showSearch: options.showSearch ?? true
     readonly property url defaultWallpaper: Qt.resolvedUrl("wallpaper.png")
-    readonly property url wallpaperUrl: options.wallpaper ? store.wallpaperUrl : defaultWallpaper
+    readonly property bool videoBackground: /\.(mp4|m4v|mov|webm|mkv)$/i.test(options.wallpaper || "")
+    readonly property url wallpaperUrl: options.wallpaper && !videoBackground ? store.wallpaperUrl : defaultWallpaper
     readonly property real wallpaperDim: (options.dim ?? 0) / 100
 
     readonly property string shortcutKeys: options.shortcutKeys ?? "EIDRAMVNBQ------"

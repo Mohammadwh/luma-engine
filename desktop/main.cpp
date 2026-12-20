@@ -11,6 +11,7 @@
 #include "StoreBridge.h"
 #include "LoginSettings.h"
 #include "WidgetData.h"
+#include "NativeCatalog.h"
 #include "WidgetFeeds.h"
 #include "WidgetImages.h"
 #include "DesktopItems.h"
@@ -216,6 +217,7 @@ int main(int argc, char **argv) {
         images = std::make_unique<WidgetImages>();
         context->setContextProperty("widgetFeeds", feeds.get());
         context->setContextProperty("widgetImages", images.get());
+        context->setContextProperty("lumaFaces",nativeCatalog());
         widgets = std::make_unique<WidgetData>();
         context->setContextProperty("widgetData", widgets.get());
     }
