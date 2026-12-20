@@ -1,5 +1,6 @@
 #pragma once
 #include <QObject>
+#include <QVariantMap>
 #include <QPoint>
 #include <QTimer>
 #include "AppCatalog.h"
@@ -23,6 +24,7 @@ class Desk : public QObject {
     Q_PROPERTY(int battery READ battery NOTIFY batteryChanged)
     Q_PROPERTY(int recordingState READ recordingState NOTIFY recordingChanged)
     Q_PROPERTY(quint32 recordingSeconds READ recordingSeconds NOTIFY recordingChanged)
+    Q_PROPERTY(QStringList inputLayouts READ inputLayouts NOTIFY layoutChanged)
     Q_PROPERTY(int layoutIndex READ layoutIndex NOTIFY layoutChanged)
     Q_PROPERTY(QString popup READ popup NOTIFY popupChanged)
     Q_PROPERTY(bool powerBusy READ powerBusy NOTIFY powerChanged)
@@ -80,6 +82,9 @@ class Desk : public QObject {
     Q_INVOKABLE void toggle(const QString &which);
     Q_INVOKABLE void powerAction(const QString &action);
     int layoutIndex() const { return group; }
+    QStringList inputLayouts() const { return layouts; }
+    Q_INVOKABLE QVariantMap layoutCatalog() const;
+    Q_INVOKABLE bool saveLayouts(const QStringList &codes);
     Q_INVOKABLE void switchLayout();
     Q_INVOKABLE void switchWorkspace(int n);
 
@@ -107,6 +112,8 @@ class Desk : public QObject {
     bool overPin = false, overPreview = false;
     int recordState = 0; // 0 idle, 1 recording, 2 saving
     quint32 recordSeconds = 0;
+    QStringList layouts{"us", "ir"};
+    QByteArray requestedLayouts, pendingLayouts;
     int channel = -1, number = 1, charge = -1, visible = 0, group = 0;
     QByteArray address, inputPacket, pendingInput, currentEffects, pendingEffects;
     QStringList covered;

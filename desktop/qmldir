@@ -13,6 +13,7 @@ PowerPanel 1.0 PowerPanel.qml
 Files 1.0 Files.qml
 Photos 1.0 Photos.qml
 Settings 1.0 Settings.qml
+Languages 1.0 Languages.qml
 CalendarPanel 1.0 CalendarPanel.qml
 TaskMenu 1.0 TaskMenu.qml
 Personalization 1.0 Personalization.qml

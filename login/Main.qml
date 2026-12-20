@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtCore as Core
 
 LoginFace {
     id: screen
@@ -9,6 +10,11 @@ LoginFace {
     // Paths are restricted to one fixed image and one JSON file per UID.
     readonly property string ownerId: config.stringValue("SyncUid")
     readonly property url ownerPath: "file:///var/lib/luma-login/" + ownerId + "/"
+    readonly property bool validOwner: /^[1-9][0-9]{3,8}$/.test(ownerId)
+    // Read a single data field. Qt disables local XMLHttpRequest by default.
+    readonly property Core.Settings profile: Core.Settings {
+        location: screen.validOwner ? screen.ownerPath + "appearance.ini" : Qt.resolvedUrl("theme.conf")
+    }
     property var prefs: ({})
     function colour(key, fallback) {
         const val = prefs[key] ?? config.stringValue(key);
@@ -22,17 +28,13 @@ LoginFace {
         return Number.isInteger(n) && n >= 0 && n <= max ? n : 0;
     }
     Component.onCompleted: {
-        if (!/^[1-9][0-9]{3,8}$/.test(ownerId)) return;
-        const req = new XMLHttpRequest();
-        req.onreadystatechange = function() {
-            if (req.readyState !== XMLHttpRequest.DONE || !req.responseText || req.responseText.length > 8192) return;
-            try {
-                const data = JSON.parse(req.responseText);
-                if (data && typeof data === "object" && !Array.isArray(data)) screen.prefs = data;
-            } catch (_) { /* Use the installed theme defaults. */ }
-        };
-        req.open("GET", ownerPath + "appearance.json", true);
-        req.send();
+        if (!validOwner) return;
+        const raw = profile.value("Appearance", "");
+        if (typeof raw !== "string" || !raw.length || raw.length > 8192) return;
+        try {
+            const data = JSON.parse(decodeURIComponent(raw));
+            if (data && typeof data === "object" && !Array.isArray(data)) prefs = data;
+        } catch (_) { /* Keep installed defaults for malformed or incomplete data. */ }
     }
     accent: colour("Accent", "#733ed0")
     ink: colour("Text", "#f4f2ff")

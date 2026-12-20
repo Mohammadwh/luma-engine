@@ -352,6 +352,29 @@ impl Session {
                 b"files" => state.open_luma("files"),
                 b"settings" => state.open_luma("settings"),
                 b"photos" => state.open_luma("photos"),
+                [b'Y', data @ ..] if is_shell => {
+                    let Ok(layout) = std::str::from_utf8(data) else { continue };
+                    let mut codes = Vec::new();
+                    let valid = layout.split(',').all(|code| {
+                        if codes.len() >= 4 || codes.contains(&code) || code.is_empty()
+                            || code.len() > 20 || !code.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-') {
+                            return false;
+                        }
+                        codes.push(code);
+                        true
+                    });
+                    if let Some(keyboard) = state.seat.get_keyboard() {
+                        let config = smithay::input::keyboard::XkbConfig {
+                            layout,
+                            ..crate::state::keyboard_config()
+                        };
+                        if valid && keyboard.set_xkb_config(state, config).is_ok() {
+                            let _ = self.ctl.send_to(&packet[..len], shell);
+                        } else {
+                            let _ = self.ctl.send_to(b"y", shell);
+                        }
+                    }
+                }
                 b"layout" => {
                     if let Some(keyboard) = state.seat.get_keyboard() {
                         keyboard.with_xkb_state(state, |mut xkb| xkb.cycle_next_layout());

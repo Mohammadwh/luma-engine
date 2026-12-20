@@ -28,6 +28,9 @@ QByteArray config(const QString &key) {
     QFile f(key);
     return f.open(QIODevice::ReadOnly) ? f.read(1024) : QByteArray();
 }
+QByteArray profileBytes(const QByteArray &json) {
+    return QByteArrayLiteral("[General]\nAppearance=") + json.toPercentEncoding() + '\n';
+}
 bool sharedPhoto() {
     return QFileInfo(path("background.jpg")).size() > 0;
 }
@@ -42,11 +45,17 @@ bool LoginSettings::available() const {
 }
 
 bool LoginSettings::active() const {
+    QFile local("/etc/sddm.conf");
+    static const QRegularExpression current("(?im)^\\s*Current\\s*=\\s*([^\\r\\n]*)");
+    if (local.open(QIODevice::ReadOnly)) {
+        const auto match = current.match(QString::fromUtf8(local.readAll()));
+        if (match.hasMatch() && match.captured(1).trimmed() != "luma-eclipse") return false;
+    }
     return config(selection) == marker + "[Theme]\nCurrent=luma-eclipse\n";
 }
 
 bool LoginSettings::owner() const {
-    return !qEnvironmentVariableIsSet("LUMA_PRIVATE_PREVIEW") && active() && config(theme + "theme.conf.user") ==
+    return !qEnvironmentVariableIsSet("LUMA_PRIVATE_PREVIEW") && active() && QFileInfo(path("appearance.ini")).isFile() && config(theme + "theme.conf.user") ==
         marker + "[General]\nSyncUid=" + QByteArray::number(getuid()) + "\n";
 }
 
@@ -132,7 +141,7 @@ void LoginSettings::sync(const QVariantMap &settings) {
     if (working || !owner()) return;
     const auto data = encoded(settings,sharedPhoto());
     if (data == sent) return;
-    if (!writeFile(path("appearance.json"),data)) {
+    if (!writeFile(path("appearance.ini"),profileBytes(data))) {
         if (feedback != "Could not sync the sign-in screen.")
             done("Could not sync the sign-in screen.");
         return;
@@ -164,7 +173,7 @@ void LoginSettings::save(const QByteArray &image) {
     sent.clear();
     const auto data = encoded(pending,!image.isEmpty());
     if (!owner() || !writeFile(path("background.jpg"),image) ||
-        !writeFile(path("appearance.json"),data))
+        !writeFile(path("appearance.ini"),profileBytes(data)))
         return done("Could not update the sign-in screen. Apply again.");
     sent = data;
     done("Saved for the next sign-in.");
@@ -187,10 +196,12 @@ void LoginSettings::runHelper(bool enable, const QByteArray &image) {
     });
     connect(proc,&QProcess::finished,this,[this,enable,proc,image](int rc,QProcess::ExitStatus status) {
         proc->deleteLater();
-        if (status != QProcess::NormalExit || rc)
-            return done(rc == 126 ? "Authorization cancelled." : rc == 127 ?
-                "Administrator authorization is required." :
-                "Could not update SDDM. Check your installed theme and local overrides.");
+        if (status != QProcess::NormalExit || rc) {
+            if (rc == 126) return done("Authorization cancelled.");
+            if (rc == 127) return done("Administrator authorization is required.");
+            const auto detail = QString::fromUtf8(proc->readAllStandardError()).trimmed().right(300);
+            return done(detail.isEmpty() ? QStringLiteral("Could not update SDDM.") : detail);
+        }
         if (enable) save(image);
         else {
             sent.clear();

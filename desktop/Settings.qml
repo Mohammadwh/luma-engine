@@ -44,6 +44,7 @@ DesktopWindow {
             ["Sound","volume-2","audio volume microphone speaker output input صدا"],
             ["Notifications","bell","banners focus do not disturb اعلان"],
             ["Privacy","lock","clipboard history حریم خصوصی"],
+            ["Languages","globe","keyboard layout input Persian English زبان کیبورد فارسی"],
             ["Terminal","terminal","fastfetch logo kitty image emblem لوگو ترمینال"]
         ]
         readonly property var groups: Theme.store?.categories || []
@@ -564,6 +565,12 @@ DesktopWindow {
                             }
                         }
                     }
+                }
+                Loader {
+                    width: parent.width
+                    active: content.sectionName === "Languages"
+                    visible: active
+                    source: active ? "Languages.qml" : ""
                 }
                 Loader {
                     id: general

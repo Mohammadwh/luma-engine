@@ -11,13 +11,23 @@ Start with a working Arch Linux x86_64 installation, an internet connection, gra
 The installer updates the system and may enable SDDM, Bluetooth and NetworkManager.
 
 ```bash
+# For a first installation from GitHub
 sudo pacman -Syu --needed git
 git clone https://github.com/Mohammadwh/luma-engine.git
 cd luma-engine
-./scripts/install-arch.sh
+# For a local archive or repeat installation, run this from the project directory
+bash scripts/install-arch.sh
 ```
 
 Reboot and select **Luma (Eclipse 0.10.3)** on the sign-in screen.
+
+The build log is in build-session/install-*.log. Use LUMA_JOBS=1 on low-memory machines. Repeat installation backs up the matching session under /usr/local/lib/.luma-backup.*. Custom greeter files and other display managers are preserved. Use a working graphics driver with DRM/KMS and enable 3D acceleration in a VM.
+
+## Test after reboot
+
+- Open Settings → Languages, add German, change the order and apply. Try Alt+Shift, Super+Space and the taskbar indicator. Remove a layout and sign in again to check persistence.
+- Open Settings → Personalization → Login, choose a style and local image and apply once after upgrading. Authorize the change. Sign out to verify the SDDM greeter. This applies to all accounts and is separate from locking a running desktop.
+- For startup problems, inspect journalctl -b -u sddm and ~/.local/share/sddm/wayland-session.log.
 
 ## Screenshots
 

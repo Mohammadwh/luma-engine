@@ -1,4 +1,10 @@
 #include "Desk.h"
+#include <QFileSystemWatcher>
+#include <QSaveFile>
+#include <QFile>
+#include <QFileInfo>
+#include <QVariantMap>
+#include <QRegularExpression>
 #include "Tray.h"
 #include <QSocketNotifier>
 #include <QDir>
@@ -22,7 +28,55 @@ namespace {
 QString taskbarSettings() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/luma/taskbar.ini";
 }
+QString layoutFile() {
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/luma/layouts";
+}
+bool validLayouts(const QStringList &codes, const QVariantMap &catalog) {
+    if (codes.isEmpty() || codes.size() > 4) return false;
+    auto distinct = codes;
+    if (distinct.removeDuplicates()) return false;
+    return std::all_of(codes.cbegin(), codes.cend(), [&](const QString &code){ return catalog.contains(code); });
+}
+QStringList readLayouts(const QVariantMap &catalog) {
+    QFile file(layoutFile());
+    if (file.open(QIODevice::ReadOnly) && file.size() <= 128) {
+        const auto codes = QString::fromLatin1(file.read(129)).trimmed().split(',');
+        if (validLayouts(codes, catalog)) return codes;
+    }
+    return {"us", "ir"};
+}
 } // namespace
+
+QVariantMap Desk::layoutCatalog() const {
+    static const QVariantMap catalog = [] {
+        QVariantMap result{{"us","English (US)"},{"ir","Persian"}};
+        QFile rules("/usr/share/X11/xkb/rules/evdev.lst");
+        if (!rules.exists()) rules.setFileName("/usr/share/xkeyboard-config-2/rules/evdev.lst");
+        if (!rules.open(QIODevice::ReadOnly)) return result;
+        const QRegularExpression entry(R"(^([a-zA-Z0-9_-]{1,20})\s+(.+)$)");
+        bool active = false;
+        while (!rules.atEnd()) {
+            const auto line = QString::fromUtf8(rules.readLine()).trimmed();
+            if (line.startsWith('!')) active = line.simplified() == "! layout";
+            else if (active) {
+                const auto m = entry.match(line);
+                if (m.hasMatch()) result.insert(m.captured(1), m.captured(2));
+            }
+        }
+        return result;
+    }();
+    return catalog;
+}
+
+bool Desk::saveLayouts(const QStringList &codes) {
+    if (!validLayouts(codes, layoutCatalog()) || !QDir().mkpath(QFileInfo(layoutFile()).absolutePath())) return false;
+    QSaveFile out(layoutFile());
+    const auto bytes = codes.join(',').toLatin1() + '\n';
+    if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit()) return false;
+    layouts = codes;
+    emit layoutChanged();
+    return true;
+}
 
 Desk::Desk(bool shell) {
     auto server = qgetenv("LUMA_CONTROL");
@@ -47,8 +101,11 @@ Desk::Desk(bool shell) {
             channel = -1;
         }
     }
-    if (!shell)
+    if (!shell) {
+        if (QCoreApplication::arguments().contains("--settings"))
+            layouts = readLayouts(layoutCatalog());
         return;
+    }
     previewLeave.setInterval(310);
     previewLeave.setSingleShot(true);
     connect(&previewLeave, &QTimer::timeout, this, [this] {
@@ -64,11 +121,36 @@ Desk::Desk(bool shell) {
     separate.removeDuplicates();
     readTasks(QByteArrayLiteral("T"));
     if (channel >= 0 && !address.isEmpty()) {
+        const auto folder = QFileInfo(layoutFile()).absolutePath();
+        QDir().mkpath(folder);
+        auto *watch = new QFileSystemWatcher(this);
+        watch->addPath(folder);
+        auto reload = [this] {
+            const auto codes = readLayouts(layoutCatalog()).join(',').toLatin1();
+            if (codes == requestedLayouts) return;
+            requestedLayouts = codes;
+            pendingLayouts = "Y" + codes;
+            sendInputPreferences();
+        };
+        connect(watch, &QFileSystemWatcher::directoryChanged, this, reload);
+        reload();
         auto *notifier = new QSocketNotifier(channel, QSocketNotifier::Read, this);
         connect(notifier, &QSocketNotifier::activated, this, [this] {
             char msg[98304]; // A 240 x 135 RGB screenshot preview fits in one datagram.
             ssize_t count;
             while ((count = ::recv(channel, msg, sizeof(msg), 0)) > 0) {
+                if (msg[0] == 'Y' && count > 1) {
+                    const auto codes = QString::fromLatin1(msg + 1, count - 1).split(',');
+                    if (validLayouts(codes, layoutCatalog())) {
+                        layouts = codes;
+                        emit layoutChanged();
+                    }
+                    continue;
+                }
+                if (count == 1 && msg[0] == 'y') {
+                    emit launchNotice("Could not load keyboard layouts. Check xkeyboard-config.");
+                    continue;
+                }
                 if (count == 5 && msg[0] == 'n') {
                     if (qFromBigEndian<quint32>(msg + 1) == noticeTicket && !pendingTargets.isEmpty())
                         activateTrayItem();
@@ -206,6 +288,7 @@ void Desk::setInputPreferences(const QVariantMap &options) {
     sendInputPreferences();
 }
 void Desk::sendInputPreferences() {
+    if (!pendingLayouts.isEmpty() && sendMessage(pendingLayouts)) pendingLayouts.clear();
     if (!pendingEffects.isEmpty() && sendMessage(pendingEffects)) {
         currentEffects = pendingEffects;
         pendingEffects.clear();

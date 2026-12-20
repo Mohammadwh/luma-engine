@@ -149,6 +149,7 @@ class ShellTest : public QObject {
                 function toggleTaskPin(id) { pinChanged = id }
                 property int battery: 77
                 property int layoutIndex: 0
+                property var inputLayouts: ["us", "ir"]
                 property string popup: ""
                 property string launched: ""
                 property bool wired: false
@@ -180,6 +181,9 @@ class ShellTest : public QObject {
         auto *language = findItem(bar.contentItem(), "bar-layout");
         QVERIFY(language);
         QCOMPARE(language->property("text").toString(), QStringLiteral("English"));
+        service->setProperty("inputLayouts", QStringList{"de","ir"});
+        QCOMPARE(language->property("text").toString(), QStringLiteral("DE"));
+        service->setProperty("inputLayouts", QStringList{"us","ir"});
         QVERIFY(click(&bar, "bar-layout"));
         QCOMPARE(service->property("layoutIndex").toInt(), 1);
         QCOMPARE(language->property("text").toString(), QStringLiteral("فارسی"));

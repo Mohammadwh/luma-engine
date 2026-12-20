@@ -20,7 +20,7 @@ OVERRIDE = Path("/etc/sddm.conf")
 MARK = "# Managed by Luma login\n"
 SELECT = MARK + "[Theme]\nCurrent=luma-eclipse\n"
 OPTIONS = MARK + "[General]\nSyncUid="
-NAMES = ("appearance.json", "background.jpg")
+NAMES = ("appearance.ini", "background.jpg")
 
 
 def protected(path, directory=False):
@@ -61,6 +61,9 @@ def forget(uid):
     protected(folder, True)
     for name in NAMES:
         (folder / name).unlink(missing_ok=True)
+    legacy = folder / "appearance.json"
+    if os.path.lexists(legacy) and legacy.lstat().st_uid == uid and stat.S_ISREG(legacy.lstat().st_mode):
+        legacy.unlink()
     if not any(folder.iterdir()):
         folder.rmdir()
 
@@ -94,7 +97,7 @@ def change(action):
         protected(THEME / name)
     if OVERRIDE.is_file():
         protected(OVERRIDE)
-        if re.search(r"(?im)^\s*Current\s*=", OVERRIDE.read_text()):
+        if any(v.strip() != "luma-eclipse" for v in re.findall(r"(?im)^\s*Current\s*=([^\r\n]*)", OVERRIDE.read_text())):
             raise ValueError("An explicit theme in /etc/sddm.conf has priority.")
     DROP.parent.mkdir(mode=0o755, exist_ok=True)
     protected(DROP.parent, True)
@@ -107,7 +110,7 @@ def change(action):
             mode = path.lstat()
             if old != uid or not stat.S_ISREG(mode.st_mode) or mode.st_uid != uid:
                 raise ValueError("Refusing to replace an unmanaged file.")
-    for name, value in zip(NAMES, ("{}\n", "")):
+    for name, value in zip(NAMES, ("[General]\nAppearance=%7B%7D\n", "")):
         publish(folder / name, value, uid)
     publish(config, OPTIONS + str(uid) + "\n")
     publish(DROP, SELECT)

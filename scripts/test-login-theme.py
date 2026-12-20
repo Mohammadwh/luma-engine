@@ -44,7 +44,7 @@ class LoginThemeTest(unittest.TestCase):
         self.invoke("activate")
         self.assertIn("SyncUid=1000", self.profile.read_text())
         self.assertIn("Current=luma-eclipse", self.drop.read_text())
-        self.assertEqual((self.slots / "appearance.json").read_text().strip(), "{}")
+        self.assertEqual((self.slots / "appearance.ini").read_text().strip(), "[General]\nAppearance=%7B%7D")
         self.assertEqual((self.slots / "background.jpg").stat().st_size,0)
         self.invoke("restore")
         self.assertFalse(self.drop.exists())
@@ -64,6 +64,16 @@ class LoginThemeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.invoke("restore")
         self.assertEqual(self.drop.read_text(),"custom")
+
+    def test_upgrade(self):
+        self.profile.write_text("# Managed by Luma login\n[General]\nSyncUid=1000\n")
+        self.slots.mkdir()
+        (self.slots / "appearance.json").write_text("{}")
+        (self.slots / "background.jpg").touch()
+        self.invoke("activate")
+        self.assertTrue((self.slots / "appearance.ini").is_file())
+        self.invoke("restore")
+        self.assertFalse(self.slots.exists())
 
     def test_reject_links(self):
         self.slots.mkdir()

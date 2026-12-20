@@ -11,10 +11,17 @@ if [[ $EUID != 0 ]]; then
     echo "Install as an administrator with sudo scripts/install-session.sh '$stage'" >&2
     exit 1
 fi
+upgrade=false
 if [[ -e "$dest" || -L "$dest" || -e "$entry" || -L "$entry" ]]; then
-    echo 'An existing Luma installation was found. No files have been changed.' >&2
-    exit 1
+    if [[ ${2:-} != --upgrade || ! -d "$dest" || -L "$dest" || -L "$entry" ||
+          ! -x "$dest/bin/luma-compositor" || ! -f "$entry" ]] ||
+        ! cmp -s "$entry" "$root/desktop/luma.desktop"; then
+        echo 'Existing installation is incomplete, customized or upgrade was not requested.' >&2
+        exit 1
+    fi
+    upgrade=true
 fi
+test -s "$stage/share/luma/desktop/Languages.qml"
 test -x "$stage/bin/luma-desktop"
 test -x "$stage/bin/luma-file-chooser"
 test -f "$stage/share/xdg-desktop-portal/portals/luma.portal"
@@ -40,6 +47,7 @@ greeter=/usr/share/sddm/themes/luma-eclipse
 # A previous version can share exactly the same SDDM files. Never overwrite
 # a modified greeter or its user settings during a desktop upgrade.
 install_greeter=true
+refresh_main=false
 if [[ -e "$greeter" || -L "$greeter" ]]; then
     [[ -d "$greeter" && ! -L "$greeter" ]]
     install_greeter=false
@@ -47,6 +55,12 @@ fi
 for part in Main.qml LoginFace.qml metadata.desktop theme.conf wallpaper.png; do
     test -f "$stage/share/luma/login/$part"
     if ! "$install_greeter"; then
+        # Replace only the exact stock entry point from the previous build.
+        if [[ "$part" == Main.qml && ${2:-} == --upgrade && ! -L "$greeter/$part" && -f "$greeter/$part" ]] &&
+            [[ $(sha256sum "$greeter/$part" | cut -d' ' -f1) == e9f7d803d3022c2a65c8785cf1848f91a17f76986c15faa67ef2bdb67fdd4eca ]]; then
+            refresh_main=true
+            continue
+        fi
         [[ ! -L "$greeter/$part" && -f "$greeter/$part" ]] && cmp -s "$stage/share/luma/login/$part" "$greeter/$part" || {
             echo "Existing login theme differs at $greeter/$part. No change made." >&2
             exit 1
@@ -84,16 +98,38 @@ if [[ -f "$stage/lib/libLayerShellQtInterface.so.6" ]]; then
 fi
 install -Dm644 "$root/compositor/LICENSE.smithay" "$pending/share/licenses/Luma/Smithay.txt"
 install -Dm644 "$root/desktop/luma.desktop" "$pending/share/luma/luma.desktop"
-"$root/scripts/install-gtk-layout.sh"
+bash "$root/scripts/install-gtk-layout.sh"
 chmod 755 "$pending"
+backup=$(mktemp -d /usr/local/lib/.luma-backup.XXXXXX)
+rollback() {
+    local rc=$?
+    trap - EXIT
+    if [[ -d "$backup/session" ]]; then
+        if [[ -d "$dest" ]]; then mv -T "$dest" "$backup/failed"; fi
+        mv -T "$backup/session" "$dest"
+    elif ! "$upgrade" && [[ ! -d "$pending" ]]; then
+        rm -f -- "$entry"
+        mv -T "$dest" "$backup/failed"
+    fi
+    if [[ -f "$backup/Main.qml" ]]; then install -m644 "$backup/Main.qml" "$greeter/Main.qml"; fi
+    rm -rf -- "$pending"
+    echo "Installation interrupted. Check $backup" >&2
+    exit "$rc"
+}
+trap rollback EXIT
+if "$upgrade"; then mv -T "$dest" "$backup/session"; fi
 mv -T "$pending" "$dest"
-trap - EXIT
-install -m644 "$dest/share/luma/luma.desktop" "$entry"
-# Installing makes the SDDM theme available. Activation and restoration
-# are separate authenticated actions in Settings.
+if ! "$upgrade"; then install -m644 "$dest/share/luma/luma.desktop" "$entry"; fi
 if "$install_greeter"; then
     install -d -m755 "$greeter"
     install -m644 "$stage"/share/luma/login/{Main.qml,LoginFace.qml,metadata.desktop,theme.conf,wallpaper.png} "$greeter/"
+elif "$refresh_main"; then
+    cp "$greeter/Main.qml" "$backup/Main.qml"
+    temp=$(mktemp "$greeter/.Main.XXXXXX")
+    install -m644 "$stage/share/luma/login/Main.qml" "$temp"
+    mv -T "$temp" "$greeter/Main.qml"
 fi
-"$root/scripts/install-file-portal.sh" "$dest"
+bash "$root/scripts/install-file-portal.sh" "$dest"
+trap - EXIT
+if ! rmdir "$backup" 2>/dev/null; then echo "Previous files saved in $backup"; fi
 echo 'Luma (Eclipse 0.10.3) is now available in the session chooser.'

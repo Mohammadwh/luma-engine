@@ -748,13 +748,17 @@ Item {
             visible: Theme.options.showLanguage ?? true
             contextTarget: "layout"
             width: [43, 34, 50][bar.trayStyle]
-            text: desk.layoutIndex === 1 ? "فارسی" : "English"
+            id: languageBadge
+            readonly property string code: (desk.inputLayouts ?? ["us","ir"])[desk.layoutIndex] || "us"
+            text: code === "ir" ? "فارسی" : code === "us" ? "English" : code.toUpperCase()
             tip: text + " · Alt+Shift / Super+Space"
             onClicked: desk.switchLayout()
             contentItem: Caption {
                 rotation: -bar.rotation
-                text: desk.layoutIndex === 1 ? "فا" : "ENG"
-                font.pixelSize: desk.layoutIndex === 1 ? 17 : 12
+                text: languageBadge.code === "ir" ? "فا" : languageBadge.code === "us" ? "ENG" : languageBadge.code.toUpperCase()
+                font.pixelSize: languageBadge.code === "ir" ? 17 : 12
+                fontSizeMode: Text.Fit
+                minimumPixelSize: 8
             }
         }
         Click {

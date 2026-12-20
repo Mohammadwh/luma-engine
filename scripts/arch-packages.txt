@@ -71,3 +71,11 @@ cava
 vte3
 accountsservice
 librsvg
+libdisplay-info
+libglvnd
+libxkbcommon-x11
+xorg-xkbcomp
+xorg-setxkbmap
+xorg-xrandr
+qt6-shadertools
+vulkan-headers
