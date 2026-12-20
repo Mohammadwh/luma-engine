@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Install or remove Luma caption buttons on one closed Firefox profile."""
+import argparse
+import configparser
+import os
+import re
+import tempfile
+from pathlib import Path
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("profile", nargs="?", type=Path, help="Firefox profile directory")
+parser.add_argument("--remove", action="store_true")
+args = parser.parse_args()
+if os.geteuid() == 0:
+    parser.error("Run as the Firefox user without sudo.")
+if any(p.read_text().strip() in ("firefox", "firefox-bin") for p in
+       Path("/proc").glob("[0-9]*/comm") if p.stat().st_uid == os.getuid()):
+    parser.error("Close Firefox before changing the theme.")
+
+
+def default_profile():
+    home = Path.home()
+    choices = set()
+    for base in (Path(os.getenv("XDG_CONFIG_HOME") or home / ".config") / "mozilla/firefox",
+                 home / ".mozilla/firefox"):
+        ini = configparser.RawConfigParser()
+        ini.read(base / "profiles.ini")
+        defaults = [ini[s]["Default"] for s in ini if s.startswith("Install") and "Default" in ini[s]]
+        profiles = [ini[s] for s in ini if s.startswith("Profile") and "Path" in ini[s]]
+        for path in defaults or [s["Path"] for s in profiles if len(profiles) == 1 or s.get("Default") == "1"]:
+            if (base / path / "prefs.js").is_file():
+                choices.add((base / path).resolve())
+    if len(choices) != 1:
+        parser.error("Specify a profile directory from about:profiles.")
+    return choices.pop()
+
+
+def read(path):
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        parser.error(f"Refusing to replace {path}")
+    return path.read_bytes() if path.exists() else b""
+
+
+def write(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(data)
+    os.replace(tmp.name, path)
+
+
+profile = args.profile or default_profile()
+chrome = profile / "chrome"
+prefs = profile / "prefs.js"
+css = chrome / "userChrome.css"
+if not prefs.is_file() or chrome.is_symlink() or profile.stat().st_uid != os.getuid():
+    parser.error("Expected your Firefox profile with prefs.js and no linked chrome directory.")
+style = Path(__file__).resolve().parents[1] / "share/luma/firefox/luma-caption.css"
+rule = ('@import url("' + style.as_uri() + '"); /* Luma Eclipse */\n').encode()
+key = b'toolkit.legacyUserProfileCustomizations.stylesheets'
+pref = b'user_pref("' + key + b'", true);'
+before = read(css)
+settings = read(prefs)
+if args.remove:
+    if rule in before:
+        write(css, before.replace(rule, b""))
+    print("Luma import removed. Existing Firefox preferences preserved.")
+else:
+    if not style.is_file():
+        parser.error("Missing installed Luma stylesheet.")
+    if key in read(profile / "user.js") or (key in settings and pref not in settings):
+        parser.error("Check your custom stylesheet preference in Firefox first.")
+    if pref not in settings and (before.strip() or (chrome / "userContent.css").exists()):
+        parser.error("Review existing styles and enable custom stylesheets in Firefox first.")
+    if rule not in before:
+        chrome.mkdir(exist_ok=True)
+        pos = re.match(br'(?:\xef\xbb\xbf)?(?:@charset "[^"]+";\s*)?', before).end()
+        write(css, before[:pos] + rule + before[pos:])
+    if pref not in settings:
+        write(prefs, settings + b"\n" + pref + b"\n")
+    print("Luma buttons installed. Start Firefox to see them.")

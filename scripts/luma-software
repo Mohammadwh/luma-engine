@@ -7,6 +7,6 @@ if [[ ${1:-} == --host ]]; then
     exec /usr/bin/weston -B drm --renderer=pixman --shell=kiosk-shell.so --idle-time=0 \
         --config="$prefix/share/luma/luma-software.ini"
 fi
-export LIBGL_ALWAYS_SOFTWARE=1 QT_QUICK_BACKEND=software
+export LUMA_SOFTWARE_SESSION=1 LIBGL_ALWAYS_SOFTWARE=1 QT_QUICK_BACKEND=software
 unset DISPLAY
 exec "$prefix/bin/luma-compositor" --winit

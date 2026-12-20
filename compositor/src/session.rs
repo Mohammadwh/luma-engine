@@ -54,6 +54,7 @@ fn displays(cmd: &mut Command, socket: &str, display: Option<u32>) {
         .env("XDG_SESSION_TYPE", "wayland")
         .env("XDG_CURRENT_DESKTOP", "Luma")
         .env("XDG_SESSION_DESKTOP", "luma")
+        .env_remove("LUMA_SOFTWARE_SESSION")
         .env_remove("WAYLAND_SOCKET");
     if let Some(number) = display {
         cmd.env("DISPLAY", format!(":{number}"));
@@ -133,7 +134,8 @@ fn client(
             cmd.env("GTK_THEME", "LumaEclipse");
         }
     }
-    cmd.env_remove("LUMA_PREVIEW_FD")
+    cmd.env_remove("LUMA_SOFTWARE_SESSION")
+        .env_remove("LUMA_PREVIEW_FD")
         .env_remove("NIRI_SOCKET")
         .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
         .env_remove("QT_WAYLAND_SHELL_INTEGRATION")
@@ -175,9 +177,12 @@ impl Session {
             .inspect_err(|_| {
                 let _ = fs::remove_file(&path);
             })?;
-        // Each native logind session needs its own polkit prompt. Never
-        // register an authentication agent from nested or test sessions.
-        let policy_agent = if native {
+        // The Weston recovery session also owns a logind login, even
+        // though it uses winit. Ordinary nested previews must not register.
+        let software_login = env::var("LUMA_SOFTWARE_SESSION").as_deref() == Ok("1")
+            && env::var_os("LUMA_PRIVATE_PREVIEW").is_none()
+            && env::var_os("XDG_SESSION_ID").is_some();
+        let policy_agent = if native || software_login {
             [
                 "/usr/lib/hyprpolkitagent/hyprpolkitagent",
                 "/usr/lib/polkit-kde-authentication-agent-1",

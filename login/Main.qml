@@ -91,7 +91,6 @@ LoginFace {
     }
     component Picker: ComboBox {
         id: pick
-        property bool heading: false
         textRole: "name"
         height: 44
         hoverEnabled: true
@@ -108,10 +107,9 @@ LoginFace {
             leftPadding: 16; rightPadding: 16
             text: pick.displayText
             textFormat: Text.PlainText
-            font.pixelSize: pick.heading ? 28 : 15
-            font.weight: pick.heading ? Font.DemiBold : Font.Normal
+            font.pixelSize: 15
             color: screen.ink
-            horizontalAlignment: pick.heading ? Text.AlignHCenter : Text.AlignLeft
+            horizontalAlignment: Text.AlignLeft
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
         }
@@ -127,8 +125,8 @@ LoginFace {
         background: Rectangle {
             radius: 12
             color: pick.hovered || pick.down ? Qt.tint(screen.base,"#28ffffff")
-                   : pick.heading ? "transparent" : Qt.alpha(screen.base,.84)
-            border.color: pick.visualFocus ? screen.tint : pick.heading ? "transparent" : screen.line
+                   : Qt.alpha(screen.base,.84)
+            border.color: pick.visualFocus ? screen.tint : screen.line
         }
         delegate: ItemDelegate {
             id: option
@@ -153,7 +151,7 @@ LoginFace {
             id: form
             property bool manual: userModel.count === 0
             property bool denied: false
-            readonly property string loginName: manual ? entry.text.trim() : users.currentText
+            readonly property string loginName: manual ? entry.text.trim() : account.text
             enabled: !screen.busy
             function reset() {
                 secret.clear();
@@ -174,16 +172,26 @@ LoginFace {
                 target: screen
                 function onFailed() { form.denied = true; secret.forceActiveFocus(); }
             }
-            Picker {
-                id: users
+            Text {
+                id: account
                 objectName: "accounts"
-                heading: true
                 visible: !form.manual
-                width: parent.width
-                model: userModel
-                currentIndex: userModel.lastIndex >= 0 && userModel.lastIndex < count ? userModel.lastIndex : 0
-                onActivated: form.reset()
-                Accessible.name: "Account"
+                width: parent.width; height: 44
+                textFormat: Text.PlainText
+                font.pixelSize: 28
+                font.weight: Font.DemiBold
+                color: screen.ink
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                readonly property int savedIndex: userModel.lastIndex >= 0 && userModel.lastIndex < userModel.count ? userModel.lastIndex : 0
+                Instantiator {
+                    model: userModel.count ? userModel : null
+                    delegate: QtObject { required property string name }
+                    onObjectAdded: (index, item) => {
+                        if (index === account.savedIndex) account.text = item.name
+                    }
+                }
             }
             TextField {
                 id: entry
@@ -263,8 +271,8 @@ LoginFace {
                 y: 143; height: 38
                 quiet: true
                 visible: userModel.count > 0
-                text: form.manual ? "Choose an account" : "Other user"
-                onClicked: { form.manual = !form.manual; form.reset(); }
+                text: form.manual ? "Back" : "Other user"
+                onClicked: { entry.clear(); form.manual = !form.manual; form.reset(); }
             }
         }
     }

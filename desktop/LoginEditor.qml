@@ -206,7 +206,7 @@ Column {
                 QuickButton {
                     objectName: "login-apply"
                     primary: true
-                    text: editor.backend?.busy ? "Please wait…" : editor.owner ? "Apply picture" : "Apply login screen"
+                    text: editor.backend?.busy ? "Please wait…" : "Apply login screen"
                     enabled: editor.ready
                     onClicked: editor.publish()
                 }
