@@ -46,3 +46,73 @@ jobs:
           runuser -u builder -- scripts/test-session.sh "$prefix"
           runuser -u builder -- python scripts/test-luma-store.py
           runuser -u builder -- python scripts/test-luma-backgrounds.py
+
+      - name: Package the tested Arch x86_64 build
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd /home/builder/luma
+          version=$(sed -n 's|^TryExec=/usr/local/lib/luma-\([^/]*\)/bin/luma-compositor$|\1|p' desktop/luma.desktop)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          bundle="luma-$version-arch-x86_64"
+          mkdir -p "/tmp/$bundle/compositor" "$GITHUB_WORKSPACE/dist"
+          cp -a scripts desktop "/tmp/$bundle/"
+          cp compositor/LICENSE.smithay "/tmp/$bundle/compositor/"
+          cp -aL build-session/stage "/tmp/$bundle/stage"
+          cd "/tmp/$bundle"
+          printf '%s\n' "$GITHUB_SHA" > REVISION
+          grep -Ev '^(base-devel|cmake|ninja|rust|glib2-devel|wayland-protocols|vulkan-headers|qt6-shadertools)$' scripts/arch-packages.txt > runtime.txt
+          cat > install.sh <<'INSTALL'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cd "$(dirname "$0")"
+          [[ $EUID == 0 && $(uname -m) == x86_64 && -e /etc/arch-release ]] || { echo "Run with sudo on Arch Linux x86_64."; exit 1; }
+          mapfile -t deps < runtime.txt
+          pacman -Syu --needed -- "${deps[@]}"
+          bash scripts/install-session.sh "$PWD/stage" --upgrade
+          INSTALL
+          chmod +x install.sh
+          bash -n install.sh
+          bash scripts/install-session.sh "$PWD/stage" --upgrade
+          cd /tmp
+          tar --owner=0 --group=0 --hard-dereference -caf "$GITHUB_WORKSPACE/dist/$bundle.tar.zst" "$bundle"
+          cd "$GITHUB_WORKSPACE/dist"
+          sha256sum "$bundle.tar.zst" > SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: luma-arch-x86_64
+          path: dist/
+          if-no-files-found: error
+
+  verify-runtime:
+    if: github.event_name == 'workflow_dispatch'
+    needs: desktop
+    runs-on: ubuntu-latest
+    container: archlinux:base
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: luma-arch-x86_64
+      - name: Verify binary install without build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          pacman -Syu --needed --noconfirm tar zstd
+          tar -xf luma-*-arch-x86_64.tar.zst
+          cd luma-*-arch-x86_64/
+          mapfile -t deps < runtime.txt
+          pacman -S --needed --noconfirm -- "${deps[@]}"
+          bash scripts/install-session.sh "$PWD/stage"
+          test -x "$(sed -n 's/^TryExec=//p' desktop/luma.desktop)"
+          for app in luma-desktop luma-compositor luma-file-chooser luma-cast.so; do
+            libs=$(ldd /usr/local/lib/luma-*/bin/"$app")
+            if grep -q 'not found' <<<"$libs"; then echo "$libs"; exit 1; fi
+          done
+          grep -Fxq 'Current=luma-eclipse' /etc/sddm.conf.d/zz-luma.conf
+          test -s /usr/share/wayland-sessions/luma-software-*.desktop
