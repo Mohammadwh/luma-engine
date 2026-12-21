@@ -59,7 +59,9 @@ Rectangle {
             ["refresh-cw", "Refresh", () => source.refresh()]
         ]);
     }
-    WallpaperView { anchors.fill: parent }
+    readonly property var pausedScreens: typeof desk !== "undefined" && desk ? desk.fullscreenOutputs || [] : []
+    readonly property bool obscured: pausedScreens.includes("*") || pausedScreens.includes(Screen.name)
+    WallpaperView { anchors.fill: parent; suspended: desktop.obscured }
     AppMenu { id: menu }
     MouseArea {
         id: pad
@@ -107,7 +109,7 @@ Rectangle {
             }
         }
     }
-    WidgetLayer {}
+    WidgetLayer { suspended: desktop.obscured }
     Repeater {
         id: icons
         model: desktop.items

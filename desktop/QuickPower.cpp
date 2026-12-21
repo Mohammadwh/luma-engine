@@ -106,30 +106,101 @@ bool hasBacklight(const QString &root) {
     return !QDir(root + "/backlight").entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty();
 }
 
-// Never guess I2C bus numbers. On drivers without a DDC symlink use the
-// first ddcutil display, and recheck the connector before applying changes.
-QByteArray activeMonitor(const QString &root, QStringList &selector) {
+// Compositor settings include the DRM card, Qt's screen names usually don't.
+// Only accept a bare name if it identifies one connector unambiguously.
+QString connectorName(const QString &root, const QString &name) {
+    static const QRegularExpression full(R"(^card[0-9]+-)");
+    if (full.match(name).hasMatch()) return name;
+    const auto matches = QDir(root + "/drm").entryList({"card*-" + name},
+        QDir::Dirs | QDir::NoDotAndDotDot);
+    return matches.size() == 1 ? matches.first() : QString();
+}
+
+bool panel(const QString &name) {
+    static const QRegularExpression internal(R"(^card[0-9]+-(eDP|LVDS|DSI)-[0-9]+$)",
+                                             QRegularExpression::CaseInsensitiveOption);
+    return internal.match(name).hasMatch();
+}
+
+bool connected(const QString &root, const QString &name) {
+    const QString path = root + "/drm/" + name + "/";
+    return read(path + "enabled") == "enabled" && read(path + "status") == "connected";
+}
+
+// Revalidate the connector, EDID and DDC route on each write. Never use
+// ddcutil's default display when a second monitor might be affected.
+QByteArray activeMonitor(const QString &root, const QString &requested, QStringList &selector) {
     const QDir drm(root + "/drm");
+    QStringList active;
+    QStringList connectedOutputs;
     for (const auto &name : drm.entryList({"card*-*"}, QDir::Dirs | QDir::NoDotAndDotDot)) {
-        const auto path = drm.filePath(name) + "/";
-        if (read(path + "enabled") != "enabled" || read(path + "status") != "connected")
-            continue;
-        static const QRegularExpression bus(R"(^i2c-([0-9]+)$)");
-        const auto match = bus.match(QFileInfo(QFileInfo(path + "ddc").canonicalFilePath()).fileName());
-        selector = match.hasMatch() ? QStringList{"--bus", match.captured(1)} : QStringList{"--display", "1"};
-        return name.toUtf8() + read(path + "edid");
+        if (read(drm.filePath(name) + "/status") != "connected") continue;
+        connectedOutputs.append(name);
+        if (read(drm.filePath(name) + "/enabled") == "enabled") active.append(name);
     }
-    return {};
+    const auto name = requested.isEmpty() ? active.value(0) : requested;
+    if (!active.contains(name)) return {};
+    const auto path = drm.filePath(name) + "/";
+    auto device = QFileInfo(QFileInfo(path + "ddc").canonicalFilePath()).fileName();
+    if (device.isEmpty()) {
+        const auto children = QDir(path).entryList({"i2c-*"}, QDir::Dirs);
+        if (children.size() == 1) device = children.first();
+    }
+    static const QRegularExpression bus(R"(^i2c-([0-9]+)$)");
+    const auto match = bus.match(device);
+    auto edidFor = [&drm](const QString &port) {
+        QFile edid(drm.filePath(port) + "/edid");
+        return edid.open(QIODevice::ReadOnly) ? edid.read(4096) : QByteArray();
+    };
+    const auto edid = edidFor(name);
+    if (match.hasMatch()) {
+        selector = QStringList{"--bus", match.captured(1)};
+    } else if (connectedOutputs.size() == 1) {
+        selector = QStringList{"--display", "1"};
+    } else {
+        // Some drivers expose no I²C symlink. ddcutil can select a
+        // monitor by its raw EDID base block if it is unique.
+        const auto block = edid.left(128);
+        if (block.size() != 128) return {};
+        for (const auto &other : connectedOutputs) {
+            if (other == name) continue;
+            const auto otherBlock = edidFor(other).left(128);
+            if (otherBlock.size() < 128 || otherBlock == block) return {};
+        }
+        selector = QStringList{"--edid", QString::fromLatin1(block.toHex())};
+    }
+    return name.toUtf8() + '\0' + edid;
 }
 } // namespace
 
 QuickPower::QuickPower(QObject *parent)
     : QObject(parent), m_private(qEnvironmentVariableIntValue("LUMA_PRIVATE_PREVIEW") == 1) {}
 
-QuickPower::Display QuickPower::readDisplay(const QString &root) {
+// Each target has its own read cache, drag queue and in-flight command.
+// Changing monitors while a command finishes cannot redirect that command.
+QuickPower *QuickPower::forOutput(const QString &name) {
+    if (name.isEmpty()) return this;
+    if (!m_output.isEmpty()) return nullptr;
+    static const QRegularExpression allowed(R"(^[A-Za-z0-9_.-]{1,80}$)");
+    if (!allowed.match(name).hasMatch()) return nullptr;
+    const auto connector = connectorName(m_root, name);
+    if (connector.isEmpty()) return nullptr;
+    if (auto *existing = m_outputs.value(connector)) return existing;
+    if (m_outputs.size() >= 32) return nullptr;
+    auto *target = new QuickPower(this);
+    target->m_root = m_root;
+    target->m_output = connector;
+    connect(target, &QuickPower::notice, this, &QuickPower::notice);
+    m_outputs.insert(connector, target);
+    return target;
+}
+
+QuickPower::Display QuickPower::readDisplay(const QString &root, const QString &outputName) {
     Display display;
     QString output;
-    if (hasBacklight(root)) {
+    display.output = outputName;
+    if (!outputName.isEmpty() && !connected(root, outputName)) return display;
+    if ((outputName.isEmpty() || panel(outputName)) && hasBacklight(root)) {
         if (command("brightnessctl", {"-c", "backlight", "-m", "info"}, &output)) {
             const auto fields = output.section('\n', 0, 0).split(',');
             bool valid = false;
@@ -140,7 +211,7 @@ QuickPower::Display QuickPower::readDisplay(const QString &root) {
         }
         return display;
     }
-    display.connector = activeMonitor(root, display.selector);
+    display.connector = activeMonitor(root, outputName, display.selector);
     if (!display.connector.isEmpty() &&
         command("ddcutil", display.selector + QStringList{"getvcp", "10", "--terse"}, &output)) {
         static const QRegularExpression value(R"(^\s*VCP\s+10\s+C\s+([0-9]{1,5})\s+([0-9]{1,5})\s*$)");
@@ -159,10 +230,11 @@ bool QuickPower::writeDisplay(const QString &root, const Display &current, int v
     if (current.level < 0)
         return false;
     if (current.selector.isEmpty())
-        return hasBacklight(root) &&
+        return (current.output.isEmpty() || (panel(current.output) && connected(root, current.output))) &&
+               hasBacklight(root) &&
                command("brightnessctl", {"-c", "backlight", "set", QString::number(value) + "%"});
     QStringList selector;
-    if (hasBacklight(root) || activeMonitor(root, selector) != current.connector || selector != current.selector)
+    if ((current.output.isEmpty() && hasBacklight(root)) || activeMonitor(root, current.output, selector) != current.connector || selector != current.selector)
         return false;
     const int raw = qMax(1, qRound(current.maximum * value / 100.0));
     return command("ddcutil", selector + QStringList{"setvcp", "10", QString::number(raw)});
@@ -189,11 +261,11 @@ void QuickPower::refresh() {
 
 void QuickPower::refreshDisplay() {
     if (m_private || m_reading || m_busy ||
-        (m_externalRead.isValid() && m_externalRead.elapsed() < 15000 && !hasBacklight(m_root)))
+        (m_externalRead.isValid() && m_externalRead.elapsed() < 15000 && (!m_output.isEmpty() || !hasBacklight(m_root))))
         return;
     m_reading = true;
     emit changed();
-    run(this, [root = m_root] { return readDisplay(root); }, [this](const Display &data) {
+    run(this, [root = m_root, name = m_output] { return readDisplay(root, name); }, [this](const Display &data) {
         if (data.connector != m_display.connector || data.selector != m_display.selector)
             m_nextBrightness = -1;
         m_display = data;

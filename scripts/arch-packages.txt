@@ -87,3 +87,9 @@ xorg-setxkbmap
 xorg-xrandr
 qt6-shadertools
 vulkan-headers
+ddcutil
+easyeffects
+python-dateutil
+python-icalendar
+whisper-cpp
+curl

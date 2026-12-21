@@ -10,7 +10,10 @@ Column {
     readonly property var screens: service ? Array.from(service.outputs) : []
     readonly property bool hasOutputs: screens.length > 0
     readonly property bool available: hasOutputs && !service.busy && !service.previewing
-    readonly property var energy: typeof controls !== "undefined" && controls.energy ? controls.energy : null
+    readonly property var power: typeof controls !== "undefined" && controls.energy ? controls.energy : null
+    readonly property var energy: display && typeof power?.forOutput === "function"
+            ? power.forOutput(display.name) : power
+    onEnergyChanged: if (energy) energy.refreshDisplay()
     property string selectedName: ""
     readonly property var display: screens.find(d => d.name === selectedName) || screens[0] || null
     property string mode: ""
@@ -94,7 +97,7 @@ Column {
             color: Theme.base
             border.color: Theme.tint
             border.width: 2
-            WallpaperView { anchors.fill: parent; anchors.margins: 4; sample: true }
+            WallpaperView { anchors.fill: parent; anchors.margins: 4; sample: true; outputName: page.display?.name.replace(/^card\d+-/, "") || "" }
             Rectangle {
                 anchors.centerIn: parent
                 color: "#a5000000"
@@ -197,7 +200,7 @@ Column {
         }
     }
     QuickLabel {
-        text: "Brightness"
+        text: page.display ? "Brightness · " + page.display.name.replace(/^card\d+-/, "") : "Brightness"
         font.weight: Font.DemiBold
         topPadding: 5
     }
@@ -214,7 +217,7 @@ Column {
             width: parent.width - 26
             color: Theme.muted
             wrapMode: Text.Wrap
-            text: page.energy?.readingDisplay ? "Checking brightness…" : "No software brightness control detected. Use your monitor’s buttons."
+            text: page.energy?.readingDisplay ? "Checking brightness…" : "Brightness unavailable. For external monitors, enable DDC/CI and check ddcutil permissions."
         }
         RowLayout {
             id: brightness
@@ -230,7 +233,7 @@ Column {
                 liveInterval: 80
                 reading: page.energy?.brightness ?? -1
                 from: 1
-                onCommit: percent => controls.setLevel("brightness", percent)
+                onCommit: percent => page.energy?.setBrightness(percent)
             }
             QuickLabel { text: Math.round(level.value) + "%" }
         }

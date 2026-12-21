@@ -226,6 +226,15 @@ class StorePageTest final : public QObject {
         click("store-section-All");
         QTRY_COMPARE(grid->property("count").toInt(),119);
         QCOMPARE(service.requests,2);
+        auto *source = item("store-feed");
+        QVERIFY(source && source->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(source,"activated",Q_ARG(int,1)));
+        QCOMPARE(service.section,QString("community"));
+        QVERIFY(QMetaObject::invokeMethod(source,"activated",Q_ARG(int,2)));
+        QCOMPARE(service.section,QString("legacy"));
+        QVERIFY(QMetaObject::invokeMethod(source,"activated",Q_ARG(int,0)));
+        QCOMPARE(service.section,QString("all"));
+        QCOMPARE(service.requests,5);
     }
 
     void openLoginScreens() {

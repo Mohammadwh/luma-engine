@@ -25,16 +25,31 @@ struct Hidden {
     fullscreen: Option<Output>,
 }
 
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub struct Policy {
+    pub(crate) zoom: u8,
+    pub(crate) peeking: bool,
+    peek_windows: Vec<WindowElement>,
     index: u8,
     hidden: Vec<Hidden>,
     // The MRU order includes minimized windows, unlike Space's z-order.
     recent: Vec<WindowElement>,
-    shown_desktop: [Vec<WindowElement>; 4],
+    shown_desktop: Vec<Vec<WindowElement>>,
     pub(crate) switching: Option<Output>,
     pub(crate) overview: bool,
     pub(crate) pending: Vec<WindowElement>,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            index: 0,
+            hidden: vec![], recent: vec![], pending: vec![],
+            switching: None, overview: false,
+            shown_desktop: vec![vec![]; 4],
+            zoom: 0, peeking: false, peek_windows: vec![],
+        }
+    }
 }
 
 impl Policy {
@@ -89,6 +104,7 @@ impl Policy {
         for stack in &mut self.shown_desktop {
             stack.retain(&keep);
         }
+        self.peek_windows.retain(&keep);
         self.pending.retain(&keep);
         self.hidden.retain(|h| keep(&h.window));
     }
@@ -182,6 +198,10 @@ pub(crate) fn fit(
 }
 
 impl<B: Backend> AnvilState<B> {
+    pub fn desk_count(&self) -> u8 {
+        self.policy.shown_desktop.len() as u8
+    }
+
     pub fn desk_number(&self) -> u8 {
         self.policy.index + 1
     }
@@ -216,7 +236,7 @@ impl<B: Backend> AnvilState<B> {
             .cloned()
     }
 
-    fn active_window(&self) -> Option<WindowElement> {
+    pub(crate) fn active_window(&self) -> Option<WindowElement> {
         if matches!(
             self.seat.get_keyboard().and_then(|k| k.current_focus()),
             Some(KeyboardFocusTarget::LayerSurface(_))
@@ -317,9 +337,10 @@ impl<B: Backend> AnvilState<B> {
     }
 
     pub fn switch_desk(&mut self, n: u8) {
-        if !(1..=4).contains(&n) || n == self.desk_number() {
+        if !(1..=self.desk_count()).contains(&n) || n == self.desk_number() {
             return;
         }
+        self.peek(false);
         self.finish_switcher(false);
         let windows: Vec<_> = self.space.elements().cloned().collect();
         for window in windows {
@@ -534,31 +555,56 @@ impl<B: Backend> AnvilState<B> {
         }
     }
 
-    // Four persistent desks. Closing a desk merges its windows into a neighbour.
+    // Each workspace owns its own minimized stack. Nine desks fit the
+    // numeric shortcuts and the single-byte session protocol.
     pub fn change_workspace(&mut self, new: bool) {
         let here = self.desk_number();
+        let count = self.desk_count();
         if new {
-            for i in 1..4 {
-                let n = (here - 1 + i) % 4 + 1;
-                if !self.policy.hidden.iter().any(|h| h.desk == n && h.window.alive()) {
-                    self.switch_desk(n);
-                    break;
-                }
+            if count < 9 {
+                self.policy.shown_desktop.push(vec![]);
+                self.switch_desk(count + 1);
             }
-        } else {
-            let target = if here == 1 { 2 } else { here - 1 };
-            self.switch_desk(target);
-            let parked = std::mem::take(&mut self.policy.shown_desktop[(here-1) as usize]);
-            self.policy.shown_desktop[(target-1) as usize].extend(parked);
-            for mut h in std::mem::take(&mut self.policy.hidden) {
-                if h.desk == here {
-                    h.desk = target;
-                    if !h.minimized && h.window.alive() {
-                        self.restore_window(h);
-                        continue;
-                    }
+            return;
+        }
+        if count == 1 { return; }
+        let target = if here == 1 { 2 } else { here - 1 };
+        self.switch_desk(target);
+        let parked = self.policy.shown_desktop.remove((here - 1) as usize);
+        if target > here { self.policy.index -= 1; }
+        self.policy.shown_desktop[self.policy.index as usize].extend(parked);
+        for mut h in std::mem::take(&mut self.policy.hidden) {
+            if !h.window.alive() { continue; }
+            if h.desk == here {
+                h.desk = self.desk_number();
+                if !h.minimized {
+                    self.restore_window(h);
+                    continue;
                 }
-                self.policy.hidden.push(h);
+            } else if h.desk > here {
+                h.desk -= 1;
+            }
+            self.policy.hidden.push(h);
+        }
+        self.focus_top();
+    }
+
+    // Peek owns a distinct snapshot: previously minimized windows stay hidden.
+    pub(crate) fn peek(&mut self, on: bool) {
+        if self.policy.peeking == on { return; }
+        self.policy.peeking = on;
+        if on {
+            let windows: Vec<_> = self.space.elements().filter(|w| w.is_task()).cloned().collect();
+            for win in &windows { self.hide_window(win.clone(), true); }
+            self.policy.peek_windows = windows;
+            self.focus_window(None);
+        } else {
+            for win in std::mem::take(&mut self.policy.peek_windows) {
+                if let Some(i) = self.policy.hidden.iter().position(|h|
+                    h.desk == self.desk_number() && h.minimized && h.window == win && win.is_task()) {
+                    let saved = self.policy.hidden.remove(i);
+                    self.restore_window(saved);
+                }
             }
             self.focus_top();
         }

@@ -9,6 +9,8 @@ Column {
     signal patch(var changes)
     spacing: 7
     readonly property string kind: spec?.kind || ""
+    readonly property var provider: typeof widgetData !== "undefined" ? widgetData : null
+    readonly property bool water: spec?.faceId==="water_reminder"
     readonly property bool agenda: kind === "events"
     readonly property bool countdown: kind === "timer"
     readonly property var entries: Array.from((agenda ? spec?.events : spec?.tasks) || [])
@@ -72,6 +74,7 @@ Column {
         else next[index] = {title:next[index].title,done:!next[index].done};
         saveList(next);
     }
+    onWaterChanged: error=""
     onKindChanged: {
         error = "";
         titleInput.clear();
@@ -79,7 +82,7 @@ Column {
     onUntilChanged: now = Date.now()
     Timer {
         repeat: true; interval: 1000
-        running: editor.visible && editor.running
+        running: editor.visible && editor.running && !editor.water
         onTriggered: editor.now = Date.now()
     }
 
@@ -100,8 +103,99 @@ Column {
         Layout.preferredHeight: 36
         Layout.minimumWidth: 50
     }
+    Column {
+        visible: editor.water && !!editor.provider
+        width: parent.width; spacing: 7
+        QuickLabel {
+            width: parent.width; text: "Daily goal and reminder interval"
+            color: Theme.tint
+        }
+        QuickLabel {
+            width: parent.width; wrapMode: Text.Wrap; color: Theme.muted
+            text: "One tracker across all monitors. Enter glasses per day and minutes between reminders. Set minutes to 0 to turn notifications off."
+        }
+        RowLayout {
+            width: parent.width
+            EntryField {
+                id: goal
+                text: String(editor.provider?.water?.goal || 8)
+                Accessible.name: "Glasses per day"
+                validator: IntValidator { bottom: 1; top: 50 }
+            }
+            EntryField {
+                id: every
+                text: String(editor.provider?.water?.interval || 0)
+                Accessible.name: "Interval in minutes"
+                validator: IntValidator { bottom: 0; top: 1440 }
+            }
+            QuickButton {
+                text: "Save"; primary: true
+                enabled: goal.acceptableInput && every.acceptableInput
+                onClicked: {
+                    editor.provider.waterOptions(Number(goal.text),Number(every.text))
+                    editor.error="Water reminder preferences saved."
+                }
+            }
+        }
+    }
+    Column {
+        visible: editor.agenda && !!editor.provider
+        width: parent.width; spacing: 7
+        QuickLabel { width: parent.width; text: "Online calendar"; color: Theme.tint }
+        QuickLabel {
+            width: parent.width; wrapMode: Text.Wrap; color: Theme.muted
+            text: "Subscribe to one HTTPS iCalendar feed. Events refresh every 15 minutes while a calendar is visible. The private URL stays on this device."
+        }
+        RowLayout {
+            width: parent.width
+            EntryField {
+                id: source
+                placeholderText: editor.provider?.calendarEnabled ? "Replace calendar link" : "https://…/calendar.ics"
+                Accessible.name: "iCalendar HTTPS link"
+                maximumLength: 4096; echoMode: TextInput.Password; passwordMaskDelay: 0
+                inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                onAccepted: subscribe.clicked()
+            }
+            QuickButton {
+                id: subscribe
+                text: "Sync"; primary: true
+                enabled: !!source.text.trim() || !!editor.provider?.calendarEnabled
+                onClicked: {
+                    editor.error=""
+                    if (!source.text.trim()) editor.provider.refreshCalendar(true)
+                    else if (editor.provider.setCalendar(source.text)) source.clear()
+                    else editor.error="Use a valid HTTPS calendar link."
+                }
+            }
+        }
+        RowLayout {
+            width: parent.width
+            visible: !!editor.provider?.calendarEnabled
+            QuickLabel {
+                Layout.fillWidth: true; wrapMode: Text.Wrap
+                text: editor.provider?.calendarStatus || "Calendar connected"
+                color: Theme.muted
+            }
+            QuickButton {
+                text: "Disconnect"; framed: true
+                onClicked: {
+                    if (!editor.provider.setCalendar("")) editor.error="Could not remove this subscription."
+                    source.clear()
+                }
+            }
+        }
+        Repeater {
+            model: editor.agenda ? Array.from(editor.provider?.onlineEvents || []).slice(0,6) : []
+            QuickLabel {
+                required property var modelData
+                width: parent.width
+                text: Qt.formatDateTime(new Date(modelData.at),modelData.allDay ? "ddd d MMM" : "ddd d MMM hh:mm")+"   ·   "+modelData.title
+            }
+        }
+    }
     QuickLabel {
         width: parent.width
+        visible: !editor.water
         font.pixelSize: Theme.px(13)
         color: Theme.muted
         wrapMode: Text.Wrap
@@ -111,7 +205,7 @@ Column {
     }
     RowLayout {
         width: parent.width
-        visible: editor.countdown
+        visible: editor.countdown && !editor.water
         spacing: 6
         EntryField {
             id: lengthInput
@@ -208,11 +302,23 @@ Column {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 40
                 spacing: 2
-                QuickLabel {
-                    Layout.fillWidth: true
+                EntryField {
+                    id: rowTitle
+                    objectName: "widget-task-title-" + row.index
+                    Accessible.name: editor.agenda ? "Event title" : "Task title"
+                    maximumLength: 100
                     font.strikeout: !!row.modelData.done
                     color: row.modelData.done ? Theme.muted : Theme.text
                     text: row.modelData.title
+                    onEditingFinished: {
+                        const title = text.trim()
+                        if (!title) { text = row.modelData.title; return }
+                        if (title === row.modelData.title || row.index < 0) return
+                        const next = editor.entries.slice()
+                        if (next[row.index]?.title !== row.modelData.title) return
+                        next[row.index] = Object.assign({}, next[row.index], {title:title})
+                        editor.saveList(next)
+                    }
                 }
                 QuickLabel {
                     visible: editor.agenda

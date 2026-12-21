@@ -1,6 +1,6 @@
 //! Per-session control channel between the compositor and its desktop.
 //! Only the shell receives application IDs and window titles. Commands are fixed.
-use crate::{state::Backend, AnvilState};
+use crate::{screenshot::cast::{Broker, Connection}, state::Backend, AnvilState};
 
 #[path = "history_paste.rs"]
 mod history_paste;
@@ -26,15 +26,21 @@ pub struct Session {
     game_cursor: game_cursor::Recovery,
     path: PathBuf,
     ctl: UnixDatagram,
-    child: Child,
-    broker: Option<crate::screenshot::cast::Broker>,
+    child: Option<Child>,
+    native: bool,
+    recovery: Recovery,
+    broker: Option<Broker>,
+    cast_recovery: Option<Recovery>,
+    connecting: Option<std::sync::mpsc::Receiver<io::Result<Connection>>>,
     policy_agent: Option<PolicyAgent>,
     check: Instant,
     preview: bool,
     activation_theme: bool,
+    lock_notified: bool,
     shell: PathBuf,
     last_tasks: Vec<u8>,
     last_bar: Vec<u8>,
+    last_fullscreen: Vec<u8>,
     capture_status: [u8; 6],
     capture_notice: Option<Vec<u8>>,
     paste: history_paste::Paste,
@@ -155,13 +161,69 @@ fn client(
     cmd
 }
 
-// Keep the agent inside the login session. Each fallback is tried at most
-// once so a broken backend cannot cause a spawn loop.
+// An unhealthy component may retry indefinitely, but never in a tight loop.
+// Only sustained uptime resets a crash streak. The compositor keeps running.
+#[derive(Default)]
+struct Recovery {
+    started: Option<Instant>,
+    retry: Option<Instant>,
+    failures: u32,
+    restarts: u32,
+}
+
+impl Recovery {
+    fn ready(&self, now: Instant) -> bool {
+        self.retry.is_none_or(|when| now >= when)
+    }
+
+    fn started(&mut self, now: Instant) {
+        if self.retry.take().is_some() {
+            self.restarts = self.restarts.saturating_add(1);
+        }
+        self.started = Some(now);
+    }
+
+    fn failed(&mut self, now: Instant) -> Duration {
+        if self.started.take().is_some_and(|t| now.duration_since(t) >= Duration::from_secs(60)) {
+            self.failures = 0;
+        }
+        let wait = Duration::from_secs((1u64 << self.failures.min(6)).min(60));
+        self.failures = self.failures.saturating_add(1);
+        self.retry = Some(now + wait);
+        wait
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    #[test]
+    fn bounded_retries_reset_only_after_stable_uptime() {
+        let mut recovery = Recovery::default();
+        let mut now = Instant::now();
+        for seconds in [1, 2, 4, 8, 16, 32, 60, 60] {
+            assert!(recovery.ready(now));
+            recovery.started(now);
+            let delay = recovery.failed(now);
+            assert_eq!(delay, Duration::from_secs(seconds));
+            assert!(!recovery.ready(now));
+            now += delay;
+        }
+        recovery.started(now);
+        assert_eq!(recovery.restarts, 8);
+        assert_eq!(recovery.failed(now + Duration::from_secs(60)), Duration::from_secs(1));
+        assert_eq!(recovery.failures, 1);
+    }
+}
+
 struct PolicyAgent {
-    candidates: std::vec::IntoIter<PathBuf>,
+    candidates: Vec<PathBuf>,
     child: Option<Child>,
     socket: String,
     display: Option<u32>,
+    current: usize,
+    recovery: Recovery,
 }
 
 impl PolicyAgent {
@@ -172,37 +234,67 @@ impl PolicyAgent {
                 "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1".into(),
                 "/usr/libexec/polkit-gnome-authentication-agent-1".into(),
                 "/usr/lib/polkit-kde-authentication-agent-1".into(),
-                "/usr/lib/hyprpolkitagent/hyprpolkitagent".into(),
-            ].into_iter(),
+            ],
             child: None,
             socket: socket.into(),
             display,
+            current: 0,
+            recovery: Recovery::default(),
         };
         agent.tick();
         agent
     }
 
     fn tick(&mut self) {
+        let now = Instant::now();
         if let Some(child) = self.child.as_mut() {
             let Ok(Some(status)) = child.try_wait() else { return };
-            warn!(?status, "Authorization agent exited");
             self.child = None;
-        } else if self.candidates.len() == 0 {
+            let delay = self.recovery.failed(now);
+            warn!(?status, ?delay, program = ?self.candidates[self.current],
+                "Authorization agent exited, scheduling recovery");
+            // Retry the native UI twice before advancing through alternatives.
+            // Never interrupt a functioning fallback during authentication.
+            if self.recovery.failures < 3 {
+                self.current = 0;
+            } else {
+                self.current = (self.current + 1) % self.candidates.len();
+            }
             return;
         }
-        for program in self.candidates.by_ref().filter(|p| p.is_file()) {
-            let mut cmd = Command::new(&program);
+        if !self.recovery.ready(now) {
+            return;
+        }
+        for offset in 0..self.candidates.len() {
+            let index = (self.current + offset) % self.candidates.len();
+            let program = &self.candidates[index];
+            if !program.is_file() {
+                continue;
+            }
+            let mut cmd = Command::new(program);
             displays(&mut cmd, &self.socket, self.display);
             match cmd.env_remove("QT_WAYLAND_SHELL_INTEGRATION")
                 .env("QT_QPA_PLATFORM", "wayland").spawn() {
                 Ok(child) => {
+                    self.current = index;
+                    self.recovery.started(now);
+                    info!(?program, pid = child.id(), "Started authorization agent");
                     self.child = Some(child);
                     return;
                 }
                 Err(err) => warn!(?program, %err, "Failed to launch authorization agent"),
             }
         }
-        warn!("No authorization agent available");
+        let delay = self.recovery.failed(now);
+        warn!(?delay, "No authorization agent available, scheduling recovery");
+    }
+
+    fn status(&self) -> &'static str {
+        match (&self.child, self.current) {
+            (None, _) => "retrying",
+            (Some(_), 0) => "luma",
+            (Some(_), _) => "fallback",
+        }
     }
 }
 
@@ -213,6 +305,13 @@ impl Drop for PolicyAgent {
             let _ = child.wait();
         }
     }
+}
+
+fn cast_command(socket: &str, display: Option<u32>) -> io::Result<Command> {
+    let mut cmd = Command::new(env::current_exe()?.with_file_name("luma-cast"));
+    displays(&mut cmd, socket, display);
+    cmd.env("GDK_BACKEND", "wayland");
+    Ok(cmd)
 }
 
 impl Session {
@@ -228,12 +327,22 @@ impl Session {
         let ctl = UnixDatagram::bind(&path)?;
         ctl.set_nonblocking(true)?;
         let executable = env::current_exe()?.with_file_name("luma-desktop");
-        let broker = if native || env::var("LUMA_PRIVATE_PREVIEW").as_deref()==Ok("1") && env::var("LUMA_TEST_CAST").as_deref()==Ok("1") {
-            let mut cmd=Command::new(executable.with_file_name("luma-cast"));
-            displays(&mut cmd,socket,display);
-            cmd.env("GDK_BACKEND","wayland");
-            crate::screenshot::cast::Broker::spawn(cmd).map_err(|e|warn!(%e,"Screen sharing unavailable")).ok()
-        } else {None};
+        let cast_enabled = native || (env::var("LUMA_PRIVATE_PREVIEW").as_deref() == Ok("1")
+            && env::var("LUMA_TEST_CAST").as_deref() == Ok("1"));
+        let mut cast_recovery = cast_enabled.then(Recovery::default);
+        let broker = cast_recovery.as_mut().and_then(|recovery| {
+            match cast_command(socket, display).and_then(Connection::spawn) {
+                Ok(link) => {
+                    recovery.started(Instant::now());
+                    Some(Broker::new(link))
+                }
+                Err(err) => {
+                    let delay = recovery.failed(Instant::now());
+                    warn!(%err, ?delay, "Screen sharing unavailable, scheduling recovery");
+                    None
+                }
+            }
+        });
         let theme = executable.parent().and_then(|bin| bin.parent())
             .map(|root| root.join("share"))
             .filter(|share| native && use_gtk_theme(share));
@@ -267,33 +376,139 @@ impl Session {
             shell,
             last_tasks: Vec::new(),
             last_bar: Vec::new(),
+            last_fullscreen: Vec::new(),
             capture_status: [0; 6],
             capture_notice: None,
             paste: Default::default(),
             path,
             activation_theme: theme.is_some(),
+            lock_notified: false,
             ctl,
-            child,
+            child: Some(child),
+            native,
+            recovery: Recovery { started: Some(Instant::now()), ..Default::default() },
             broker,
+            cast_recovery,
+            connecting: None,
             policy_agent,
             check: Instant::now(),
             preview: !native && env::var("LUMA_PRIVATE_PREVIEW").as_deref() == Ok("1"),
         })
     }
-    pub fn dispatch<B: Backend>(&mut self, state: &mut AnvilState<B>) {
-        state.lock_tick();
-        if crate::lock::active(){return;}
-        #[cfg(feature="xwayland")]
-        self.game_cursor.tick(state);
-        if let Some(b)=&mut self.broker {b.tick(state);}
-        if self.check.elapsed() > Duration::from_millis(500) {
-            self.check = Instant::now();
-            if let Some(agent) = &mut self.policy_agent { agent.tick(); }
-            if let Ok(Some(status)) = self.child.try_wait() {
-                error!(?status, "Luma shell exited, closing session");
+    fn supervise_cast<B: Backend>(&mut self, state: &mut AnvilState<B>) {
+        let Some(recovery) = &mut self.cast_recovery else { return };
+        let now = Instant::now();
+        if let Some(broker) = &mut self.broker {
+            if !broker.exited() {
+                broker.tick(state);
+                return;
+            }
+            // Never resume a previously authorized capture after a crash.
+            state.capture.cancel_cast();
+            self.broker = None;
+            let delay = recovery.failed(now);
+            warn!(?delay, "Screen sharing broker exited, scheduling recovery");
+        }
+        if let Some(rx) = &self.connecting {
+            use std::sync::mpsc::TryRecvError;
+            let result = match rx.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => Err(io::Error::other("broker worker exited")),
+            };
+            self.connecting = None;
+            match result {
+                Ok(link) => {
+                    self.broker = Some(Broker::new(link));
+                    recovery.started(now);
+                    info!("Screen sharing broker recovered");
+                }
+                Err(err) => {
+                    let delay = recovery.failed(now);
+                    warn!(%err, ?delay, "Could not restart screen sharing broker");
+                }
+            }
+        } else if recovery.ready(now) {
+            let Some(socket) = state.socket_name.as_deref() else { return };
+            let command = cast_command(socket, state.x11_display());
+            // The readiness handshake can take up to two seconds. Keep it off
+            // the compositor thread once clients have connected.
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            self.connecting = Some(rx);
+            std::thread::spawn(move || {
+                let _ = tx.send(command.and_then(Connection::spawn));
+            });
+        }
+    }
+
+    fn supervise_shell<B: Backend>(&mut self, state: &mut AnvilState<B>) {
+        let now = Instant::now();
+        if let Some(child) = &mut self.child {
+            let Ok(Some(status)) = child.try_wait() else { return };
+            // Respect deliberate exits and surface failures in isolated test runs.
+            if status.success() || self.preview {
+                info!(?status, "Desktop shell exited");
                 state.running.store(false, Ordering::SeqCst);
                 return;
             }
+            self.child = None;
+            let _ = fs::remove_file(&self.shell);
+            let delay = self.recovery.failed(now);
+            error!(?status, ?delay, "Desktop shell crashed, preserving session and restarting");
+            return;
+        }
+        if !self.recovery.ready(now) {
+            return;
+        }
+        let result = (|| -> io::Result<Child> {
+            let socket = state.socket_name.as_deref().ok_or(io::ErrorKind::NotFound)?;
+            // Resolve again after updates, so we restart the same session build.
+            let program = env::current_exe()?.with_file_name("luma-desktop");
+            let mut cmd = client(socket, state.x11_display(), &program, &self.path);
+            state.thumbnails = Default::default();
+            if let Err(err) = state.thumbnails.attach(&mut cmd) {
+                warn!(%err, "Taskbar previews unavailable");
+            }
+            cmd.env("LUMA_NATIVE_SESSION", if self.native { "1" } else { "0" })
+                .arg("--shell")
+                .spawn()
+        })();
+        match result {
+            Ok(child) => {
+                self.shell = PathBuf::from(format!("{}.{}", self.path.display(), child.id()));
+                self.last_bar.clear();
+                self.last_fullscreen.clear();
+                self.last_tasks.clear();
+                self.capture_status = [0; 6];
+                self.paste = Default::default();
+                self.recovery.started(now);
+                info!(pid = child.id(), "Desktop shell recovered");
+                self.child = Some(child);
+            }
+            Err(err) => {
+                let delay = self.recovery.failed(now);
+                error!(%err, ?delay, "Could not restart desktop shell");
+            }
+        }
+    }
+
+    pub fn dispatch<B: Backend>(&mut self, state: &mut AnvilState<B>) {
+        state.lock_tick();
+        if crate::lock::active() {
+            if !self.lock_notified {
+                self.lock_notified = self.ctl.send_to(b"!", &self.shell).is_ok();
+            }
+            return;
+        }
+        self.lock_notified = false;
+        #[cfg(feature="xwayland")]
+        self.game_cursor.tick(state);
+        self.supervise_cast(state);
+        if self.check.elapsed() > Duration::from_millis(500) {
+            self.check = Instant::now();
+            if let Some(agent) = &mut self.policy_agent { agent.tick(); }
+            self.supervise_shell(state);
+            if !state.running.load(Ordering::SeqCst) { return; }
         }
         // Deliver interactive requests on the next compositor tick rather than
         // waiting for the taskbar's next periodic status update.
@@ -329,10 +544,28 @@ impl Session {
             let Ok((len, from)) = self.ctl.recv_from(&mut packet) else {
                 break;
             };
-            let is_shell = from.as_pathname() == Some(shell.as_path());
+            let is_shell = self.child.is_some() && from.as_pathname() == Some(shell.as_path());
             match &packet[..len] {
                 b"status" => {
                     if is_shell {
+                        // A maximized window may leave wallpaper visible. Only
+                        // suspend a desktop the renderer actually skips.
+                        let mut fullscreen = b"f\n".to_vec();
+                        let single = state.space.outputs().count() == 1;
+                        for output in state.space.outputs() {
+                            if output.user_data().get::<crate::shell::FullscreenSurface>()
+                                .and_then(|slot| slot.get()).is_some() {
+                                if single {
+                                    fullscreen.push(b'*');
+                                } else {
+                                    fullscreen.extend_from_slice(output.name().as_bytes());
+                                }
+                                fullscreen.push(b'\n');
+                            }
+                        }
+                        if fullscreen != self.last_fullscreen && self.ctl.send_to(&fullscreen, shell).is_ok() {
+                            self.last_fullscreen = fullscreen;
+                        }
                         let edges = tasks::covered_edges(state);
                         if edges != self.last_bar && self.ctl.send_to(&edges, shell).is_ok() {
                             self.last_bar = edges;
@@ -377,6 +610,20 @@ impl Session {
                 [b'M', data @ ..] if is_shell => tasks::menu_action(state, data),
                 b"history-open" if is_shell => self.paste.open(state),
                 b"paste-history" if is_shell => self.paste.accept(),
+                b"health" => {
+                    if let Some(p) = from.as_pathname() {
+                        // No commands, account names or authentication data.
+                        let report = format!("shell={} shell_restarts={} auth={} auth_restarts={} cast={} cast_restarts={}",
+                            if self.child.is_some() { "running" } else { "retrying" },
+                            self.recovery.restarts,
+                            self.policy_agent.as_ref().map_or("disabled", PolicyAgent::status),
+                            self.policy_agent.as_ref().map_or(0, |agent| agent.recovery.restarts),
+                            if self.broker.is_some() { "running" } else if self.cast_recovery.is_some() { "retrying" } else { "disabled" },
+                            self.cast_recovery.as_ref().map_or(0, |r| r.restarts));
+                        let _ = self.ctl.send_to(report.as_bytes(), p);
+                    }
+                    continue;
+                }
                 b"report" => {
                     if let Some(p) = from.as_pathname() {
                         let msg =
@@ -424,7 +671,7 @@ impl Session {
                 }
                 b"quick" => state.panel_action = Some(b'A'),
                 b"launcher" => state.panel_action = Some(b'L'),
-                [b'd', n @ b'1'..=b'4'] => state.switch_desk(n - b'0'),
+                [b'd', n @ b'1'..=b'9'] => state.switch_desk(n - b'0'),
                 b"minimize" => state.minimize_window(),
                 b"cycle" => state.cycle_window(),
                 b"files" => state.open_luma("files"),
@@ -473,9 +720,9 @@ impl Session {
                 let layout = state.seat.get_keyboard().map_or(0, |keyboard| {
                     keyboard.modifier_state().serialized.layout_effective as u8
                 });
-                let _ = self
-                    .ctl
-                    .send_to(&[b'0' + state.desk_number(), visible, layout], p);
+                let status = [b'0' + state.desk_number(), visible, layout, state.desk_count()];
+                // Non-shell clients use the original three-byte status protocol.
+                let _ = self.ctl.send_to(&status[..if is_shell { 4 } else { 3 }], p);
             }
         }
     }
@@ -492,8 +739,11 @@ impl Drop for Session {
                 .args(["--systemd", "GTK_THEME", "XDG_DATA_DIRS"]);
             update_activation(cmd);
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = fs::remove_file(&self.shell);
         let _ = fs::remove_file(&self.path);
     }
 }

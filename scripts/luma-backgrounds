@@ -57,7 +57,7 @@ def asset(url):
 def fetch(url,limit,timeout=8):
     if not (url==TREE or url.startswith(COMMONS+"?") or asset(url)):
         raise Problem("Unknown wallpaper source.")
-    request=urllib.request.Request(url,headers={"User-Agent":"Luma-Eclipse/0.10.3 (Linux wallpaper browser)"})
+    request=urllib.request.Request(url,headers={"User-Agent":"Luma-Eclipse/0.11.0 (Linux wallpaper browser)"})
     try:
         with urllib.request.build_opener(NoRedirect).open(request,timeout=timeout) as response:
             if int(response.headers.get("Content-Length","0"))>limit:

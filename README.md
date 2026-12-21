@@ -19,15 +19,15 @@ cd luma-engine
 bash scripts/install-arch.sh
 ```
 
-Reboot and select **Luma (Eclipse 0.10.3)** on the sign-in screen.
+Reboot and select **Luma (Eclipse 0.11.0)** on the sign-in screen.
 
 The build log is in build-session/install-*.log. Use LUMA_JOBS=1 on low-memory machines. Repeat installation backs up the matching session under /usr/local/lib/.luma-backup.*. Custom greeter files and other display managers are preserved. Use a working graphics driver with DRM/KMS and enable 3D acceleration in a VM.
 
-On a fresh system the installer selects the bundled Luma greeter for the first boot. Upgrades leave the selected theme, image and user profile unchanged. To opt in on an older installation with no local SDDM theme selection, run `sudo /usr/local/lib/luma-0.10.3/bin/luma-login-theme install-default`. This does not reset an existing profile.
+On a fresh system the installer selects the bundled Luma greeter for the first boot. Upgrades leave the selected theme, image and user profile unchanged. To opt in on an older installation with no local SDDM theme selection, run `sudo /usr/local/lib/luma-0.11.0/bin/luma-login-theme install-default`. This does not reset an existing profile.
 
 ### If the session returns to sign-in
 
-Check `~/.local/share/sddm/wayland-session.log` and `sudo journalctl -b -u sddm` before retrying. If the primary GPU has no usable renderer, Luma switches to software mode automatically. To select it manually, try **Luma (Software)** in the session selector. This runs the desktop inside Weston using software rendering and still requires a working DRM/KMS display. It is slower and lacks native display configuration, screen sharing and some system controls. Choose **Luma (Eclipse 0.10.3)** to return to the native session.
+Check `~/.local/share/sddm/wayland-session.log` and `sudo journalctl -b -u sddm` before retrying. If the primary GPU has no usable renderer, Luma switches to software mode automatically. To select it manually, try **Luma (Software)** in the session selector. This runs the desktop inside Weston using software rendering and still requires a working DRM/KMS display. It is slower and lacks native display configuration, screen sharing and some system controls. Choose **Luma (Eclipse 0.11.0)** to return to the native session.
 
 ## Desktop widgets and animated backgrounds
 
@@ -35,8 +35,16 @@ Open **Settings → Personalization → Desktop widgets**. The ii, iRiS, Python 
 
 - Search for **Line Equalizer** to display the playback waveform. It uses the default output monitor. The other spectrum styles use CAVA.
 - Choose a city or GitHub username and press **Enable** to request weather or public activity. Each computer needs its own approval. Personal paths and cities stay out of exported themes.
-- Bluetooth charge and CPU temperature require hardware reporting those values. The inbox displays the new-message count from `~/Maildir/new` when available. Mail and AI shortcuts open the default mail handler and ChatGPT respectively. EasyEffects presets require EasyEffects and a locally installed preset.
-- Choose **Personalization → Background → Picture or video** for a local animated GIF, WebP or video. Videos loop silently. Selecting a file stops slideshow rotation.
+- Bluetooth charge and CPU temperature require hardware reporting those values. EasyEffects presets require local presets. Click a card to use Notes, Tasks, chat, Maildir / IMAP, water reminders and music tools. Online calendars use a read-only HTTPS iCalendar subscription. See the [widget guide in Persian](docs/widget-services-fa.md).
+- The Store opens with bundled designs offline. Third-party catalogs are optional and load only when selected. Legacy widget IDs remain for profile compatibility.
+
+## 0.11.0 essentials
+
+- **Settings → System → Luma Update** shows the version, source revision and live service restart counts. Daily checks are opt-in. Confirm an update to fetch the current stable GitHub binary, check its SHA-256 against release metadata and install it with Polkit authorization. When upgrading from a supported prior version, use Roll back to select the preceding desktop at next sign-in. Packages and personal files are retained. The session choice changes after sign-out.
+- The lock and greeter use Luma's own login face. Activating the Luma sign-in theme on a system with a Ryoku session wrapper selects the stock SDDM launcher and X11 greeter. The desktop itself stays on Wayland. Restore undoes the managed override.
+- Select a monitor before changing its wallpaper or brightness. External monitors must expose DDC/CI and a usable I²C bus. For fullscreen content, video playback and unnecessary widget updates pause on the covered output.
+- **Personalization → Profiles** can save or restore a private, unencrypted `.luma-profile` file. Keep it private. It includes local widget content and supported media up to 512 MiB. Apps, passwords and online permissions do not transfer.
+- **Win+.** opens symbols, **Win+H** opens local dictation, **Win+U** opens accessibility options. Dictation downloads the multilingual Whisper Tiny model once with permission. **Win+Ctrl+D** adds a desktop up to nine. **Win+Ctrl+F4** moves windows before removing a desktop.
 
 ## Test after reboot
 

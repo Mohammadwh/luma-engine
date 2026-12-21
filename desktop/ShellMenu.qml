@@ -120,8 +120,8 @@ Rectangle {
         case "overview":
             overview();
             divider = true;
-            for (let n = 1; n <= 4; ++n)
-                row("workspace-" + n, "Desktop " + n, desk.workspace === n ? "check" : "monitor", "Win+" + n);
+            for (let n = 1; n <= (desk.workspaceCount || 4); ++n)
+                row("workspace-" + n, "Desktop " + n, desk.workspace === n ? "check" : "monitor", "Win+Ctrl+" + n);
             break;
         case "layout":
             row("english", "English (US)", desk.layoutIndex === 0 ? "check" : "");

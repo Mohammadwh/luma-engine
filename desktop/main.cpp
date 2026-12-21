@@ -1,3 +1,4 @@
+#include "LumaUpdate.h"
 #include "Fonts.h"
 #include <QFont>
 #include "AppActions.h"
@@ -64,7 +65,13 @@ int main(int argc, char **argv) {
     }
     QQuickWindow::setDefaultAlphaBuffer(true);
     QGuiApplication app(argc, argv);
-    app.setApplicationVersion("0.10.3");
+    QFile release(QCoreApplication::applicationDirPath()+"/../RELEASE");
+    QString version = "0.11.0";
+    if (release.open(QIODevice::ReadOnly)) {
+        const QString stamp = QString::fromLatin1(release.read(48)).trimmed();
+        if (stamp.startsWith("v0.11.0-r") && stamp.mid(9).toUInt() > 0) version = stamp.mid(1);
+    }
+    app.setApplicationVersion(version);
     QQuickStyle::setStyle("Basic");
     Fonts fonts;
     auto args = app.arguments();
@@ -219,6 +226,11 @@ int main(int argc, char **argv) {
         context->setContextProperty("widgetImages", images.get());
         context->setContextProperty("lumaFaces",nativeCatalog());
         widgets = std::make_unique<WidgetData>();
+        auto updateSampler = [&appearance, service=widgets.get()] {
+            service->setPowerSaver(appearance.options().value("widgetSaver").toBool());
+        };
+        QObject::connect(&appearance, &Appearance::changed, widgets.get(), updateSampler);
+        updateSampler();
         context->setContextProperty("widgetData", widgets.get());
     }
     if (mode == "--settings") {
@@ -229,6 +241,7 @@ int main(int argc, char **argv) {
         loginSettings = std::make_unique<LoginSettings>();
         context->setContextProperty("lumaAccounts", accounts.get());
         context->setContextProperty("lumaLogin", loginSettings.get());
+        context->setContextProperty("lumaUpdate", new LumaUpdate(&engine));
         apps = std::make_unique<SettingsApps>();
         displays = std::make_unique<DisplayControl>();
         context->setContextProperty("lumaDisplays", displays.get());
@@ -268,6 +281,13 @@ int main(int argc, char **argv) {
     context->setContextProperty("trayModel", tray.get());
     context->setContextProperty("trayMenu", trayMenu.get());
     context->setContextProperty("notifications", alerts.get());
+    if (native) {
+        auto *updates = new LumaUpdate(&engine, true);
+        QObject::connect(updates, &LumaUpdate::updateReady, alerts.get(), [service = alerts.get()](const QString &tag) {
+            service->Notify("Luma Update", 0, "", tag + " is available",
+                            "Open Settings → System to review and install.", {}, {}, 9000);
+        });
+    }
     if (native) {
         // The desktop-specific association takes priority over another
         // desktop's generic mimeapps.list. Never replace an existing choice.

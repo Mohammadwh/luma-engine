@@ -3,8 +3,8 @@
 
 headerbar,
 .titlebar:not(headerbar) {
-  background-color: #191829;
-  background-image: linear-gradient(to bottom, #211f36, #191829);
+  background-color: #1c1b31;
+  background-image: linear-gradient(to bottom, #201f36, #1c1b31);
   color: #f4f2ff;
   border-bottom-color: #36354a;
   padding-right: 0;
@@ -89,3 +89,8 @@ headerbar.titlebar button.titlebutton.close:hover,
 }
 .maximized .titlebar button.titlebutton.close:hover { border-top-right-radius: 0; }
 .titlebar button.titlebutton.close:active { background-color: #a2251a; }
+
+/* Keep the Luma glyphs visible in inactive and maximized windows. */
+button.titlebutton:backdrop { opacity: 0.72; }
+button.titlebutton:disabled { opacity: 0.4; }
+button.titlebutton:focus { outline: 1px solid #bda5f7; outline-offset: -3px; }

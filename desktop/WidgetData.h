@@ -1,5 +1,7 @@
 #pragma once
 #include <QObject>
+#include <QSettings>
+#include <QHash>
 #include <QElapsedTimer>
 #include <QStringList>
 #include <QProcess>
@@ -15,6 +17,12 @@ class WidgetData final : public QObject {
     Q_PROPERTY(int storage MEMBER diskPercent NOTIFY systemChanged)
     Q_PROPERTY(int temperature MEMBER degrees NOTIFY systemChanged)
     Q_INVOKABLE int localMailCount() const;
+    Q_PROPERTY(QString embeddedLyrics MEMBER lyrics NOTIFY mediaChanged)
+    Q_PROPERTY(qint64 positionMs MEMBER position NOTIFY positionChanged)
+    Q_PROPERTY(QVariantList onlineEvents MEMBER calendarRows NOTIFY calendarChanged)
+    Q_PROPERTY(QString calendarStatus MEMBER calendarNotice NOTIFY calendarChanged)
+    Q_PROPERTY(bool calendarEnabled READ calendarEnabled NOTIFY calendarChanged)
+    Q_PROPERTY(QVariantMap water MEMBER hydration NOTIFY hydrationChanged)
     Q_PROPERTY(int cpu READ cpu NOTIFY systemChanged)
     Q_PROPERTY(int memory READ memory NOTIFY systemChanged)
     Q_PROPERTY(QVariantList waveform READ waveform NOTIFY waveChanged)
@@ -41,6 +49,14 @@ class WidgetData final : public QObject {
     QString artist() const { return performer; }
     bool playing() const { return active; }
     QStringList mediaActions() const { return actions; }
+    Q_INVOKABLE int widgetRequest(const QVariantMap &request);
+    Q_INVOKABLE void cancelRequest(int token);
+    Q_INVOKABLE QStringList effectPresets() const;
+    Q_INVOKABLE bool setCalendar(const QString &url);
+    Q_INVOKABLE void refreshCalendar(bool force);
+    Q_INVOKABLE void updateWater(int delta, bool remind);
+    Q_INVOKABLE void waterOptions(int goal, int minutes);
+    bool calendarEnabled() const { return !calendarUrl.isEmpty(); }
     Q_INVOKABLE void mediaCommand(const QString &command);
     QStringList zones() const;
     qint64 screenSeconds() const { return activeMs / 1000; }
@@ -49,8 +65,13 @@ class WidgetData final : public QObject {
     Q_INVOKABLE qint64 uptimeSeconds() const;
     Q_INVOKABLE bool refreshDue();
     Q_INVOKABLE void watch(const QString &kind, bool enabled);
+    void setPowerSaver(bool enabled);
 
   signals:
+    void widgetResponse(int token, QVariantMap result);
+    void calendarChanged();
+    void hydrationChanged();
+    void positionChanged();
     void screenChanged();
     void waveChanged();
     void audioChanged();
@@ -60,6 +81,13 @@ class WidgetData final : public QObject {
 
   private:
     friend class WidgetDataTest;
+    int requestId = 0, calendarRequest = 0;
+    QString calendarNotice, calendarUrl, lyrics;
+    QVariantMap hydration;
+    QVariantList calendarRows;
+    QSettings local;
+    qint64 position = 0, nextFetch = 0;
+    QHash<int,QProcess*> jobs;
     void sampleSystem();
     void pollSession();
     void recordInterval(const QVariantMap &state, qint64 milliseconds);
@@ -93,5 +121,6 @@ class WidgetData final : public QObject {
     QByteArray partial;
     QString status, track, performer;
     bool active = false;
+    bool saver = false, restartAudio = false;
     bool pulse = false;
 };

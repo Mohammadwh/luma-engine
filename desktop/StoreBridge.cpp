@@ -17,6 +17,7 @@ constexpr qsizetype maxOutput = 42 * 1024 * 1024;
 constexpr qsizetype maxPreviewOutput = 16 * 1024;
 constexpr qsizetype maxWaiting = 64;
 constexpr int previewSlots = 3;
+const QStringList catalogs{"all","community","legacy","online"};
 const QStringList providers{"ryoku","login","omarchy"};
 
 bool validId(const QString &id) {
@@ -83,14 +84,19 @@ QVariantList entries(const QJsonArray &items, const QString &category) {
         // The UI uses a stable catalog key. Only the original validated pair
         // ever crosses back into the helper, cache or external links.
         const auto rawId = row.value("id").toString();
-        const auto provider = category == "all" ? row.value("provider").toString() : category;
-        if (!providers.contains(provider) || !validId(rawId)) continue;
-        const auto id = category == "all" ? provider + ":" + rawId : rawId;
+        const bool grouped = catalogs.contains(category);
+        const auto provider = grouped ? row.value("provider").toString() : category;
+        const bool local = provider == "luma";
+        if (!validId(rawId) || (category == "all" ? !local : !providers.contains(provider))) continue;
+        if (category == "community" && provider != "omarchy") continue;
+        if (category == "legacy" && provider == "omarchy") continue;
+        const auto id = grouped ? provider + ":" + rawId : rawId;
         if (seen.contains(id)) continue;
         seen.insert(id);
         QString kind = row.value("kind").toString();
         const bool native = faces.contains(kind) || (provider == "ryoku" && ryokuFaces.contains(kind));
-        if (provider == "login" ? kind != "login" : !native) kind.clear();
+        const bool login = provider == "login" || (local && kind == "login");
+        if (login ? kind != "login" : !native) kind.clear();
         QStringList tags;
         for (const auto &value : row.value("tags").toArray()) {
             const auto tag = value.toString().simplified().left(50);
@@ -99,20 +105,20 @@ QVariantList entries(const QJsonArray &items, const QString &category) {
         }
         const auto installed = row.value("installed").toBool();
         const auto preview = previewFile(row.value("preview").toString(),provider,rawId,installed);
-        const auto widget = kind == "login" ? QVariantMap{} : specFor(row.value("widget").toObject(),kind);
+        const auto widget = !local && login ? QVariantMap{} : specFor(row.value("widget").toObject(),kind);
         result << QVariantMap{{"id",id},{"rawId",rawId},{"provider",provider},{"kind",kind},
             {"section",row.value("section").toString("Other").left(64)},
             {"name",row.value("name").toString(rawId).left(160)},
             {"summary",row.value("summary").toString().left(600)},
             {"tags",tags},{"widget",widget},
-            {"desktopWidget",provider != "login" && (row.value("desktopWidget").toBool() || !kind.isEmpty())},
+            {"desktopWidget",!login && (row.value("desktopWidget").toBool() || !kind.isEmpty())},
             {"description",row.value("description").toString().left(1300)},
             {"author",row.value("author").toString().left(160)},
             {"accent",color(row.value("accent").toString())},
             {"hasPreview",!preview.isEmpty() || row.value("hasPreview").toBool()},
             {"motion",row.value("motion").toBool()},
             {"preview",preview},{"installed",installed},
-            {"source",provider == "omarchy" ? QStringLiteral("Omarchy") : QStringLiteral("Ryostore")},
+            {"source",local ? QStringLiteral("Luma") : provider == "omarchy" ? QStringLiteral("Omarchy") : QStringLiteral("Ryostore")},
             {"version",row.value("version").toString().left(80)}};
     }
     return result;
@@ -185,7 +191,7 @@ void StoreBridge::source(const QString &id) {
 
 void StoreBridge::browse(const QString &key, bool forceRefresh) {
     if (busy()) return;
-    if (key != "all" && !providers.contains(key)) return report("Unknown catalog.");
+    if (!catalogs.contains(key) && !providers.contains(key)) return report("Unknown catalog.");
     cancelPreviews();
     if (category != key) {
         catalog.clear();
@@ -377,7 +383,7 @@ void StoreBridge::start(const QStringList &args) {
     });
     deadline.start(110000);
     worker->start("/usr/bin/python3",QStringList{"-I",script}+args);
-    if (busy()) report(request.isEmpty() ? "Loading catalog…" : "Downloading design…");
+    if (busy()) report(request.isEmpty() ? "Loading catalog…" : "Preparing design…");
 }
 
 void StoreBridge::cancel() { stop("Canceled."); }

@@ -2,6 +2,7 @@
 #include "GlassTexture.h"
 #include "PersonalizationOptions.h"
 #include <QBuffer>
+#include <QCoreApplication>
 #include <QProcess>
 #include <QColor>
 #include <QDir>
@@ -16,6 +17,19 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+
+// Rebase only media shipped under a versioned Luma installation. Absolute
+// paths to user pictures, URLs, and missing files without a match are preserved.
+QString Appearance::installedMedia(const QString &path, const QString &assets) {
+    if (!path.startsWith("/usr/local/lib/luma-")) return path;
+    static const QRegularExpression pattern(QStringLiteral(
+        R"(\A/usr/local/lib/luma-[0-9]+(?:\.[0-9]+){2}/share/luma/desktop/(wallpaper\.png|(?:backgrounds|logos|motion)/[A-Za-z0-9_-]+\.(?:webp|png|mp4))\z)"));
+    const auto match = pattern.match(path);
+    if (!match.hasMatch()) return path;
+    const auto base = assets.isEmpty() ? QCoreApplication::applicationDirPath()+"/../share/luma/desktop" : assets;
+    const QFileInfo file(QDir::cleanPath(base + "/" + match.captured(1)));
+    return file.isFile() && file.isReadable() ? file.absoluteFilePath() : path;
+}
 
 namespace {
 static bool playableBackground(const QString &path) {
@@ -75,6 +89,11 @@ bool presetLogo(const QVariantMap &values) {
     }
 }
 
+bool outputId(const QString &name) {
+    static const QRegularExpression safe(R"(^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}$)");
+    return safe.match(name).hasMatch() && name != "__proto__" && name != "constructor";
+}
+
 QVariantMap normalized(const QVariantMap &in) {
     const auto flag = [&](const char *key, bool fallback) {
         const auto v = in.value(key);
@@ -86,7 +105,7 @@ QVariantMap normalized(const QVariantMap &in) {
         return ok ? std::clamp(n, low, high) : value;
     };
     const QColor accent(in.value("accent").toString());
-    const auto file = in.value("wallpaper").toString();
+    const auto file = Appearance::installedMedia(in.value("wallpaper").toString());
     const QFileInfo image(file);
     const bool custom = !file.isEmpty() && image.isAbsolute() && !file.contains(QChar::Null)
                         && image.isFile() && image.isReadable();
@@ -100,6 +119,16 @@ QVariantMap normalized(const QVariantMap &in) {
             {"animations", flag("animations", true)},
             {"taskbarLeft", flag("taskbarLeft", false)},
             {"showSearch", flag("showSearch", true)}};
+    QVariantMap pictures;
+    const auto overrides = in.value("outputWallpapers").toMap();
+    for (auto it = overrides.cbegin(); it != overrides.cend() && pictures.size() < 32; ++it) {
+        const auto path = Appearance::installedMedia(it.value().toString());
+        if (!outputId(it.key()) || path.size() > 4096 || path.contains(QChar::Null)) continue;
+        const QFileInfo entry(path);
+        if (!path.isEmpty() && entry.isAbsolute() && entry.isFile() && entry.isReadable())
+            pictures.insert(it.key(), path);
+    }
+    out["outputWallpapers"] = pictures;
     // Quick Settings has a dedicated tile editor. Persist the order alongside
     // the other appearance options so profile switches restore it too.
     static const QStringList allowed{"wifi", "bluetooth", "airplane", "saver", "focus",
@@ -113,6 +142,19 @@ QVariantMap normalized(const QVariantMap &in) {
     out["rotationEnabled"] = flag("rotationEnabled",false);
     out["rotationPeriod"] = number("rotationPeriod",2,0,7);
     extendOptions(out, in);
+    for (const auto *key : {"loginPicture", "barStartPicture"}) {
+        const auto source = QUrl(out.value(key).toString()).toLocalFile();
+        const auto resolved = Appearance::installedMedia(source);
+        if (resolved != source) out[key] = QUrl::fromLocalFile(resolved).toString();
+    }
+    auto widgets = out.value("desktopWidgets").toList();
+    for (auto &entry : widgets) {
+        auto item = entry.toMap();
+        if (!item.contains("picture")) continue;
+        item["picture"] = Appearance::installedMedia(item.value("picture").toString());
+        entry = item;
+    }
+    out["desktopWidgets"] = widgets;
     if (presetLogo(in)) out.insert("barStart",0);
     out.insert("barLogoVersion",1);
     // Upgrade the former default once. Keep manual dimensions and imported profiles.
@@ -259,9 +301,21 @@ bool Appearance::commit(const QVariantMap &changes, Edit edit) {
         return false;
     }
     auto values = previous;
-    for (auto it = changes.cbegin(); it != changes.cend(); ++it)
-        if (standard.contains(it.key()))
-            values.insert(it.key(), it.value());
+    if (edit == Edit::Output) {
+        // Merge a single connector under the same lock as the rest of the
+        // settings. Another open window may just have changed a different one.
+        auto overrides = previous.value("outputWallpapers").toMap();
+        const auto name = changes.value("output").toString();
+        const auto path = changes.value("path").toString();
+        if (path.isEmpty()) overrides.remove(name);
+        else overrides.insert(name, path);
+        if (overrides.size() > 32) return report("Too many individual display backgrounds.");
+        values.insert("outputWallpapers", overrides);
+    } else {
+        for (auto it = changes.cbegin(); it != changes.cend(); ++it)
+            if (standard.contains(it.key()))
+                values.insert(it.key(), it.value());
+    }
     if (changes.contains("wallpaperMode") && changes["wallpaperMode"].toInt()!=0)
         values["rotationEnabled"]=false;
     if (changes.contains("barTop") && !changes.contains("barEdge"))
@@ -311,6 +365,7 @@ bool Appearance::commit(const QVariantMap &changes, Edit edit) {
 bool Appearance::apply(const QVariantMap &changes) {
     auto filtered = changes;
     filtered.remove("wallpaper");
+    filtered.remove("outputWallpapers");
     filtered.remove("barStartPicture");
     return commit(filtered);
 }
@@ -337,6 +392,23 @@ bool Appearance::setStartLogo(const QUrl &image) {
 }
 
 QVariantList Appearance::cursorThemes() const { return CursorThemes::list(); }
+
+QVariantMap Appearance::outputWallpaperUrls() const {
+    auto urls = current.value("outputWallpapers").toMap();
+    for (auto &value : urls) value = QUrl::fromLocalFile(value.toString());
+    return urls;
+}
+
+bool Appearance::setOutputWallpaper(const QString &output, const QUrl &image) {
+    if (output.isEmpty()) return setWallpaper(image);
+    if (!outputId(output)) return report("Choose a connected display.");
+    const QString name = image.toLocalFile();
+    if (!image.isEmpty() && (!image.isLocalFile() || !image.authority().isEmpty() || image.hasQuery() ||
+        image.hasFragment() || name.size() > 4096 || name.contains(QChar::Null) ||
+        !QFileInfo(name).isAbsolute() || !QFileInfo(name).isFile() || !playableBackground(name)))
+        return report("Choose a local picture, GIF, MP4, MOV, MKV or WebM video.");
+    return commit({{"output", output}, {"path", name}}, Edit::Output);
+}
 
 bool Appearance::setWallpaper(const QUrl &image) {
     const QString name = image.toLocalFile();
@@ -413,7 +485,7 @@ bool Appearance::loadProfile(const QString &input) {
     if (presetLogo(settings)) settings.insert("barStart",0);
     if (settings.isEmpty())
         return report("This profile no longer exists.");
-    const auto wallpaper = settings.value("wallpaper").toString();
+    const auto wallpaper = installedMedia(settings.value("wallpaper").toString());
     if (!wallpaper.isEmpty() && (!QFileInfo(wallpaper).isAbsolute() || !QFileInfo(wallpaper).isFile()
         || !playableBackground(wallpaper)))
         return report("This profile's background image is no longer available.");
@@ -439,6 +511,7 @@ bool Appearance::exportProfile(const QString &input) {
     auto options = normalized(raw);
     options["desktopWidgets"] = LumaWidgets::portable(options.value("desktopWidgets").toList());
     options.remove("wallpaper");
+    options.remove("outputWallpapers");
     options.remove("rotationEnabled");
     options.remove("loginPicture");
     options.remove("barStartPicture");
@@ -480,7 +553,7 @@ bool Appearance::importProfile(const QUrl &file) {
         || QJsonValue::fromVariant(document.value("version")) != QJsonValue(1))
         return report("Choose a valid Luma theme file on this computer.");
     auto options = document.value("options").toMap();
-    if (options.isEmpty() || options.contains("rotationEnabled") || options.contains("wallpaper") || options.contains("loginPicture")
+    if (options.isEmpty() || options.contains("rotationEnabled") || options.contains("wallpaper") || options.contains("outputWallpapers") || options.contains("loginPicture")
         || options.contains("barStartPicture") || options.value("barStart").toInt() == 4)
         return report("The theme has no settings or references a local image.");
     for (const auto &entry : options.value("desktopWidgets").toList()) {
@@ -499,6 +572,8 @@ bool Appearance::importProfile(const QUrl &file) {
     if (presetLogo(options)) options.insert("barStart",0);
     return commit(options);
 }
+
+#include "PortableProfile.inc"
 
 GlassProvider::GlassProvider() : QQuickImageProvider(QQuickImageProvider::Image) {}
 

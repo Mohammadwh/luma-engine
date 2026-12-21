@@ -117,6 +117,28 @@ elif command == 'preview':
         QTRY_VERIFY(!store.previewUrl("4").isEmpty());
     }
 
+    void offlineCatalog() {
+        if (!QFileInfo("/usr/bin/python3").isExecutable()) QSKIP("Python 3 is unavailable");
+        StoreBridge store(QStringLiteral(LUMA_QML_DIR "/../scripts/luma-store"),nullptr);
+        QSignalSpy ready(&store,&StoreBridge::ready);
+        store.browse("all");
+        QTRY_VERIFY(!store.busy());
+        QVERIFY(!store.items().isEmpty());
+        const auto login = store.item("luma:midnight");
+        QCOMPARE(login.value("kind").toString(),QString("login"));
+        QVERIFY(!login.value("desktopWidget").toBool());
+        QCOMPARE(login.value("widget").toMap().value("loginDim").toInt(),34);
+        QVERIFY(store.itemSourceUrl("luma:midnight").isEmpty());
+        for (const auto &entry : store.items()) {
+            const auto row = entry.toMap();
+            QCOMPARE(row.value("source").toString(),QString("Luma"));
+            QVERIFY(!row.value("kind").toString().isEmpty());
+            store.install(row.value("id").toString());
+            QTRY_COMPARE(ready.size(),1);
+            QCOMPARE(ready.takeFirst().first().toMap(),row.value("widget").toMap());
+        }
+    }
+
     void unifiedCatalog() {
         if (!QFileInfo("/usr/bin/python3").isExecutable()) QSKIP("Python 3 is unavailable");
         QTemporaryDir tmp;
@@ -140,7 +162,7 @@ def image(source):
     file.write_bytes(b'test')
     return file.as_uri()
 if action == 'browse':
-    assert provider == 'all'
+    assert provider == 'online'
     widget = dict(id='clock', kind='clock', section='Clocks', hasPreview=True)
     print(json.dumps(dict(message=key,items=[
         dict(widget,provider='ryoku',preview=image('ryoku')),
@@ -164,7 +186,7 @@ elif action == 'install':
         StoreBridge bridge(helper.fileName(),nullptr);
         QSignalSpy previews(&bridge,&StoreBridge::previewReady);
         QSignalSpy ready(&bridge,&StoreBridge::ready);
-        bridge.browse("all");
+        bridge.browse("online");
         QTRY_VERIFY(!bridge.busy());
         QCOMPARE(bridge.message(),QString("cached"));
         QCOMPARE(bridge.items().size(),4);
@@ -208,7 +230,7 @@ elif action == 'install':
                      bridge.item(key).value("kind").toString());
             QVERIFY(bridge.item(key).value("installed").toBool());
         }
-        bridge.browse("all",true);
+        bridge.browse("online",true);
         QTRY_VERIFY(!bridge.busy());
         QCOMPARE(bridge.message(),QString("refresh"));
         QVERIFY(bridge.item("omarchy:clock").contains("rawId"));
@@ -239,7 +261,7 @@ elif action == 'install':
         helper.close();
         StoreBridge bridge(helper.fileName(),nullptr);
         QSignalSpy ready(&bridge,&StoreBridge::ready);
-        bridge.browse("all");
+        bridge.browse("online");
         QTRY_VERIFY(!bridge.busy());
         QCOMPARE(bridge.items().size(),7);
         for (const QString &kind : QStringList{"image","battery","screen","controls"}) {
@@ -309,7 +331,7 @@ elif action=="motion":
         StoreBridge bridge(helper.fileName(),nullptr);
         QSignalSpy motion(&bridge,&StoreBridge::motionReady);
         QSignalSpy posters(&bridge,&StoreBridge::previewReady);
-        bridge.browse("all");
+        bridge.browse("online");
         QTRY_VERIFY(!bridge.busy());
         QSignalSpy changes(&bridge,&StoreBridge::changed);
         QVERIFY(bridge.hasMotion("login:coffee"));
@@ -347,7 +369,7 @@ elif action=="motion":
             QCOMPARE(event.at(2).toString().isEmpty(),id == "still");
         }
         QCOMPARE(changes.size(),0);
-        bridge.browse("all",true);
+        bridge.browse("online",true);
         QTRY_VERIFY(!bridge.busy());
         QVERIFY(!bridge.hasMotion("omarchy:coffee"));
     }

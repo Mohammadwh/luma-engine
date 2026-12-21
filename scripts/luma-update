@@ -1,0 +1,207 @@
+#!/usr/bin/python3 -I
+"""Updates only the installed Luma session. No paths or URLs accepted from the caller."""
+import fcntl
+import hashlib
+import json
+import os
+import re
+import socket
+import subprocess as sp
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSIONS = Path("/usr/local/lib")
+SESSIONS = Path("/usr/share/wayland-sessions")
+SERVICE = Path("/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.luma.service")
+REPO = "Mohammadwh/luma-engine"
+LATEST = "https://api.github.com/repos/" + REPO + "/releases/latest"
+VERSION = "0.11.0"
+MAX = 256 * 1024**2
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def parts(tag):
+    match = re.fullmatch(r"v(\d{1,5})\.(\d{1,5})\.(\d{1,5})(?:-r(\d{1,5}))?", tag)
+    require(match, "Unrecognized release version.")
+    return tuple(int(i or "0") for i in match.groups())
+
+
+def installed():
+    file = ROOT / "RELEASE"
+    return file.read_text().strip() if file.exists() else "v" + VERSION
+
+
+def select(info):
+    tag = info["tag_name"]
+    parts(tag)
+    require(not info["draft"] and not info["prerelease"], "Expected a stable release.")
+    version = tag[1:].split("-")[0]
+    name = "luma-" + version + "-arch-x86_64.tar.zst"
+    matches = [a for a in info["assets"] if a["name"] == name and a["state"] == "uploaded"]
+    require(len(matches) == 1, "The x86_64 package is not ready.")
+    asset = matches[0]
+    url = f"https://github.com/{REPO}/releases/download/{tag}/{name}"
+    require(asset["browser_download_url"] == url and 0 < asset["size"] <= MAX
+            and re.fullmatch("sha256:[0-9a-f]{64}", asset.get("digest") or ""), "Invalid package metadata.")
+    return tag, asset
+
+
+def fetch(url, limit, sink=sp.PIPE):
+    cmd = ["/usr/bin/curl", "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+           "--retry", "2", "--max-filesize", str(limit), "--connect-timeout", "12",
+           "--max-time", "600" if limit > 2**20 else "35", "-H", "Cache-Control: no-cache", url]
+    if os.geteuid() == 0:
+        cmd = ["/usr/bin/setpriv", "--reuid=nobody", "--regid=nobody", "--clear-groups", "--no-new-privs"] + cmd
+    proc = sp.run(cmd, stdout=sink, stderr=sp.DEVNULL)
+    require(not proc.returncode, "Download failed. Check your connection to GitHub and try again.")
+    return proc.stdout
+
+
+def unpack(archive, base, asset):
+    with archive.open("rb") as src:
+        require(archive.stat().st_size == asset["size"] and
+                "sha256:" + hashlib.file_digest(src, "sha256").hexdigest() == asset["digest"],
+                "Checksum mismatch. Nothing installed.")
+    folder = asset["name"].removesuffix(".tar.zst")
+    total = count = 0
+    with sp.Popen(["/usr/bin/zstd", "-dc", str(archive)], stdout=sp.PIPE) as proc:
+        with tarfile.open(fileobj=proc.stdout, mode="r|") as stream:
+            for member in stream:
+                total += member.size
+                count += 1
+                path = Path(member.name)
+                require((member.isdir() or member.isfile()) and path.parts and path.parts[0] == folder
+                        and ".." not in path.parts and total <= MAX * 2 and count <= 20000, "Invalid archive.")
+                stream.extract(member, base, filter="data")
+        require(len(proc.stdout.read(65537)) <= 65536 and proc.wait() == 0, "Damaged archive.")
+    root = base / folder
+    for item in ["scripts/install-session.sh", "desktop/luma.desktop", "runtime.txt", "REVISION",
+                 "stage/bin/luma-compositor", "stage/bin/luma-auth", "stage/bin/luma-desktop",
+                 "stage/share/luma/desktop/Authorize.qml"]:
+        require((root / item).is_file(), "Incomplete release.")
+    require(re.fullmatch("[a-f0-9]{40}", (root / "REVISION").read_text().strip()), "Missing source revision.")
+    return root
+
+
+def entry(prefix):
+    return SESSIONS / (prefix.name + ".desktop")
+
+
+def stock(prefix):
+    return prefix / "share/luma/luma.desktop"
+
+
+def managed(prefix):
+    require(prefix.parent == VERSIONS and re.fullmatch(r"luma-\d+\.\d+\.\d+", prefix.name),
+            "Unrecognized Luma installation.")
+    for file in [prefix, stock(prefix), prefix / "bin/luma-compositor", prefix / "bin/luma-file-chooser"]:
+        st = file.lstat()
+        require(st.st_uid == 0 and not st.st_mode & 0o022 and not file.is_symlink(), "Unsafe installation permissions.")
+    require(("TryExec=" + str(prefix / "bin/luma-compositor")) in stock(prefix).read_text().splitlines(),
+            "Invalid desktop entry.")
+
+
+def active():
+    managed(ROOT)
+    require(not entry(ROOT).is_symlink() and entry(ROOT).read_bytes() == stock(ROOT).read_bytes(),
+            "Sign in to the installed version of Luma first.")
+
+
+def write_atomic(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(data)
+        os.fchmod(tmp.fileno(), 0o644)
+    os.replace(tmp.name, path)
+
+
+def rollback():
+    previous = VERSIONS / (ROOT / "PREVIOUS").read_text().strip()
+    managed(previous)
+    require(previous != ROOT and not os.path.lexists(entry(previous)), "Previous desktop entry already exists.")
+    service = SERVICE.read_bytes()
+    require(b"# Installed by Luma" in service and str(ROOT).encode() in service, "Custom portal preserved.")
+    write_atomic(entry(previous), stock(previous).read_bytes())
+    try:
+        write_atomic(SERVICE, service.replace(str(ROOT).encode(), str(previous).encode()))
+        entry(ROOT).unlink()
+    except Exception:
+        write_atomic(SERVICE, service)
+        entry(previous).unlink(missing_ok=True)
+        raise
+    return "Previous desktop restored. Sign out and select Luma " + previous.name[5:] + "."
+
+
+def apply(tag, asset):
+    require(parts(tag) > parts(installed()), "Already up to date.")
+    with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="luma-release-") as directory:
+        base = Path(directory)
+        archive = base / "bundle"
+        with archive.open("wb") as out:
+            fetch(asset["browser_download_url"], asset["size"], out)
+        root = unpack(archive, base, asset)
+        (root / "RELEASE").write_text(tag + "\n")
+        deps = (root / "runtime.txt").read_text().split()
+        require(deps and all(re.fullmatch("[a-z0-9][a-z0-9@+._-]*", d) for d in deps), "Invalid dependencies.")
+        missing = sp.run(["/usr/bin/pacman", "-T", *deps], capture_output=True, text=True)
+        require(missing.returncode in (0,127), "Cannot check Arch dependencies.")
+        if missing.stdout.strip():
+            names = missing.stdout.split()
+            require(set(names) <= set(deps), "Invalid package names.")
+            sp.run(["/usr/bin/pacman","-S","--needed","--noconfirm","--",*names], check=True, stdout=sp.DEVNULL)
+        sp.run(["/usr/bin/bash", "scripts/install-session.sh", str(root / "stage"), "--upgrade"],
+               cwd=root, check=True, stdout=sp.DEVNULL)
+    return tag + " installed. Sign out and back in to switch."
+
+
+def health():
+    address = os.environ.get("LUMA_CONTROL")
+    require(address, "Open Settings in a Luma desktop session.")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as probe:
+        with tempfile.TemporaryDirectory(dir=os.environ["XDG_RUNTIME_DIR"]) as tmp:
+            probe.settimeout(2)
+            probe.bind(tmp + "/health")
+            probe.sendto(b"health", address)
+            stats = dict(item.split("=", 1) for item in probe.recv(1024).decode("ascii").split())
+    lines = []
+    for key, title in [("shell","Desktop"), ("auth","Authentication"), ("cast","Screen sharing")]:
+        lines.append(f"{title}   ·   {stats[key]}   ·   restarts {stats[key+'_restarts']}")
+    return "\n".join(lines)
+
+
+def main(args):
+    if args == ["health"]:
+        return dict(message=health())
+    if args == ["check"]:
+        tag, _ = select(json.loads(fetch(LATEST, 2**20)))
+        newer = parts(tag) > parts(installed())
+        return dict(tag=tag, available=newer, message=f"{tag} is available." if newer else "Luma is up to date.")
+    require(os.geteuid() == 0, "Administrator authorization required.")
+    os.environ.clear()
+    os.environ.update(PATH="/usr/bin", HOME="/root", LANG="C.UTF-8")
+    os.chdir("/")
+    os.umask(0o022)
+    with open("/run/luma-update.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_NB | fcntl.LOCK_EX)
+        active()
+        if args == ["rollback"]:
+            return dict(message=rollback())
+        require(len(args) == 2 and args[0] == "install", "Unknown operation.")
+        tag, asset = select(json.loads(fetch(LATEST, 2**20)))
+        require(tag == args[1], "The release changed. Check for updates again.")
+        return dict(message=apply(tag, asset))
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(main(sys.argv[1:])))
+    except (ValueError, OSError, sp.SubprocessError, KeyError, TypeError, tarfile.TarError) as error:
+        print(json.dumps(dict(message=str(error) if isinstance(error, ValueError) else
+                              "Could not complete the operation. Check the installed session and package manager.")))
+        sys.exit(1)

@@ -162,6 +162,85 @@ echo "VCP 10 C 110 100"
         QVERIFY(!power.busy());
         QCOMPARE(log(), "--bus 10 getvcp 10 --terse\n");
     }
+    void independentDisplays() {
+        monitor();
+        file("/backlight/test/brightness", "40");
+        file("/brightnessctl", R"(#!/bin/sh
+echo "$@" >> "$LUMA_TEST_ROOT/calls"
+echo "test,backlight,20,40%,50"
+)", true);
+        for (const auto &port : {QString("DP-1"), QString("eDP-1")}) {
+            file("/drm/card0-" + port + "/enabled", "enabled");
+            file("/drm/card0-" + port + "/status", "connected");
+            file("/drm/card0-" + port + "/edid", port.toUtf8());
+        }
+        QVERIFY(QDir().mkpath(root + "/i2c-7"));
+        QVERIFY(QFile::link(root + "/i2c-7", root + "/drm/card0-HDMI-A-2/ddc"));
+        QuickPower power;
+        power.m_root = root;
+        auto *panel = power.forOutput("eDP-1");
+        auto *hdmi = power.forOutput("HDMI-A-2");
+        auto *dp = power.forOutput("DP-1");
+        QVERIFY(panel && hdmi && dp);
+        QCOMPARE(hdmi, power.forOutput("card0-HDMI-A-2"));
+        QVERIFY(!power.forOutput("../fake"));
+        dp->refreshDisplay();
+        QTRY_VERIFY(!dp->readingDisplay());
+        QCOMPARE(dp->brightness(), -1);
+        QVERIFY(log().isEmpty()); // no DDC route; never fall back to the wrong output
+        QVERIFY(QDir().mkpath(root + "/drm/card0-DP-1/i2c-8"));
+        panel->refreshDisplay();
+        hdmi->refreshDisplay();
+        dp->refreshDisplay();
+        QTRY_COMPARE(panel->brightness(), 40);
+        QTRY_COMPARE(hdmi->brightness(), 15);
+        QTRY_COMPARE(dp->brightness(), 15);
+        hdmi->setBrightness(48);
+        hdmi->setBrightness(80);
+        dp->setBrightness(25);
+        panel->setBrightness(45);
+        QTRY_VERIFY(!hdmi->busy() && !dp->busy() && !panel->busy());
+        QCOMPARE(hdmi->brightness(), 80);
+        QCOMPARE(dp->brightness(), 25);
+        QCOMPARE(panel->brightness(), 45);
+        QVERIFY(log().contains("--bus 7 setvcp 10 160"));
+        QVERIFY(log().contains("--bus 8 setvcp 10 50"));
+        QVERIFY(log().contains("-c backlight set 45%"));
+        QVERIFY(!log().contains("--display 1"));
+        file("/drm/card0-DP-1/status", "disconnected");
+        const auto writes = log().count("setvcp");
+        dp->setBrightness(85);
+        QTRY_VERIFY(!dp->busy());
+        QCOMPARE(log().count("setvcp"), writes);
+        QCOMPARE(dp->brightness(), -1);
+    }
+    void routeByUniqueEdidOnly() {
+        monitor();
+        file("/drm/card0-DP-2/enabled", "enabled");
+        file("/drm/card0-DP-2/status", "connected");
+        const auto id = QByteArray(128, 'x');
+        file("/drm/card0-DP-2/edid", id);
+        file("/drm/card0-HDMI-A-2/edid", id);
+        QuickPower power;
+        power.m_root = root;
+        auto *dp = power.forOutput("DP-2");
+        QVERIFY(dp);
+        dp->refreshDisplay();
+        QTRY_VERIFY(!dp->readingDisplay());
+        QCOMPARE(dp->brightness(), -1);
+        QVERIFY(log().isEmpty());
+        file("/drm/card0-HDMI-A-2/edid", QByteArray(128, 'y'));
+        dp->refreshDisplay();
+        QTRY_COMPARE(dp->brightness(), 15);
+        dp->setBrightness(75);
+        QTRY_VERIFY(!dp->busy());
+        QVERIFY(log().contains("--edid " + id.toHex() + " setvcp 10 150"));
+        file("/drm/card0-HDMI-A-2/edid", id);
+        dp->setBrightness(85);
+        QTRY_VERIFY(!dp->busy());
+        QCOMPARE(dp->brightness(), -1);
+        QCOMPARE(log().count("setvcp"), 1);
+    }
     void previewIsInert() {
         monitor();
         qputenv("LUMA_PRIVATE_PREVIEW", "1");

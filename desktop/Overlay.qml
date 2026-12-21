@@ -18,7 +18,8 @@ Item {
     readonly property bool notificationsOpen: desk.popup === "notifications"
     readonly property bool quick: desk.popup === "quick"
     readonly property bool calendar: desk.popup === "calendar"
-    readonly property bool clipboard: desk.popup === "clipboard"
+    readonly property bool assist: ["emoji", "voice", "accessibility"].includes(desk.popup)
+    readonly property bool clipboard: desk.popup === "clipboard" || assist
     readonly property bool contextMenu: desk.popup === "context"
     readonly property bool pointerMenu: contextMenu && (desk.contextTarget === "desktop" || desk.contextTarget === "window")
     Shortcut {
@@ -89,7 +90,7 @@ Item {
                         : overlay.clipboard ? 410 : overlay.contextMenu ? 292 : 430)
         height: Math.min(parent.height - 24 - (overlay.vertical ? 0 : overlay.free), overlay.powerOpen ? 238 : overlay.start ? (item ? item.implicitHeight : 678)
                          : overlay.notificationsOpen ? 554 : overlay.tasks || overlay.tray || overlay.quick || overlay.contextMenu ? (item ? item.implicitHeight : 96)
-                         : overlay.calendar ? 365 : overlay.clipboard ? 530 : 326)
+                         : overlay.calendar ? 365 : overlay.assist ? (item ? item.implicitHeight : 384) : overlay.clipboard ? 530 : 326)
         focus: true
         source: {
             switch (desk.popup) {
@@ -99,6 +100,7 @@ Item {
             case "launcher": return "Launcher.qml";
             case "tasks": return "TaskMenu.qml";
             case "calendar": return "CalendarPanel.qml";
+            case "emoji": case "voice": case "accessibility": return "AssistPanel.qml";
             case "clipboard": return "ClipboardPanel.qml";
             case "context": return "ShellMenu.qml";
             case "quick": return "QuickPanel.qml";

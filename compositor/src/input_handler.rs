@@ -108,7 +108,16 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     fn process_common_key_action(&mut self, action: KeyAction) {
         match action {
             KeyAction::None => (),
-            KeyAction::Lock => self.start_locker(),
+            KeyAction::Lock => {
+                self.peek(false);
+                self.start_locker();
+            }
+            KeyAction::MoveDisplay(right) => self.move_to_display(right),
+            KeyAction::Peek => self.peek(true),
+            KeyAction::Zoom(delta) => {
+                self.policy.zoom = (i16::from(self.policy.zoom) + i16::from(delta)).clamp(0, 12) as u8;
+                for out in self.space.outputs() { self.backend_data.reset_buffers(out); }
+            }
             KeyAction::Panel(p) => self.panel_action = Some(p),
             KeyAction::Desk(n) => {
                 self.finish_switcher(false);
@@ -216,6 +225,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.clear_snap_preview();
             picking = false;
         }
+        let mut stop_peek = false;
         let mut snap_commit = None;
         let mut tap = ModifierTaps::Idle;
         let mut commit = None;
@@ -242,6 +252,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                         data.taps=ModifierTaps::Idle;
                         data.suppressed_keys.push(keycode);
                         return FilterResult::Intercept(KeyAction::Lock);
+                    }
+                    if data.policy.peeking && state == KeyState::Released &&
+                        (!modifiers.logo || handle.raw_latin_sym_or_raw_current_sym() == Some(Keysym::comma)) {
+                        stop_peek = true;
                     }
                     if switching || inhibited || picking {
                         data.taps = ModifierTaps::Idle;
@@ -331,7 +345,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                                     Some(KeyAction::DeskLane(keysym == Keysym::Down))
                                 }
                                 _ if data.policy.overview
-                                    && (xkb::KEY_1..=xkb::KEY_4).contains(&raw) =>
+                                    && (xkb::KEY_1..=xkb::KEY_9).contains(&raw) =>
                                 {
                                     Some(KeyAction::Desk((raw - xkb::KEY_1 + 1) as u8))
                                 }
@@ -389,6 +403,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 },
             )
             .unwrap_or(KeyAction::None);
+        if stop_peek { self.peek(false); }
         // A placement may focus a client. Never re-enter the keyboard lock.
         if let Some(commit) = snap_commit {
             self.finish_snap_picker(commit);
@@ -859,6 +874,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                     | KeyAction::Lock
                     | KeyAction::RestoreAll
                     | KeyAction::KeepActive
+                    | KeyAction::MoveDisplay(_)
+                    | KeyAction::Peek
+                    | KeyAction::Zoom(_)
                     | KeyAction::DeskChange(_)
                     | KeyAction::RotateTasks
                     | KeyAction::Desk(_)
@@ -1137,6 +1155,9 @@ impl AnvilState<UdevData> {
                     | KeyAction::Lock
                     | KeyAction::RestoreAll
                     | KeyAction::KeepActive
+                    | KeyAction::MoveDisplay(_)
+                    | KeyAction::Peek
+                    | KeyAction::Zoom(_)
                     | KeyAction::DeskChange(_)
                     | KeyAction::RotateTasks
                     | KeyAction::Desk(_)
@@ -1728,6 +1749,9 @@ fn clamp_to_output(pos: Point<f64, Logical>, area: Rectangle<i32, Logical>) -> P
 #[derive(Debug)]
 enum KeyAction {
     Lock,
+    MoveDisplay(bool),
+    Peek,
+    Zoom(i8),
     RestoreAll,
     KeepActive,
     DeskChange(bool),
@@ -1836,6 +1860,8 @@ impl InputPreferences {
                 b'W' | b'K' | b'P' | b'X' => KeyAction::Panel(key.to_ascii_lowercase()),
                 b'Q' => KeyAction::Panel(b'L'),
                 b'G' => KeyAction::Snip,
+                b'U' => KeyAction::Panel(b'u'),
+                b'H' => KeyAction::Panel(b'h'),
                 b'T' => KeyAction::RotateTasks,
                 _ => return None,
             });
@@ -1875,7 +1901,7 @@ fn binding_for_key(
         && !(xkb::KEY_XF86Switch_VT_1..=xkb::KEY_XF86Switch_VT_12).contains(&sym.raw())
     {
         let raw = handle.raw_latin_sym_or_raw_current_sym().unwrap_or(sym);
-        if !mods.shift || (mods.logo && (matches!(raw, Keysym::s | Keysym::e | Keysym::m)
+        if !mods.shift || (mods.logo && (matches!(raw, Keysym::s | Keysym::e | Keysym::m | Keysym::equal)
             || (xkb::KEY_0..=xkb::KEY_9).contains(&raw.raw()))) {
             binding = raw;
         }
@@ -1937,11 +1963,21 @@ fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Optio
             match keysym {
                 Keysym::d => return Some(KeyAction::DeskChange(true)),
                 Keysym::F4 => return Some(KeyAction::DeskChange(false)),
-                Keysym::_1 | Keysym::_2 | Keysym::_3 | Keysym::_4 =>
+                _ if (xkb::KEY_1..=xkb::KEY_9).contains(&keysym.raw()) =>
                     return Some(KeyAction::Desk((keysym.raw() - xkb::KEY_1 + 1) as u8)),
                 _ => (),
             }
         } else if !modifiers.ctrl {
+            match keysym {
+                Keysym::Left | Keysym::Right if modifiers.shift =>
+                    return Some(KeyAction::MoveDisplay(keysym == Keysym::Right)),
+                Keysym::period | Keysym::semicolon if !modifiers.shift =>
+                    return Some(KeyAction::Panel(b'e')),
+                Keysym::comma if !modifiers.shift => return Some(KeyAction::Peek),
+                Keysym::equal | Keysym::plus | Keysym::KP_Add => return Some(KeyAction::Zoom(1)),
+                Keysym::minus | Keysym::KP_Subtract => return Some(KeyAction::Zoom(-1)),
+                _ => (),
+            }
             if (xkb::KEY_0..=xkb::KEY_9).contains(&keysym.raw()) {
                 let index = ((keysym.raw() - xkb::KEY_0 + 9) % 10) as u8;
                 return Some(KeyAction::Panel((if modifiers.shift { 0x90 } else { 0x80 }) + index));
@@ -2189,6 +2225,15 @@ mod shortcut_tests {
             assert!(matches!(chord(&[133,33]),Some(KeyAction::Panel(b'p'))));
             assert!(matches!(chord(&[133,25]),Some(KeyAction::Panel(b'w'))));
             assert!(matches!(chord(&[133,50,58]),Some(KeyAction::RestoreAll)));
+            assert!(matches!(chord(&[133,43]),Some(KeyAction::Panel(b'h'))));
+            assert!(matches!(chord(&[133,30]),Some(KeyAction::Panel(b'u'))));
+            assert!(matches!(chord(&[133,60]),Some(KeyAction::Panel(b'e'))));
+            assert!(matches!(chord(&[133,59]),Some(KeyAction::Peek)));
+            assert!(matches!(chord(&[133,21]),Some(KeyAction::Zoom(1))));
+            assert!(matches!(chord(&[133,20]),Some(KeyAction::Zoom(-1))));
+            assert!(matches!(chord(&[133,50,113]),Some(KeyAction::MoveDisplay(false))));
+            assert!(matches!(chord(&[133,50,114]),Some(KeyAction::MoveDisplay(true))));
+            assert!(matches!(chord(&[133,37,18]),Some(KeyAction::Desk(9))));
             assert!(matches!(chord(&[133,37,40]),Some(KeyAction::DeskChange(true))));
             assert!(matches!(chord(&[133,37,70]),Some(KeyAction::DeskChange(false))));
             assert!(matches!(chord(&[37,50,9]),Some(KeyAction::Panel(b't'))));

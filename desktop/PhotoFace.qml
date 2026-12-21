@@ -42,7 +42,8 @@ Item {
             anchors.bottomMargin: face.printed ? 23 : 3
             clip: true
             autoTransform: true
-            sourceSize: Qt.size(900,600)
+            sourceSize: Theme.options.widgetSaver ? Qt.size(450,300) : Qt.size(900,600)
+            cache: !Theme.options.widgetSaver
             fillMode: !face.converter && face.style === 1 ? Image.PreserveAspectFit : Image.PreserveAspectCrop
             asynchronous: true
             source: face.photo.url || ""

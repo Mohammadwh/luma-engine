@@ -2,7 +2,7 @@ mod material;
 mod stack;
 mod motion;
 pub use material::GlassRenderer;
-pub(crate) use motion::{prepare, prepare_shader};
+pub(crate) use motion::{prepare, prepare_shader, magnification, magnify};
 use smithay::{
     backend::renderer::{
         damage::{Error as OutputDamageTrackerError, OutputDamageTracker, RenderOutputResult},
@@ -262,5 +262,10 @@ where
         renderer,
         show_window_preview,
     );
-    damage_tracker.render_output(renderer, framebuffer, age, &elements, clear_color)
+    if let Some(zoom) = magnification(output) {
+        let scaled = magnify(elements, zoom);
+        damage_tracker.render_output(renderer, framebuffer, age, &scaled, clear_color)
+    } else {
+        damage_tracker.render_output(renderer, framebuffer, age, &elements, clear_color)
+    }
 }

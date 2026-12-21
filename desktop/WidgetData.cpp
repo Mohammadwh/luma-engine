@@ -5,6 +5,11 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QFile>
+#include <QCoreApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QUrl>
+#include <QDir>
 #include <QStorageInfo>
 #include <QDirIterator>
 #include <QDateTime>
@@ -27,7 +32,27 @@ QVariantMap dictionary(const QVariant &v) {
 }
 }
 
-WidgetData::WidgetData(QObject *parent) : QObject(parent) {
+WidgetData::WidgetData(QObject *parent) : QObject(parent),
+    local(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+          + "/luma/widget-services.ini", QSettings::IniFormat) {
+    calendarUrl = local.value("calendar/source").toString();
+    updateWater(0, false);
+    connect(this, &WidgetData::widgetResponse, this, [this](int token, const QVariantMap &reply) {
+        if (!calendarRequest || token != calendarRequest) return;
+        calendarRequest = 0;
+        local.sync();
+        if (calendarUrl != local.value("calendar/source").toString()) {
+            refreshCalendar(false);
+            return;
+        }
+        calendarNotice = reply.value("error").toString();
+        if (calendarNotice.isEmpty()) {
+            calendarRows = reply.value("events").toList();
+            calendarNotice = QString("Synced %1 events at %2").arg(calendarRows.size())
+                .arg(QTime::currentTime().toString("HH:mm"));
+        }
+        emit calendarChanged();
+    });
     connect(&screenTimer, &QTimer::timeout, this, &WidgetData::pollSession);
     connect(&systemTimer, &QTimer::timeout, this, &WidgetData::sampleSystem);
     connect(&mediaTimer, &QTimer::timeout, this, &WidgetData::pollPlayers);
@@ -47,6 +72,11 @@ WidgetData::WidgetData(QObject *parent) : QObject(parent) {
     });
     connect(&visualizer, &QProcess::finished, this, [this] {
         scratch.reset();
+        if (restartAudio) {
+            restartAudio = false;
+            if (audioUsers) retry.start(0);
+            return;
+        }
         if (!audioUsers) return;
         // Builds without the PipeWire backend can use the PulseAudio bridge.
         const bool noFrame = bars.isEmpty() && !pulse;
@@ -57,12 +87,27 @@ WidgetData::WidgetData(QObject *parent) : QObject(parent) {
 }
 
 WidgetData::~WidgetData() {
+    for (int token : jobs.keys()) cancelRequest(token);
     waveTimer.stop();
     if (monitor.state()!=QProcess::NotRunning) { monitor.kill(); monitor.waitForFinished(250); }
     if (visualizer.state() != QProcess::NotRunning) {
         audioUsers = 0;
         visualizer.kill();
         visualizer.waitForFinished(200);
+    }
+}
+
+void WidgetData::setPowerSaver(bool enabled) {
+    if (enabled == saver) return;
+    saver = enabled;
+    if (systemTimer.isActive()) systemTimer.setInterval(saver ? 5000 : 1500);
+    if (mediaTimer.isActive()) mediaTimer.setInterval(saver ? 5000 : 2400);
+    if (waveTimer.isActive()) waveTimer.setInterval(saver ? 83 : 33);
+    // CAVA reads the frame rate at startup. Restart only our own helper,
+    // and keep the selected audio backend on an intentional restart.
+    if (audioUsers && visualizer.state() == QProcess::Running) {
+        restartAudio = true;
+        visualizer.kill();
     }
 }
 
@@ -75,7 +120,7 @@ void WidgetData::watch(const QString &kind, bool enabled) {
     if (kind == "system" && update(systemUsers)) {
         if (enabled) {
             sampleSystem();
-            systemTimer.start(1500);
+            systemTimer.start(saver ? 5000 : 1500);
         } else {
             systemTimer.stop();
             previousIdle = previousTotal = 0;
@@ -93,7 +138,7 @@ void WidgetData::watch(const QString &kind, bool enabled) {
     } else if (kind == "media" && update(mediaUsers)) {
         if (enabled) {
             pollPlayers();
-            mediaTimer.start(2400);
+            mediaTimer.start(saver ? 5000 : 2400);
         } else {
             ++mediaPoll;
             mediaTimer.stop();
@@ -131,7 +176,7 @@ void WidgetData::readWave() {
         waveTimer.start(250);
         return;
     }
-    waveTimer.setInterval(33);
+    waveTimer.setInterval(saver ? 83 : 33);
     samples.append(monitor.readAllStandardOutput());
     constexpr int frame=64*8*2;
     const int end = samples.size() & ~1;
@@ -240,7 +285,7 @@ void WidgetData::startAudio() {
         resetAudio("Output unavailable");
         return;
     }
-    const QByteArray config = QByteArray("[general]\nframerate = 30\nbars = ") + QByteArray::number(bands)
+    const QByteArray config = QByteArray("[general]\nframerate = ") + (saver ? "12" : "30") + "\nbars = " + QByteArray::number(bands)
         + "\n[input]\nmethod = " + (pulse ? "pulse" : "pipewire") + "\nsource = auto\n"
           "[output]\nmethod = raw\nraw_target = /dev/stdout\nchannels = mono\n"
           "data_format = ascii\nascii_max_range = 100\nbar_delimiter = 59\nframe_delimiter = 10\n";
@@ -299,8 +344,15 @@ void WidgetData::setTrack(const QVariantMap &player, const QString &owner) {
         if (player.value(nextActive ? "CanPause" : "CanPlay").toBool()) allowed << "PlayPause";
         if (player.value("CanGoNext").toBool()) allowed << "Next";
     }
+    const QString nextLyrics = metadata.value("xesam:asText").toString().left(40000);
+    const auto nextPosition = qMax<qint64>(0,player.value("Position").toLongLong()/1000);
+    if (player.contains("Position") || nextPosition != position) {
+        position = nextPosition;
+        emit positionChanged();
+    }
     playerOwner = owner;
-    if (nextTrack == track && nextArtist == performer && active == nextActive && actions == allowed) return;
+    if (nextTrack == track && nextArtist == performer && active == nextActive && actions == allowed && nextLyrics == lyrics) return;
+    lyrics = nextLyrics;
     actions = allowed;
     track = nextTrack;
     performer = nextArtist;
@@ -402,7 +454,7 @@ qint64 WidgetData::uptimeSeconds() const {
 
 bool WidgetData::refreshDue() {
     // Multiple identical cards and monitors share the existing quick controls.
-    if (lastRefresh.isValid() && lastRefresh.elapsed() < 8500) return false;
+    if (lastRefresh.isValid() && lastRefresh.elapsed() < (saver ? 25000 : 8500)) return false;
     lastRefresh.start();
     return true;
 }
@@ -432,4 +484,135 @@ void WidgetData::recordInterval(const QVariantMap &state, qint64 milliseconds) {
     activeLabel = paused ? "Paused · idle or locked" :
         state.isEmpty() ? "Session · idle included" : "Session · sleep excluded";
     emit screenChanged();
+}
+
+// Widget responses are scoped to one request and are never stored in profiles.
+// Keep network parsing, mail decoding and model inference off the Wayland thread.
+int WidgetData::widgetRequest(const QVariantMap &request) {
+    const QString op = request.value("op").toString();
+    static const QStringList operations{"mail","imap","calendar","lyrics","chat"};
+    if (!operations.contains(op) || jobs.size() >= 8 ||
+        qEnvironmentVariableIntValue("LUMA_PRIVATE_PREVIEW") == 1) return 0;
+    const QString helper = QCoreApplication::applicationDirPath()+"/luma-widget-service";
+    if (!QFileInfo(helper).isExecutable()) return 0;
+    const auto body=QJsonDocument::fromVariant(request).toJson(QJsonDocument::Compact);
+    if (body.size() > 500*1024) return 0;
+    const int token = ++requestId;
+    auto *process = new QProcess(this);
+    jobs[token] = process;
+    process->setStandardErrorFile(QProcess::nullDevice());
+    auto finish = [this,process,token](bool success) {
+        if (!jobs.remove(token)) return;
+        auto reply = success ? QJsonDocument::fromJson(process->readAllStandardOutput()).object().toVariantMap()
+                             : QVariantMap{};
+        if (reply.isEmpty()) reply["error"]="The widget service did not respond. Try again.";
+        process->deleteLater();
+        emit widgetResponse(token,reply);
+    };
+    connect(process,&QProcess::finished,this,[finish](int code, QProcess::ExitStatus status) {
+        finish(code == 0 && status == QProcess::NormalExit);
+    });
+    connect(process,&QProcess::errorOccurred,this,[finish](QProcess::ProcessError error) {
+        if (error==QProcess::FailedToStart) finish(false);
+    });
+    QTimer::singleShot(op=="chat"?70000:30000,process,[process,this,token] {
+        if (jobs.contains(token)) process->kill();
+    });
+    process->start(helper,QStringList{});
+    process->write(body);
+    process->closeWriteChannel();
+    return token;
+}
+
+void WidgetData::cancelRequest(int token) {
+    if (auto *process=jobs.take(token)) {
+        disconnect(process,nullptr,this,nullptr);
+        connect(process,&QProcess::finished,process,&QObject::deleteLater);
+        process->kill();
+    }
+}
+
+QStringList WidgetData::effectPresets() const {
+    QStringList result;
+    const auto config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    for (auto prefix : {config,QString("/usr/share")}) {
+        for (const QString folder : {"input","output"}) {
+            const QDir dir(prefix+"/easyeffects/"+folder);
+            for (const auto &name : dir.entryList({"*.json"},QDir::Files | QDir::NoSymLinks,QDir::Name))
+                result.append(QFileInfo(name).completeBaseName());
+        }
+    }
+    result.removeDuplicates();
+    return result;
+}
+
+bool WidgetData::setCalendar(const QString &input) {
+    const auto value=input.trimmed();
+    const QUrl url(value,QUrl::StrictMode);
+    if (!value.isEmpty() && (value.size()>4096 || !url.isValid() || url.scheme()!="https" ||
+                             url.host().isEmpty() || !url.userInfo().isEmpty())) return false;
+    if (value.isEmpty()) local.remove("calendar/source");
+    else local.setValue("calendar/source",value);
+    local.sync();
+    if (local.status()!=QSettings::NoError) return false;
+    refreshCalendar(true);
+    return true;
+}
+
+void WidgetData::refreshCalendar(bool force) {
+    local.sync();
+    const auto source = local.value("calendar/source").toString();
+    if (source != calendarUrl) {
+        cancelRequest(calendarRequest);
+        calendarRequest = 0;
+        calendarUrl = source;
+        calendarRows.clear();
+        calendarNotice.clear();
+        nextFetch = 0;
+        emit calendarChanged();
+    }
+    const auto now = QDateTime::currentSecsSinceEpoch();
+    if (calendarUrl.isEmpty() || calendarRequest || (!force && now<nextFetch)) return;
+    calendarRequest = widgetRequest({{"op","calendar"},{"url",calendarUrl}});
+    nextFetch = now + 900;
+    calendarNotice = calendarRequest ? "Refreshing online calendar…" : "Calendar service unavailable";
+    emit calendarChanged();
+}
+
+void WidgetData::waterOptions(int goal,int minutes) {
+    local.setValue("water/goal",qBound(1,goal,50));
+    local.setValue("water/interval",qBound(0,minutes,1440));
+    local.setValue("water/next",QDateTime::currentSecsSinceEpoch()+60*qBound(0,minutes,1440));
+    updateWater(0,false);
+}
+
+void WidgetData::updateWater(int delta,bool remind) {
+    local.sync();
+    const auto today=QDate::currentDate().toString(Qt::ISODate);
+    const auto now=QDateTime::currentSecsSinceEpoch();
+    const bool fresh=local.value("water/date").toString()!=today;
+    const int goal=qBound(1,local.value("water/goal",8).toInt(),50);
+    const int interval=qBound(0,local.value("water/interval",0).toInt(),1440);
+    const int previous=fresh?0:local.value("water/count").toInt();
+    const int count=qBound(0,previous+qBound(-1,delta,1),99);
+    const auto next=local.value("water/next",0).toLongLong();
+    const bool due=remind && !delta && !fresh && interval && next && now>=next && count<goal;
+    if (delta || due || (fresh && remind)) {
+        local.setValue("water/date",today);
+        local.setValue("water/count",count);
+        local.setValue("water/next",now+60*interval);
+        local.sync();
+    }
+    if (due) {
+        auto notification=QDBusMessage::createMethodCall("org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications","org.freedesktop.Notifications","Notify");
+        notification << QString("Luma") << uint(0) << QString("dialog-information") << QString("Water break")
+                     << QString("%1 of %2 glasses today").arg(count).arg(goal) << QStringList{} << QVariantMap{} << 9000;
+        QDBusConnection::sessionBus().asyncCall(notification,1000);
+    }
+    const QVariantMap status{{"goal",goal},{"interval",interval},{"count",count}};
+    if (hydration!=status) {
+        hydration=status;
+        emit hydrationChanged();
+    }
 }

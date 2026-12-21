@@ -20,9 +20,11 @@ QQuickItem *findItem(QQuickItem *parent, const QString &name) {
 class WidgetStore final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap options MEMBER options NOTIFY changed)
+    Q_PROPERTY(QStringList fullscreenOutputs MEMBER fullscreenOutputs NOTIFY changed)
   public:
     QVariantMap options{{"wallpaperMode",1},{"barHeight",48},{"barEdge",2}};
     int changes = 0;
+    QStringList fullscreenOutputs;
     Q_INVOKABLE bool apply(const QVariantMap &patch) {
         options.insert("desktopWidgets",LumaWidgets::normalize(patch.value("desktopWidgets")));
         ++changes;
@@ -112,7 +114,7 @@ class WidgetLayoutTest final : public QObject {
                 QTRY_COMPARE(selected().value("x").toDouble(),.5);
                 QCOMPARE(selected().value("y").toDouble(),.5);
             }
-            if (kind=="todo" || kind=="events") {
+            if (kind=="todo" || kind=="events" || kind=="calendar") {
                 QVERIFY(item("widget-planner-title"));
                 item("widget-planner-title")->setProperty("text",QStringLiteral("Test"));
                 trigger("widget-planner-add");
@@ -150,6 +152,81 @@ class WidgetLayoutTest final : public QObject {
         QTRY_VERIFY(!item("widget-add-clock")->isEnabled());
         trigger("widget-remove");
         QTRY_VERIFY(item("widget-add-clock")->isEnabled());
+    }
+
+    void desktopActions() {
+        QQmlEngine engine;
+        WidgetStore service;
+        service.options["material"] = false;
+        const auto select = [&](QString kind) {
+            const QVariantList cards{QVariantMap{{"kind",kind},{"text","Original"}}};
+            service.apply({{"desktopWidgets",cards}});
+        };
+        select("text");
+        engine.rootContext()->setContextProperty("desk",&service);
+        engine.rootContext()->setContextProperty("lumaAppearance",&service);
+        QQuickView desktop(&engine,nullptr);
+        desktop.setResizeMode(QQuickView::SizeRootObjectToView);
+        desktop.resize(900,600);
+        desktop.setSource(QUrl::fromLocalFile(QStringLiteral(LUMA_QML_DIR "/Background.qml")));
+        QCOMPARE(desktop.status(), QQuickView::Ready);
+        desktop.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&desktop));
+        auto window = []() -> QQuickWindow * {
+            for (auto *w : QGuiApplication::topLevelWindows())
+                if (w->isVisible() && w->objectName()=="desktop-widget-actions")
+                    return qobject_cast<QQuickWindow *>(w);
+            return nullptr;
+        };
+        auto open = [&] {
+            auto *tile = findItem(desktop.rootObject(),"widget-open-0");
+            QVERIFY(tile && tile->isEnabled());
+            QTest::mouseClick(&desktop, Qt::LeftButton, {},
+                              tile->mapToScene(tile->boundingRect().center()).toPoint());
+            QTRY_VERIFY(window());
+        };
+        auto control = [&](const QString &name) -> QQuickItem * {
+            return window() ? findItem(window()->contentItem(), name) : nullptr;
+        };
+        auto saved = [&] {
+            return service.options["desktopWidgets"].toList().at(0).toMap();
+        };
+        open();
+        QTRY_VERIFY(control("widget-direct-note"));
+        control("widget-direct-note")->setProperty("text",QStringLiteral("Updated"));
+        QVERIFY(QMetaObject::invokeMethod(control("widget-direct-save"),"clicked"));
+        QTRY_COMPARE(saved()["text"].toString(),QStringLiteral("Updated"));
+        QTRY_VERIFY(!window());
+        select("todo");
+        open();
+        QTRY_VERIFY(control("widget-planner-title"));
+        control("widget-planner-title")->setProperty("text",QStringLiteral("Create"));
+        QVERIFY(QMetaObject::invokeMethod(control("widget-planner-add"),"clicked"));
+        QTRY_VERIFY(control("widget-task-title-0"));
+        control("widget-task-title-0")->setProperty("text",QStringLiteral("Rename"));
+        QVERIFY(QMetaObject::invokeMethod(control("widget-task-title-0"),"editingFinished"));
+        QTRY_COMPARE(saved()["tasks"].toList().value(0).toMap()["title"].toString(),QStringLiteral("Rename"));
+        QVERIFY(QMetaObject::invokeMethod(control("widget-task-toggle-0"),"clicked"));
+        QTRY_VERIFY(saved()["tasks"].toList().value(0).toMap()["done"].toBool());
+        auto *check = findItem(desktop.rootObject(),"widget-check-0");
+        QVERIFY(check && check->isEnabled());
+        QTest::mouseClick(&desktop, Qt::LeftButton, {},
+                          check->mapToScene(check->boundingRect().center()).toPoint());
+        QTRY_VERIFY(!saved()["tasks"].toList().value(0).toMap()["done"].toBool());
+        // An old editor must not overwrite a replacement after a layout change.
+        select("clock");
+        QVERIFY(QMetaObject::invokeMethod(control("widget-planner-delete-0"),"clicked"));
+        QCOMPARE(saved()["kind"].toString(), QStringLiteral("clock"));
+        QVERIFY(!window()->property("problem").toString().isEmpty());
+        window()->close();
+        QTRY_VERIFY(!window());
+        // Fullscreen tears down only visual widgets. Resume recreates their subscriptions.
+        select("system");
+        QTRY_VERIFY(findItem(desktop.rootObject(), "widget-face-system"));
+        service.setProperty("fullscreenOutputs",QStringList{"*"});
+        QTRY_VERIFY(!findItem(desktop.rootObject(), "widget-face-system"));
+        service.setProperty("fullscreenOutputs",QStringList{});
+        QTRY_VERIFY(findItem(desktop.rootObject(), "widget-face-system"));
     }
 
     void layout() {

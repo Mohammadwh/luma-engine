@@ -70,7 +70,7 @@ QString WallpaperLibrary::resolve(const QString &path) const {
         int n=path.mid(8).toInt(&ok);
         return ok ? bundled.value(n).toMap()["url"].toUrl().toLocalFile() : QString();
     }
-    return path.startsWith('/') && path.size()<4096 && !path.contains(QChar::Null) ? path : QString();
+    return path.startsWith('/') && path.size()<4096 && !path.contains(QChar::Null) ? Appearance::installedMedia(path, root) : QString();
 }
 bool WallpaperLibrary::valid(const QString &path) const {
     const QFileInfo f(path);
@@ -198,16 +198,21 @@ bool WallpaperLibrary::playback(bool play) {
     if (play && !albums.value(title).contains(key(appearance->options()["wallpaper"].toString()))) return advance();
     return report({});
 }
-bool WallpaperLibrary::advance() {
+bool WallpaperLibrary::advance() { return advanceOn({}); }
+bool WallpaperLibrary::advanceOn(const QString &output) {
     const auto options=appearance->options();
-    const auto current=key(options["wallpaper"].toString());
+    const auto current=key(options["outputWallpapers"].toMap().value(output,options["wallpaper"]).toString());
     const auto list=albums.value(title);
     int index=list.indexOf(current);
     for (int i=0;i<list.size();++i) {
         index=(index+1)%list.size();
         if (current==list.at(index)) continue;
         const auto path=resolve(list.at(index));
-        if (valid(path)) return appearance->rotateWallpaper(QUrl::fromLocalFile(path),isShell);
+        if (valid(path)) {
+            const auto url = QUrl::fromLocalFile(path);
+            return output.isEmpty() ? appearance->rotateWallpaper(url,isShell)
+                                    : appearance->setOutputWallpaper(output,url);
+        }
     }
     if (isShell && options["rotationEnabled"].toBool()) playback(false);
     return report("No other readable picture is available in this collection.");
@@ -228,9 +233,9 @@ void WallpaperLibrary::search(const QString &term,bool next) {
     if (!next || query!=lastQuery) {results.clear();lastQuery=query;page=0;hasMore=false;}
     request({"search",query,QString::number(page+1)},false);
 }
-void WallpaperLibrary::download(int index,bool apply) {
+void WallpaperLibrary::download(int index,bool apply,const QString &output) {
     if (busy() || isShell || index<0 || index>=results.size()) return;
-    request({"download",results.at(index).toMap().value("url").toString()},apply);
+    request({"download",results.at(index).toMap().value("url").toString()},apply,output);
 }
 void WallpaperLibrary::cancel() {
     if (!job) return;
@@ -241,7 +246,7 @@ void WallpaperLibrary::cancel() {
     old->kill();
     report("Canceled.");
 }
-void WallpaperLibrary::request(const QStringList &args,bool apply) {
+void WallpaperLibrary::request(const QStringList &args,bool apply,const QString &output) {
     const bool find=args.first()=="search";
     auto *p=job=new QProcess(this);
     const auto target=title;
@@ -250,7 +255,7 @@ void WallpaperLibrary::request(const QStringList &args,bool apply) {
             deadline.stop(); job=nullptr; p->deleteLater(); report("Cannot start the wallpaper helper.");
         }
     });
-    connect(p,&QProcess::finished,this,[this,p,find,apply,target](int code,QProcess::ExitStatus exit){
+    connect(p,&QProcess::finished,this,[this,p,find,apply,target,output](int code,QProcess::ExitStatus exit){
         if (job!=p) return;
         p->deleteLater(); job=nullptr; deadline.stop();
         const auto reply=QJsonDocument::fromJson(p->readAllStandardOutput()).object();
@@ -276,7 +281,10 @@ void WallpaperLibrary::request(const QStringList &args,bool apply) {
                 report("Could not verify the downloaded picture."); return;
             }
             const auto image=QUrl::fromLocalFile(path);
-            if (apply) choose(image);
+            if (apply && !output.isEmpty()) {
+                const bool ok = appearance->setOutputWallpaper(output, image);
+                report(ok ? QString() : appearance->error());
+            } else if (apply) choose(image);
             else if (target==title) add({image});
             else report("The collection changed. Your download is in the Luma wallpapers folder.");
         }

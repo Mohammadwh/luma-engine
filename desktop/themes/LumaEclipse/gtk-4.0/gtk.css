@@ -3,13 +3,14 @@
 @import url("resource:///org/gtk/libgtk/theme/Default/Default-dark.css");
 
 headerbar {
-  background-color: #191829;
-  background-image: linear-gradient(to bottom, #211f36, #191829);
+  background-color: #1c1b31;
+  background-image: linear-gradient(to bottom, #201f36, #1c1b31);
   color: #f4f2ff;
   border-bottom-color: #36354a;
   padding-right: 0;
 }
 
+windowcontrols.start,
 windowcontrols.end {
   border-spacing: 0;
   padding: 0;
@@ -65,3 +66,10 @@ windowcontrols button.close:active { background-color: #a2251a; }
 
 windowcontrols.end button.close:hover { border-top-right-radius: 7px; }
 .maximized windowcontrols.end button.close:hover { border-top-right-radius: 0; }
+
+/* Keep the Luma glyphs visible in inactive and maximized windows. */
+windowcontrols button:backdrop { opacity: 0.72; }
+windowcontrols button:disabled { opacity: 0.4; }
+windowcontrols button:focus-visible { outline: 1px solid #bda5f7; outline-offset: -3px; }
+windowcontrols.start button.close:hover { border-top-left-radius: 7px; }
+.maximized windowcontrols.start button.close:hover { border-top-left-radius: 0; }

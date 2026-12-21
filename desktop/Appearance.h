@@ -20,12 +20,15 @@ class Appearance final : public QObject {
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(QString exportDirectory READ exportDirectory CONSTANT)
     Q_PROPERTY(QString lastExport READ lastExport NOTIFY exported)
+    Q_PROPERTY(QVariantMap outputWallpaperUrls READ outputWallpaperUrls NOTIFY changed)
     Q_PROPERTY(QUrl wallpaperUrl READ wallpaperUrl NOTIFY changed)
     Q_PROPERTY(QUrl startLogoUrl READ startLogoUrl NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+    Q_PROPERTY(bool transferBusy READ transferBusy NOTIFY transferChanged)
 
   public:
     explicit Appearance(QObject *parent = nullptr);
+    static QString installedMedia(const QString &path, const QString &assets = {});
     QVariantMap options() const { return current; }
     QVariantMap defaults() const { return standard; }
     QVariantList categories() const;
@@ -39,6 +42,8 @@ class Appearance final : public QObject {
     QString error() const { return message; }
     Q_INVOKABLE bool apply(const QVariantMap &changes);
     Q_INVOKABLE QVariantList cursorThemes() const;
+    QVariantMap outputWallpaperUrls() const;
+    Q_INVOKABLE bool setOutputWallpaper(const QString &output, const QUrl &image);
     Q_INVOKABLE bool setWallpaper(const QUrl &image);
     Q_INVOKABLE bool reset();
     Q_INVOKABLE bool resetKeys(const QStringList &keys);
@@ -46,6 +51,8 @@ class Appearance final : public QObject {
     Q_INVOKABLE bool saveProfile(const QString &name, bool replace = false);
     Q_INVOKABLE bool loadProfile(const QString &name);
     Q_INVOKABLE bool removeProfile(const QString &name);
+    bool transferBusy() const { return transferring; }
+    Q_INVOKABLE void transferProfile(const QString &name, const QUrl &url);
     Q_INVOKABLE bool exportProfile(const QString &name);
     Q_INVOKABLE bool importProfile(const QUrl &file);
 
@@ -55,13 +62,15 @@ class Appearance final : public QObject {
     void profilesChanged();
     void historyChanged();
     void exported();
+    void transferChanged();
+    void transferDone(QString message);
 
   private:
     friend class WallpaperLibrary;
     bool rotateWallpaper(const QUrl &picture, bool automatic);
     void reload();
     void update(const QVariantMap &next);
-    enum class Edit { Apply, Reset, Undo, Rotate };
+    enum class Edit { Apply, Reset, Undo, Rotate, Output };
     bool commit(const QVariantMap &changes, Edit edit = Edit::Apply);
     bool changeProfile(const QString &name, bool replace, bool remove);
     void listProfiles(const QVariantMap &entries);
@@ -73,6 +82,7 @@ class Appearance final : public QObject {
     QVariantMap current;
     QStringList names;
     QString exportedPath;
+    bool transferring = false;
     QUrl logoImage;
     struct Change {
         QVariantMap before, after;

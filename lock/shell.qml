@@ -1,5 +1,5 @@
 import QtQuick
-import QtMultimedia
+import QtQuick.Controls.Basic
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Services.Pam
@@ -7,7 +7,33 @@ import Quickshell.Services.Pam
 ShellRoot {
     id: shell
     Component.onCompleted: Quickshell.watchFiles = false
-    readonly property string movie: Quickshell.env("LUMA_LOCK_VIDEO")
+    // Load the same installed face used by the greeter. No theme code or
+    // input callbacks from a user's home directory are executed here.
+    readonly property string desktop: "file://" + Quickshell.shellDir + "/../desktop/"
+    function faceProperties() {
+        const values = {}
+        try {
+            const data = JSON.parse(decodeURIComponent(Quickshell.env("LUMA_LOCK_PROFILE") || "{}"))
+            if (!data || Array.isArray(data) || typeof data !== "object") return values
+            const colors = {Accent: "accent", Surface: "surface", Text: "ink"}
+            for (const key in colors) {
+                if (typeof data[key] === "string" && /^#[a-fA-F0-9]{6}$/.test(data[key]))
+                    values[colors[key]] = data[key]
+            }
+            const numbers = {Layout: "placement", Style: "style", Dimming: "dimming"}
+            for (const key in numbers) {
+                if (Number.isInteger(data[key]) && data[key] >= 0 && data[key] <= (key === "Dimming" ? 80 : 2))
+                    values[numbers[key]] = data[key]
+            }
+            const flags = {ShowClock: "showClock", ShowAvatar: "showAvatar", Clock12: "clock12"}
+            for (const key in flags) {
+                if (typeof data[key] === "boolean") values[flags[key]] = data[key]
+            }
+            const poster = Quickshell.env("LUMA_LOCK_POSTER")
+            if (data.Wallpaper === true && poster) values.wallpaper = poster
+        } catch (_) { /* The bundled face supplies readable defaults. */ }
+        return values
+    }
     readonly property string account: Quickshell.env("USER")
     property bool checking: false
     property string notice: ""
@@ -17,7 +43,7 @@ ShellRoot {
         if (!session.secure || checking || !input.length) return
         field = input
         checking = true
-        notice = "CHECKING…"
+        notice = "Checking…"
         if (!auth.start()) fail()
     }
     function clearInput() {
@@ -27,7 +53,7 @@ ShellRoot {
     function fail() {
         clearInput()
         checking = false
-        notice = "TRY AGAIN"
+        notice = "Unlock failed. Please try again."
     }
     PamContext {
         id: auth
@@ -52,145 +78,105 @@ ShellRoot {
         }
     }
     Timer { id: quitTimer; interval: 200; onTriggered: Qt.quit() }
-    FontLoader { id: winter; source: Quickshell.env("LUMA_LOCK_FONT") }
     WlSessionLock {
         id: session
         locked: true
         surface: WlSessionLockSurface {
             id: output
-            color: "#05080c"
-            Rectangle {
+            color: "#101425"
+            Loader {
                 id: scene
                 anchors.fill: parent
-                color: "#05080c"
-                property date now: new Date()
-                readonly property real scaleUnit: Math.max(.52, Math.min(width/1920,height/1080))
-                Timer { interval: 1000; repeat: true; running: true; onTriggered: scene.now = new Date() }
-                Image {
-                    anchors.fill: parent
-                    source: "file://" + Quickshell.shellDir + "/../desktop/wallpaper.png"
-                    fillMode: Image.PreserveAspectCrop
-                    visible: !video.hasVideo || video.error !== MediaPlayer.NoError
+                focus: true
+                Component.onCompleted: {
+                    const opts = shell.faceProperties()
+                    opts.signIn = unlock
+                    opts.footer = hint
+                    setSource(shell.desktop + "LoginFace.qml", opts)
                 }
-                VideoOutput {
-                    id: film
-                    anchors.fill: parent
-                    fillMode: VideoOutput.PreserveAspectCrop
-                }
-                MediaPlayer {
-                    id: video
-                    source: shell.movie
-                    loops: MediaPlayer.Infinite
-                    videoOutput: film
-                    autoPlay: !!shell.movie
-                }
-                Rectangle {
-                    anchors.fill: parent
-                    gradient: Gradient {
-                        GradientStop { position: 0; color: "#0005080c" }
-                        GradientStop { position: .5; color: "#0005080c" }
-                        GradientStop { position: 1; color: "#aa05080c" }
-                    }
-                }
-                component Caption: Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    textFormat: Text.PlainText
-                    font.family: winter.name || "Sans Serif"
-                    color: "white"
-                }
-                Column {
-                    y: 120 * scene.scaleUnit
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 15 * scene.scaleUnit
-                    Caption {
-                        text: Qt.formatTime(scene.now, "HH:mm")
-                        font.pixelSize: 180 * scene.scaleUnit
-                        font.weight: Font.Thin
-                        style: Text.Raised
-                        styleColor: "#49000000"
-                    }
-                    Caption {
-                        text: Qt.formatDate(scene.now, "dddd, MMMM d").toUpperCase()
-                        font.pixelSize: 18 * scene.scaleUnit
-                        font.letterSpacing: 12 * scene.scaleUnit
+                // Exit while still locked so the compositor starts swaylock.
+                onStatusChanged: if (status === Loader.Error) Qt.quit()
+            }
+            Component {
+                id: unlock
+                Item {
+                    id: form
+                    readonly property var face: scene.item
+                    Text {
+                        text: shell.account
+                        width: parent.width; height: 44
+                        textFormat: Text.PlainText
+                        font.pixelSize: 28
                         font.weight: Font.DemiBold
-                        color: shell.movie ? "#1a252c" : "#cde4ef"
-                        style: Text.Outline
-                        styleColor: shell.movie ? "#30ffffff" : "#50000000"
+                        color: form.face?.ink ?? "#f4f2ff"
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
                     }
-                }
-                Column {
-                    anchors.centerIn: parent
-                    anchors.verticalCenterOffset: 160 * scene.scaleUnit
-                    spacing: 22 * scene.scaleUnit
-                    Column {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        spacing: 2 * scene.scaleUnit
-                        Caption {
-                            text: "USER"
-                            font.pixelSize: Math.max(10,10 * scene.scaleUnit)
-                            font.letterSpacing: 4 * scene.scaleUnit
-                            color: "#aabbc8"
-                        }
-                        Caption {
-                            text: shell.account.toUpperCase()
-                            font.bold: true
-                            font.pixelSize: Math.max(14,18 * scene.scaleUnit)
-                            font.letterSpacing: 3 * scene.scaleUnit
-                        }
-                    }
-                    TextInput {
+                    TextField {
                         id: password
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: Math.max(228,320 * scene.scaleUnit)
-                        height: Math.max(40,50 * scene.scaleUnit)
+                        y: 66; width: parent.width; height: 49
+                        leftPadding: 16; rightPadding: 52
+                        placeholderText: "Password"
+                        placeholderTextColor: form.face?.soft ?? "#bcbdce"
+                        Accessible.name: placeholderText
                         echoMode: TextInput.Password
                         passwordMaskDelay: 0
-                        passwordCharacter: "·"
-                        inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
-                        readOnly: shell.checking
+                        inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                        readOnly: shell.checking || !session.secure
                         focus: true
                         clip: true
-                        cursorVisible: false
-                        horizontalAlignment: TextInput.AlignHCenter
-                        verticalAlignment: TextInput.AlignVCenter
-                        font.pixelSize: 32 * scene.scaleUnit
-                        font.letterSpacing: 10 * scene.scaleUnit
-                        color: "white"
+                        font.pixelSize: 16
+                        color: form.face?.ink ?? "#f4f2ff"
                         Component.onCompleted: forceActiveFocus()
                         onAccepted: shell.submit(password)
                         onTextEdited: { shell.notice = ""; expire.restart() }
-                        Keys.onEscapePressed: { clear(); shell.notice = "" }
+                        Keys.onEscapePressed: if (!shell.checking) { clear(); shell.notice = "" }
                         Timer { id: expire; interval: 30000; onTriggered: if (!shell.checking) password.clear() }
-                        Caption {
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: !password.length
-                            text: "PASSWORD"
-                            color: "#aabac7"
-                            font.pixelSize: Math.max(12,14 * scene.scaleUnit)
-                            font.letterSpacing: 6 * scene.scaleUnit
-                        }
-                        Rectangle {
-                            anchors.bottom: parent.bottom
-                            width: parent.width
-                            height: 1
-                            color: shell.notice && !shell.checking ? "#ff7575" : "#ccffffff"
+                        background: Rectangle {
+                            radius: 12
+                            color: form.face?.field ?? "#111024"
+                            border.color: password.activeFocus ? (form.face?.tint ?? "#c8bafa") : (form.face?.line ?? "#38ffffff")
+                            border.width: password.activeFocus ? 2 : 1
                         }
                     }
-                    Caption {
-                        text: shell.notice
-                        color: shell.checking ? "#cde4ef" : "#ff7575"
-                        font.pixelSize: Math.max(11,12 * scene.scaleUnit)
-                        font.letterSpacing: 2 * scene.scaleUnit
+                    AbstractButton {
+                        id: enter
+                        x: parent.width-width-6; y: password.y+6
+                        width: 37; height: 37
+                        Accessible.name: "Unlock"
+                        enabled: session.secure && !shell.checking
+                        hoverEnabled: true
+                        onClicked: { password.forceActiveFocus(); shell.submit(password) }
+                        background: Rectangle {
+                            color: enter.hovered ? Qt.lighter(form.face?.solid ?? "#733ed0", 1.18) : (form.face?.solid ?? "#733ed0")
+                            border.color: enter.visualFocus ? "white" : "transparent"
+                            radius: 9
+                        }
+                        contentItem: Text {
+                            text: shell.checking ? "…" : "→"
+                            color: "white"; font.pixelSize: 23
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                    Text {
+                        y: 122; width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        textFormat: Text.PlainText
+                        text: shell.notice || "Unlock session"
+                        color: shell.notice && !shell.checking ? "#ffbec5" : (form.face?.soft ?? "#bcbdce")
+                        font.pixelSize: 14
                     }
                 }
+            }
+            Component {
+                id: hint
                 Text {
-                    anchors.left: parent.left
-                    anchors.bottom: parent.bottom
-                    anchors.margins: 32 * scene.scaleUnit
                     text: "Win + Space   ·   Keyboard layout"
-                    color: "#d8e6f4"
-                    font.pixelSize: Math.max(12,15 * scene.scaleUnit)
+                    verticalAlignment: Text.AlignVCenter
+                    color: scene.item?.ink ?? "#f4f2ff"
+                    font.pixelSize: 15
                 }
             }
         }

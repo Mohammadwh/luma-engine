@@ -61,7 +61,7 @@ inline QVariantList normalize(const QVariant &value) {
                 widget.insert("picture",QDir::cleanPath(path));
         }
         constexpr qint64 latest = 253402300799999LL;
-        if (kind=="todo" || kind=="events") {
+        if (kind=="todo" || kind=="events" || kind=="calendar") {
             const bool tasks = kind=="todo";
             const QString key = tasks ? "tasks" : "events";
             QVariantList rows;
@@ -102,7 +102,7 @@ inline QVariantList portable(const QVariantList &entries) {
         row.remove("picture");
         row.remove("city");
         if (kind=="todo") row["tasks"]=QVariantList{};
-        if (kind=="events") row["events"]=QVariantList{};
+        if (kind=="events" || kind=="calendar") row["events"]=QVariantList{};
         if (kind=="weather" || kind=="news" || kind=="user" || kind=="github") row["text"]=QString();
         if (kind=="timer") { row["until"]=0; row["seconds"]=row.value("duration"); }
         result << row;

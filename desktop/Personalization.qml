@@ -15,6 +15,12 @@ Column {
         page.home();
     }
     property string active: ""
+    readonly property var outputs: Array.from(Qt.application.screens).map(s => s.name).filter(Boolean)
+    property string targetOutput: ""
+    readonly property string selectedOutput: outputs.includes(targetOutput) ? targetOutput : ""
+    readonly property string customWallpaper: Theme.options.outputWallpapers?.[selectedOutput] || ""
+    readonly property string customUrl: String(Theme.store?.outputWallpaperUrls?.[selectedOutput] || "")
+    onOutputsChanged: if (!outputs.includes(targetOutput)) targetOutput = ""
     property string confirmReset: ""
     readonly property var groups: Theme.store ? Theme.store.categories : []
     readonly property var current: groups.find(g => g.key === active) || null
@@ -92,7 +98,11 @@ Column {
             return;
         }
         confirmReset = "";
-        if (current) Theme.store.resetKeys(current.rows.map(f => f.key).filter(k => k));
+        if (current) {
+            const keys = current.rows.map(f => f.key).filter(k => k)
+            if (current.key === "background") keys.push("outputWallpapers")
+            Theme.store.resetKeys(keys)
+        }
         else Theme.store.reset();
     }
     Timer { id: confirmTimer; interval: 4200; onTriggered: page.confirmReset = "" }
@@ -121,10 +131,11 @@ Column {
     }
     LumaPicker {
         id: browse
+        property string target: ""
         currentFolder: Core.StandardPaths.writableLocation(Core.StandardPaths.PicturesLocation)
         title: "Choose a desktop background"
         nameFilters: ["Wallpapers (*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff *.avif *.gif *.mp4 *.m4v *.mov *.mkv *.webm)", "Animated (*.gif *.webp *.mp4 *.m4v *.mov *.mkv *.webm)", "All files (*)"]
-        onAccepted: Theme.store.setWallpaper(selectedFile)
+        onAccepted: target ? Theme.store.setOutputWallpaper(target, selectedFile) : Theme.store.setWallpaper(selectedFile)
     }
     AccentDialog {
         id: picker
@@ -469,6 +480,28 @@ Column {
     }
 
 
+    RowLayout {
+        visible: page.active === "background" && (page.outputs.length > 1 || Object.keys(Theme.options.outputWallpapers || {}).length > 0)
+        width: page.width
+        spacing: 12
+        Label { text: "Apply to"; font.weight: Font.DemiBold }
+        PreferenceSelect {
+            objectName: "wallpaper-output"
+            Accessible.name: "Background display"
+            Layout.fillWidth: true
+            model: ["Shared background"].concat(page.outputs)
+            currentIndex: page.outputs.indexOf(page.selectedOutput) + 1
+            onActivated: index => page.targetOutput = page.outputs[index-1] || ""
+        }
+    }
+    Label {
+        width: page.width
+        visible: page.active === "background" && (page.outputs.length > 1 || !!page.selectedOutput)
+        wrapMode: Text.Wrap
+        color: Theme.muted
+        text: page.selectedOutput ? "Choose a picture or video for this display, or let it follow the shared background."
+                                  : "Displays with their own background keep it when the shared background changes."
+    }
     Card {
         id: wallpaper
         visible: page.active === "background"
@@ -480,6 +513,7 @@ Column {
                 Layout.minimumWidth: 42
                 Layout.preferredHeight: 128
                 livePreview: true
+                outputName: page.selectedOutput
                 sample: true
             }
             Column {
@@ -487,18 +521,18 @@ Column {
                 spacing: 8
                 Label {
                     width: parent.width
-                    text: Theme.options.wallpaperMode === 1 ? "Solid color" : Theme.options.wallpaperMode === 2 ? "Gradient" : Theme.options.wallpaper ? Theme.options.wallpaper.split("/").pop() : "Eclipse"
+                    text: page.customWallpaper ? page.customWallpaper.split("/").pop() : Theme.options.wallpaperMode === 1 ? "Solid color" : Theme.options.wallpaperMode === 2 ? "Gradient" : Theme.options.wallpaper ? Theme.options.wallpaper.split("/").pop() : "Eclipse"
                     font.weight: Font.DemiBold
                 }
                 Action {
                     objectName: "appearance-browse"
                     text: page.compact ? "Browse…" : "Picture or video…"
-                    onClicked: browse.open()
+                    onClicked: { browse.target = page.selectedOutput; browse.open() }
                 }
                 Action {
-                    text: "Use default"
-                    enabled: !!Theme.options.wallpaper || !!Theme.options.wallpaperMode
-                    onClicked: Theme.store.setWallpaper("")
+                    text: page.selectedOutput ? "Use shared" : "Use default"
+                    enabled: page.selectedOutput ? !!page.customWallpaper : !!Theme.options.wallpaper || !!Theme.options.wallpaperMode
+                    onClicked: page.selectedOutput ? Theme.store.setOutputWallpaper(page.selectedOutput, "") : Theme.store.setWallpaper("")
                 }
             }
         }
@@ -520,8 +554,8 @@ Column {
                 key: Qt.resolvedUrl("motion/"+pair[0]+".mp4").toString(),
                 icon: Qt.resolvedUrl("motion/"+pair[0]+".webp"), name:pair[1]
             }))
-            selected: Theme.options.wallpaperMode===0 ? String(Theme.store?.wallpaperUrl || "") : ""
-            onPick: entry => Theme.store.setWallpaper(entry.key)
+            selected: page.customUrl || (Theme.options.wallpaperMode===0 ? String(Theme.store?.wallpaperUrl || "") : "")
+            onPick: entry => page.selectedOutput ? Theme.store.setOutputWallpaper(page.selectedOutput,entry.key) : Theme.store.setWallpaper(entry.key)
         }
     }
     Loader {
@@ -529,7 +563,7 @@ Column {
         width: page.width
         active: page.active === "background"
         visible: active
-        sourceComponent: BackgroundGallery {}
+        sourceComponent: BackgroundGallery { outputName: page.selectedOutput }
     }
     Loader {
         width: page.width
@@ -616,6 +650,7 @@ Column {
                 width: page.width
                 onEditColor: (key, label, value) => page.changeColor(key,label,value)
                 visible: {
+                    if (page.active === "background" && page.selectedOutput) return false;
                     switch (field.key) {
                     case "gradientColor": case "gradientDirection": return Theme.options.wallpaperMode === 2;
                     case "wallpaperFit": return Theme.options.wallpaperMode === 0;

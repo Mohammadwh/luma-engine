@@ -8,6 +8,8 @@
 #include <QQuickWindow>
 #include <QTest>
 #include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QFile>
 
 class WidgetDataTest final : public QObject {
     Q_OBJECT
@@ -18,6 +20,110 @@ class WidgetDataTest final : public QObject {
         return nullptr;
     }
   private slots:
+    void widgetPanels() {
+        WidgetData data;
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("widgetData",&data);
+        for (const QString name : {"ChatSidebar","WidgetInbox","MusicLyrics","EffectPresets","WaterTracker"}) {
+            QQmlComponent component(&engine,QUrl::fromLocalFile(QStringLiteral(LUMA_QML_DIR "/")+name+".qml"));
+            QVERIFY2(component.isReady(),qPrintable(component.errorString()));
+            QVariantMap properties{{"provider",QVariant::fromValue(static_cast<QObject *>(&data))}};
+            if (name=="EffectPresets") properties.insert("quick",QVariant::fromValue(static_cast<QObject *>(nullptr)));
+            if (name=="WaterTracker") {
+                properties["preview"]=true;
+                properties["bright"]=QColor(Qt::white);
+            }
+            std::unique_ptr<QObject> panel(component.createWithInitialProperties(properties));
+            QVERIFY2(panel,qPrintable(component.errorString()));
+            if (name=="MusicLyrics") {
+                const QVariantMap metadata{{"xesam:title","Test"},{"xesam:asText","[00:01.000]First\n[00:03.5]Second"}};
+                data.setTrack({{"Metadata",metadata},{"Position",qint64(4000000)}});
+                QTRY_COMPARE(panel->property("lineIndex").toInt(),1);
+                QCOMPARE(data.position,qint64(4000));
+                data.setTrack({});
+            }
+            if (name=="ChatSidebar" || name=="WidgetInbox") {
+                panel->setProperty("job",123);
+                emit data.widgetResponse(100,{{"error","other request"}});
+                QCOMPARE(panel->property("job").toInt(),123);
+                emit data.widgetResponse(123,{{"error","offline"}});
+                QCOMPARE(panel->property("job").toInt(),0);
+                QCOMPARE(panel->property("warning").toString(),QString("offline"));
+                panel->setProperty("job",124);
+                emit data.widgetResponse(124,{{"text","Sample answer"},{"messages",QVariantList{QVariantMap{{"subject","Sample"},{"sender","System"},{"body","Example"},{"date","Today"}}}}});
+                QCOMPARE(panel->property("job").toInt(),0);
+                QVERIFY(panel->property("warning").toString().isEmpty());
+            }
+        }
+    }
+
+    void serviceRoundtrip() {
+        const auto binary=QCoreApplication::applicationDirPath()+"/luma-widget-service";
+        QVERIFY2(QFileInfo(binary).isExecutable(), "The widget helper was not staged");
+        WidgetData data;
+        QSignalSpy responses(&data,&WidgetData::widgetResponse);
+        const auto token=data.widgetRequest({{"op","mail"}});
+        QVERIFY(token);
+        QTRY_VERIFY_WITH_TIMEOUT(!responses.isEmpty(),5000);
+        const auto reply=responses.takeFirst();
+        QCOMPARE(reply.first().toInt(),token);
+        const auto fields=reply.last().toMap();
+        QVERIFY(fields.contains("messages"));
+        QVERIFY(fields["messages"].toList().isEmpty());
+        QVERIFY(data.jobs.isEmpty());
+    }
+
+    void nativePanelClicks() {
+        WidgetData data;
+        QQmlEngine engine;
+        QQmlComponent card(&engine,QUrl::fromLocalFile(QStringLiteral(LUMA_QML_DIR "/NativeCard.qml")));
+        QVERIFY2(card.isReady(),qPrintable(card.errorString()));
+        for (const QString kind : {"ai_chat","email_inbox","easyeffects_preset_portrait","music"}) {
+            QQuickWindow scene;
+            scene.resize(290,150);
+            const bool isMedia=kind=="music";
+            std::unique_ptr<QObject> owner(card.createWithInitialProperties({
+                {"dataSource",QVariant::fromValue(static_cast<QObject *>(&data))},
+                {"width",290},{"height",150},{"ink",QColor(Qt::cyan)},{"preview",false},
+                {"info",QVariantMap{{"id",kind},{"name",kind}}},
+                {"spec",QVariantMap{{"kind",isMedia?"media":"action"}}}}));
+            QVERIFY2(owner,qPrintable(card.errorString()));
+            auto *tile=qobject_cast<QQuickItem *>(owner.get());
+            QVERIFY(tile);
+            tile->setParentItem(scene.contentItem());
+            scene.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&scene));
+            QTest::mouseClick(&scene, isMedia?Qt::RightButton:Qt::LeftButton,Qt::NoModifier,QPoint(45,50));
+            const auto popup=[&]{return qobject_cast<QWindow *>(tile->property("popup").value<QObject *>());};
+            QTRY_VERIFY_WITH_TIMEOUT(popup() && popup()->isVisible(),2000);
+            if (kind=="email_inbox") {
+                QTRY_VERIFY_WITH_TIMEOUT(data.jobs.isEmpty(),5000);
+                QVERIFY(popup()->property("warning").toString().isEmpty());
+            }
+            popup()->close();
+            QTRY_VERIFY_WITH_TIMEOUT(!popup(),2000);
+        }
+    }
+
+    void widgetPreferences() {
+        WidgetData data;
+        QVERIFY(!data.setCalendar("file:///tmp/calendar.ics"));
+        QVERIFY(!data.setCalendar("http://example.invalid/calendar.ics"));
+        QVERIFY(!data.setCalendar("https://user:secret@example.invalid/calendar.ics"));
+        QVERIFY(!data.widgetRequest({{"op","invalid"}}));
+        data.waterOptions(9,0);
+        data.updateWater(1,false);
+        QCOMPARE(data.hydration["count"].toInt(),1);
+        QCOMPARE(data.hydration["goal"].toInt(),9);
+        WidgetData other;
+        QCOMPARE(other.hydration["count"].toInt(),1);
+        other.local.setValue("water/date",QDate::currentDate().addDays(-1).toString(Qt::ISODate));
+        other.updateWater(0,true);
+        QCOMPARE(other.hydration["count"].toInt(),0);
+        data.updateWater(-1,false);
+        QCOMPARE(data.hydration["count"].toInt(),0);
+    }
+
     void system() {
         WidgetData data;
         QVERIFY(!data.systemTimer.isActive());
@@ -29,6 +135,18 @@ class WidgetDataTest final : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(data.cpu() >= 0 && data.cpu() <= 100,3500);
         data.watch("system",false);
         QVERIFY(data.systemTimer.isActive());
+        data.watch("system",false);
+        QVERIFY(!data.systemTimer.isActive());
+    }
+
+    void powerSaver() {
+        WidgetData data;
+        data.setPowerSaver(true);
+        QVERIFY(!data.systemTimer.isActive() && !data.mediaTimer.isActive());
+        data.watch("system",true);
+        QCOMPARE(data.systemTimer.interval(),5000);
+        data.setPowerSaver(false);
+        QCOMPARE(data.systemTimer.interval(),1500);
         data.watch("system",false);
         QVERIFY(!data.systemTimer.isActive());
     }
@@ -195,6 +313,10 @@ class WidgetDataTest final : public QObject {
 };
 
 int main(int argc, char **argv) {
+    QTemporaryDir sandbox;
+    if (!sandbox.isValid()) return 1;
+    qputenv("XDG_CONFIG_HOME",sandbox.path().toUtf8());
+    qputenv("HOME",sandbox.path().toUtf8());
     QGuiApplication app(argc,argv);
     WidgetDataTest test;
     return QTest::qExec(&test,argc,argv);

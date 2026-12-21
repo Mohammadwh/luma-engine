@@ -6,9 +6,16 @@ Rectangle {
     id: root
     property bool sample: false
     property bool livePreview: false
+    property bool suspended: false
     readonly property bool live: visible && mode === 0 && (!sample || livePreview)
-    readonly property bool animated: /\.(gif|webp)$/i.test(Theme.options.wallpaper || "")
-    readonly property int mode: Theme.options.wallpaperMode ?? 0
+    // The same instance is used by each real output and by the preview.
+    // Shared settings remain active for any display with no override.
+    property string outputName: sample ? "" : Screen.name
+    readonly property string custom: String(Theme.store?.outputWallpaperUrls?.[outputName] || "")
+    readonly property url sourceUrl: custom || Theme.store?.wallpaperUrl || ""
+    readonly property bool video: /\.(mp4|m4v|mov|webm|mkv)$/i.test(String(sourceUrl))
+    readonly property bool animated: /\.(gif|webp)$/i.test(String(sourceUrl))
+    readonly property int mode: custom ? 0 : (Theme.options.wallpaperMode ?? 0)
     readonly property int fit: Theme.options.wallpaperFit ?? 0
     color: Theme.options.desktopColor || Theme.base
     clip: true
@@ -24,9 +31,9 @@ Rectangle {
     Image {
         id: picture
         anchors.fill: parent
-        readonly property string clip: String(Theme.store?.wallpaperUrl || "")
-        readonly property url poster: Theme.videoBackground && clip.startsWith(Qt.resolvedUrl("motion/").toString())
-            ? clip.replace(/\.mp4$/i, ".webp") : Theme.wallpaperUrl
+        readonly property string clip: String(root.sourceUrl)
+        readonly property url poster: root.video && clip.startsWith(Qt.resolvedUrl("motion/").toString())
+            ? clip.replace(/\.mp4$/i, ".webp") : root.video ? Theme.defaultWallpaper : (root.custom || Theme.wallpaperUrl)
         source: root.mode === 0 && !playerReady ? poster : ""
         readonly property bool playerReady: movie.item?.ready ?? false
         autoTransform: true
@@ -41,18 +48,19 @@ Rectangle {
         anchors.fill: parent
         active: root.live && root.animated
         sourceComponent: AnimatedImage {
-            source: Theme.wallpaperUrl
+            source: root.sourceUrl
             asynchronous: true
             cache: false
             fillMode: picture.fillMode
             sourceSize: picture.sourceSize
             playing: frameCount > 1
+            paused: root.suspended
         }
     }
     Loader {
         id: movie
         anchors.fill: parent
-        active: root.live && Theme.videoBackground
+        active: root.live && root.video
         sourceComponent: VideoOutput {
             id: output
             readonly property bool ready: player.position > 0 && player.hasVideo && player.error === MediaPlayer.NoError
@@ -60,14 +68,23 @@ Rectangle {
             MediaPlayer {
                 id: player
                 objectName: "wallpaperPlayer"
-                source: Theme.store.wallpaperUrl
+                source: root.sourceUrl
                 videoOutput: output
                 loops: MediaPlayer.Infinite
-                // Source changes can leave an existing player stopped at LoadedMedia.
-                onMediaStatusChanged: {
-                    if (mediaStatus === MediaPlayer.LoadedMedia && playbackState === MediaPlayer.StoppedState)
-                        Qt.callLater(play)
+                // Retain the last frame and position while a fullscreen surface
+                // covers this output. Do not restart a paused stream on load.
+                readonly property bool suspend: root.suspended
+                function syncPlayback() {
+                    if (suspend) {
+                        if (playbackState === MediaPlayer.PlayingState) pause()
+                    } else if (playbackState === MediaPlayer.PausedState ||
+                               (playbackState === MediaPlayer.StoppedState && mediaStatus === MediaPlayer.LoadedMedia)) {
+                        play()
+                    }
                 }
+                onMediaStatusChanged: if (mediaStatus === MediaPlayer.LoadedMedia) Qt.callLater(syncPlayback)
+                onSuspendChanged: Qt.callLater(syncPlayback)
+                onPlaybackStateChanged: if (suspend && playbackState === MediaPlayer.PlayingState) Qt.callLater(syncPlayback)
                 // No audio output is connected.
                 onErrorOccurred: (error, message) => console.warn("Wallpaper:", message)
             }

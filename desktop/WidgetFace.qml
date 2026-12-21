@@ -2,10 +2,11 @@ pragma ComponentBehavior: Bound
 import QtQuick
 
 // The settings canvas and desktop share the same visual components. Only
-// live desktop faces subscribe to data. There are no pointer or key handlers.
+// live desktop faces subscribe to data. WidgetLayer handles desktop editing.
 Item {
     id: face
     required property var spec
+    signal taskToggled(int row)
     property bool preview: false
     readonly property var resolved: WidgetCatalog.resolved(spec)
     readonly property var detail: WidgetCatalog.byKey[spec?.kind]
@@ -38,7 +39,7 @@ Item {
     property date now: new Date()
     Timer {
         interval: face.kind === "calendar" ? 15000 : 1000
-        running: face.visible && ["clock","goodnight","analog","calendar"].includes(face.kind)
+        running: !face.preview && face.visible && ["clock","goodnight","analog","calendar"].includes(face.kind)
         repeat: true
         onTriggered: {
             const next = new Date();
@@ -149,7 +150,10 @@ Item {
     }
     Component {
         id: plannerCard
-        PlannerFace { spec: face.resolved; preview: face.preview; bright: face.bright; accent: face.accent }
+        PlannerFace {
+            spec: face.resolved; preview: face.preview; bright: face.bright; accent: face.accent
+            onTaskToggled: row => face.taskToggled(row)
+        }
     }
     Component {
         id: decorCard
@@ -350,6 +354,23 @@ Item {
             readonly property int count: new Date(year,current + 1,0).getDate()
             readonly property int first: Qt.locale().firstDayOfWeek % 7
             readonly property int offset: (new Date(year,current,1).getDay() - first + 7) % 7
+            readonly property var eventDays: {
+                const days = {}
+                const online = face.preview ? [] : Array.from(face.provider?.onlineEvents || [])
+                for (const item of online.concat(Array.from(face.spec.events || []))) {
+                    const date = new Date(item.at)
+                    if (date.getFullYear() === year && date.getMonth() === current)
+                        days[date.getDate()] = true
+                }
+                return days
+            }
+            Timer {
+                running: !face.preview && face.visible && !!face.provider
+                interval: 30000
+                repeat: true
+                triggeredOnStart: true
+                onTriggered: face.provider?.refreshCalendar(false)
+            }
             Ink {
                 x: 20; y: 14; font.pixelSize: 19; font.weight: Font.DemiBold
                 text: Qt.formatDate(face.now, "MMMM")
@@ -370,6 +391,13 @@ Item {
                         Rectangle {
                             anchors.centerIn: parent; width: 25; height: 25; radius: 13
                             visible: parent.today; color: face.bright
+                        }
+                        Rectangle {
+                            objectName: "calendar-dot-" + parent.number
+                            visible: parent.number > 0 && !!month.eventDays[parent.number]
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            y: 21; width: 4; height: 4; radius: 2
+                            color: parent.today ? "#101427" : face.bright
                         }
                         Ink {
                             anchors.centerIn: parent

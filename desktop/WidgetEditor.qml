@@ -636,7 +636,7 @@ Column {
     Component {
         id: plannerOptions
         PlannerOptions {
-            spec: editor.optionsSpec
+            spec: WidgetCatalog.plannerSpec(editor.optionsSpec)
             onPatch: changes => editor.modify(changes)
         }
     }

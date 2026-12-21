@@ -40,6 +40,17 @@ class LoginThemeTest(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
+    def test_launcher_override_is_reversible(self):
+        previous = self.config / "10-third-party.conf"
+        previous.write_text("[Wayland]\nSessionCommand=/usr/share/ryoku/lockscreen/ryoku-wayland-session\n")
+        with patch.object(os, "access", return_value=True):
+            self.invoke("activate")
+        platform = self.config / "zz-luma-platform.conf"
+        self.assertIn("SessionCommand=/usr/share/sddm/scripts/wayland-session", platform.read_text())
+        self.invoke("restore")
+        self.assertFalse(platform.exists())
+        self.assertTrue(previous.exists())
+
     def test_enfield_rejects_untrusted_media(self):
         import io
         checker = self.invoke.__globals__["checked_media"]

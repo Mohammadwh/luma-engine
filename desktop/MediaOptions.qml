@@ -50,4 +50,21 @@ Column {
             }
         }
     }
+    Component { id: lyricsWindow; MusicLyrics {} }
+    property var popup: null
+    QuickButton {
+        text: "Lyrics"
+        framed: true
+        enabled: !!editor.provider?.title
+        onClicked: {
+            if (!editor.popup) {
+                const win=lyricsWindow.createObject(editor,{provider:editor.provider,transientParent:null})
+                if (!win) return
+                editor.popup=win
+                win.closing.connect(function() { editor.popup=null; win.destroy() })
+            }
+            editor.popup.show()
+            editor.popup.requestActivate()
+        }
+    }
 }

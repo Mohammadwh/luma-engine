@@ -73,6 +73,43 @@ pub(crate) struct Locker {
     themed: bool,
 }
 
+fn login_appearance() -> Option<(String, String)> {
+    use std::{fs, os::unix::fs::MetadataExt};
+    let uid = fs::metadata("/proc/self").ok()?.uid();
+    let owner = fs::read_to_string("/usr/share/sddm/themes/luma-eclipse/theme.conf.user").ok()?;
+    if owner != format!("# Managed by Luma login\n[General]\nSyncUid={uid}\n")
+        || !std::path::Path::new("/etc/sddm.conf.d/zz-luma.conf").is_file()
+    {
+        return None;
+    }
+    let dir = format!("/var/lib/luma-login/{uid}");
+    let path = format!("{dir}/appearance.ini");
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.uid() != uid || meta.len() > 8192 {
+        return None;
+    }
+    let ini = fs::read_to_string(path).ok()?;
+    let profile = ini.strip_prefix("[General]\nAppearance=")?.trim_end();
+    if !profile
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-._~%".contains(&b))
+    {
+        return None;
+    }
+    let poster = format!("{dir}/background.jpg");
+    let poster = match fs::symlink_metadata(&poster) {
+        Ok(meta)
+            if meta.is_file()
+                && meta.uid() == uid
+                && (1..=12 * 1024 * 1024).contains(&meta.len()) =>
+        {
+            format!("file://{poster}")
+        }
+        _ => String::new(),
+    };
+    Some((profile.into(), poster))
+}
+
 impl<B: Backend> AnvilState<B> {
     pub(crate) fn lock_starting(&self) -> bool {
         self.locker.as_ref().is_some_and(|p| p.starting.is_some())
@@ -106,21 +143,13 @@ impl<B: Backend> AnvilState<B> {
                 .env_remove("QML2_IMPORT_PATH")
                 .env_remove("QT_WAYLAND_SHELL_INTEGRATION")
                 .env_remove("QT_IM_MODULE")
-                .env_remove("LUMA_LOCK_VIDEO")
-                .env_remove("LUMA_LOCK_FONT");
-            // Use installed artwork only. No theme scripts run in the unlock process.
-            let folder = std::path::Path::new("/usr/share/sddm/themes/ryoku/theme");
-            if !std::path::Path::new("/etc/sddm.conf.d/zz-luma.conf").exists()
-                && folder.join("bg.mp4").is_file()
-            {
-                cmd.env(
-                    "LUMA_LOCK_VIDEO",
-                    "file:///usr/share/sddm/themes/ryoku/theme/bg.mp4",
-                )
-                .env(
-                    "LUMA_LOCK_FONT",
-                    "file:///usr/share/sddm/themes/ryoku/theme/font/Orbitron-VariableFont_wght.ttf",
-                );
+                .env_remove("LUMA_LOCK_PROFILE")
+                .env_remove("LUMA_LOCK_POSTER");
+            // Use only the current account's synchronized Luma appearance.
+            // The child receives data, never a theme path or executable QML.
+            if let Some((profile, poster)) = login_appearance() {
+                cmd.env("LUMA_LOCK_PROFILE", profile)
+                    .env("LUMA_LOCK_POSTER", poster);
             }
             cmd
         } else {

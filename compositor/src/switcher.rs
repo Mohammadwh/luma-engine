@@ -263,18 +263,19 @@ fn layout(size: Dimensions, count: usize, selected: usize) -> Vec<(usize, Rect)>
 
 // The desktop strip always fits on a single row. Its lower edge clears
 // the taskbar, with tighter spacing on small displays.
-fn desktop_layout(size: Dimensions) -> [Rect; 4] {
+fn desktop_layout(size: Dimensions, count: usize) -> Vec<Rect> {
+    let n = count.max(1) as i32;
     let gap = (size.w / 70).clamp(2, 14);
-    let w = ((size.w - gap * 5) / 4).clamp(0, 206);
+    let w = ((size.w - gap * (n + 1)) / n).clamp(0, 206);
     let h = (w / 2 + 45).clamp(80, 148).min(size.h.max(0));
     let y = (size.h - h - (size.h / 10).min(74)).max(0);
-    let x = (size.w - w * 4 - gap * 3) / 2;
-    std::array::from_fn(|i| Rect::new((x + i as i32 * (w + gap), y).into(), (w, h).into()))
+    let x = (size.w - w * n - gap * (n - 1)) / 2;
+    (0..count).map(|i| Rect::new((x + i as i32 * (w + gap), y).into(), (w, h).into())).collect()
 }
 
-fn window_area(mut size: Dimensions, overview: bool) -> Dimensions {
-    if overview {
-        size.h = desktop_layout(size)[0].loc.y;
+fn window_area(mut size: Dimensions, count: usize) -> Dimensions {
+    if count > 0 {
+        size.h = desktop_layout(size, count)[0].loc.y;
     }
     size
 }
@@ -373,7 +374,7 @@ impl<B: Backend> AnvilState<B> {
             .is_empty()
             .then_some((self.desk_number() - 1) as usize);
         let desktops = if overview {
-            (1..=4)
+            (1..=self.desk_count())
                 .map(|desk| Entry {
                     window: self.desktop_preview(desk),
                     title: format!("Desktop {desk}"),
@@ -513,7 +514,7 @@ impl<B: Backend> AnvilState<B> {
                 return None;
             }
             if overview {
-                if let Some(idx) = desktop_layout(geo.size)
+                if let Some(idx) = desktop_layout(geo.size, s.desktops.len())
                     .iter()
                     .position(|r| r.contains(pos))
                 {
@@ -524,7 +525,7 @@ impl<B: Backend> AnvilState<B> {
             let (idx, close) = if let Some(c) = &s.carousel {
                 c.hit(pos)?
             } else {
-                let (idx, _) = layout(window_area(geo.size, overview), s.entries.len(), s.selected)
+                let (idx, _) = layout(window_area(geo.size, s.desktops.len()), s.entries.len(), s.selected)
                     .into_iter()
                     .find(|(_, rect)| rect.contains(pos))?;
                 (idx, false)
@@ -650,7 +651,7 @@ pub(crate) fn render<R>(
         }
         return;
     }
-    let area = window_area(size, !s.desktops.is_empty());
+    let area = window_area(size, s.desktops.len());
     let windows = layout(area, s.entries.len(), s.selected)
         .into_iter()
         .map(|(i, rect)| {
@@ -663,11 +664,11 @@ pub(crate) fn render<R>(
     let desktops = s
         .desktops
         .iter()
-        .zip(desktop_layout(size))
+        .zip(desktop_layout(size, s.desktops.len()))
         .enumerate()
         .map(|(i, (entry, rect))| (entry, rect, s.desktop_focus == Some(i)));
     for (entry, rect, selected) in windows.chain(desktops) {
-        if rect.size.w < 40 || rect.size.h < 80 {
+        if rect.size.w < 26 || rect.size.h < 80 {
             continue;
         }
         if let Some(window) = entry.window.as_ref().filter(|w| w.alive()) {
@@ -723,15 +724,18 @@ mod tests {
             (3840, 2160),
         ] {
             let size = dimensions.into();
-            let area = window_area(size, true);
-            let strip = desktop_layout(size);
-            for card in strip {
-                assert!(card.size.w >= 40 && card.size.h >= 80);
-                assert_eq!(card.intersection(Rect::from_size(size)), Some(card));
-                assert_eq!(strip.iter().filter(|r| r.overlaps(card)).count(), 1);
-                assert!(!card.overlaps(Rect::from_size(area)));
+            for n in 1..=9 {
+                let area = window_area(size, n);
+                let strip = desktop_layout(size, n);
+                assert_eq!(strip.len(), n);
+                for &card in &strip {
+                    assert!(card.size.w >= 26 && card.size.h >= 80);
+                    assert_eq!(card.intersection(Rect::from_size(size)), Some(card));
+                    assert_eq!(strip.iter().filter(|r| r.overlaps(card)).count(), 1);
+                    assert!(!card.overlaps(Rect::from_size(area)));
+                }
             }
-            assert_eq!(window_area(size, false), size);
+            assert_eq!(window_area(size, 0), size);
         }
     }
 

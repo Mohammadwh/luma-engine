@@ -42,6 +42,7 @@ type SceneElement<R> = Out<R, WindowRenderElement<R>>;
 #[derive(Default)]
 struct FrameConfig {
     cfg: Effects,
+    zoom: Option<(smithay::utils::Point<i32, Physical>, f64)>,
     accent: u32,
     desk: u8,
     hidden: HashSet<u32>,
@@ -62,6 +63,16 @@ pub(crate) fn prepare<B: Backend>(output: &Output, state: &AnvilState<B>) {
     if state.desk_number() != data.desk || data.fullscreen != fullscreen {
         data.epoch = data.epoch.wrapping_add(1);
     }
+    data.zoom = if state.policy.zoom == 0 || crate::lock::active() {
+        None
+    } else {
+        state.space.output_geometry(output).and_then(|geo| {
+            let pos = state.pointer.current_location();
+            if !geo.contains(pos.to_i32_floor()) { return None; }
+            let origin = (pos - geo.loc.to_f64()).to_physical_precise_round(output.current_scale().fractional_scale());
+            Some((origin, 1.0 + f64::from(state.policy.zoom) * 0.25))
+        })
+    };
     data.now = Some(Instant::now());
     data.desk = state.desk_number();
     data.fullscreen = fullscreen;
@@ -708,4 +719,20 @@ mod tests {
         );
         assert_eq!(color(0x00ff00, 80), [0., 1., 0., 0.8]);
     }
+}
+
+// Keep the normal path allocation-free and avoid changing client sizes or
+// input coordinates. The physical pointer is the fixed point of the zoom.
+pub(crate) fn magnification(output: &Output) -> Option<(smithay::utils::Point<i32, Physical>, f64)> {
+    output.user_data().get::<RefCell<FrameConfig>>()
+        .and_then(|c| c.borrow().zoom)
+        .filter(|_| !crate::lock::active())
+}
+
+pub(crate) fn magnify<R: Renderer + ImportAll + ImportMem>(
+    elements: Vec<SceneElement<R>>,
+    (origin, scale): (smithay::utils::Point<i32, Physical>, f64),
+) -> Vec<RescaleRenderElement<SceneElement<R>>>
+where R::TextureId: 'static {
+    elements.into_iter().map(|e| RescaleRenderElement::from_element(e, origin, scale)).collect()
 }

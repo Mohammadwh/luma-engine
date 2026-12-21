@@ -14,19 +14,19 @@ QtObject {
     function polar(k) { return ["eq_radial","eq_orb","eq_spiral","eq_aura"].includes(k) }
     readonly property var entries: [
         entry("clock","Clock","clock",0,"Clocks","Local time and date with a day or night indicator.","digital ساعت"),
-        entry("calendar","Month calendar","grid",0,"Calendars","The current month with today highlighted.","month تقویم"),
+        entry("calendar","Month calendar","grid",0,"Calendars","Click to add events or subscribe to an online calendar.","month تقویم"),
         entry("spectrum","Visualizer","mixer",3,"Music & audio","A live audio spectrum using CAVA.","equalizer spectrum اکولایزر"),
         entry("system","System monitor","monitor",2,"System & devices","Live CPU and memory usage.","usage cpu ram مانیتور"),
-        entry("media","Now playing","music",3,"Music & audio","Track and artist with playback controls in Desktop widgets.","media controls music آهنگ موزیک"),
-        entry("text","Notes","edit",1,"Productivity","A short note you can edit in Personalization.","sticky note یادداشت"),
+        entry("media","Now playing","music",3,"Music & audio","Click the card to control playback and view lyrics.","media controls music آهنگ موزیک"),
+        entry("text","Notes","edit",1,"Productivity","Click the card to write a note on your desktop.","sticky note یادداشت"),
         entry("analog","Analog clock","clock",0,"Clocks","An analog clock with a running second hand.","ساعت عقربه ای"),
         entry("weather","Weather","sun",5,"Weather","Choose a city and enable live weather in Desktop widgets.","forecast هواشناسی آب و هوا"),
         entry("image","Custom image","image",4,"Styles","Frame a local photo. Choose the file and fit in Desktop widgets.","picture photo عکس تصویر"),
         entry("converter","Image converter","camera",3,"Tools","Choose a picture and save a converted copy from the editor.","convert png jpeg تبدیل عکس"),
         entry("battery","Battery","battery",2,"System & devices","Battery level and power status on supported hardware.","charge power باتری"),
         entry("events","Upcoming events","list",1,"Calendars","Keep a list of upcoming events with dates and times.","agenda calendar رویداد"),
-        entry("todo","To-do list","check",1,"Productivity","Edit a checklist and mark tasks done in the widget editor.","todo tasks کارها"),
-        entry("timer","Timer","clock",1,"Productivity","Start, pause or reset a visual countdown in Desktop widgets.","timer countdown تایمر زمان سنج"),
+        entry("todo","To-do list","check",1,"Productivity","Click the card to add, edit or finish tasks.","todo tasks کارها"),
+        entry("timer","Timer","clock",1,"Productivity","Click the timer to start, pause or reset it.","timer countdown تایمر زمان سنج"),
         entry("shape","Decorative shape","grid",4,"Styles","Choose a shape and pair it with your accent color.","decor art شکل"),
         entry("date","Date badge","list",0,"Calendars","A compact typographic date card.","today تاریخ"),
         entry("editorial","Editorial","font",4,"Styles","Personalize a typographic desktop headline.","type تیتر"),
@@ -35,7 +35,7 @@ QtObject {
         entry("japanese","Japanese type","font",4,"Styles","Make a Japanese typography composition with your own text.","japanese typography ژاپنی"),
         entry("world","World clock","globe",0,"Clocks","Show the time in a second time zone.","timezone ساعت جهانی"),
         entry("user","User card","user",2,"System & devices","A personal profile card with a customizable display name.","profile account کاربر"),
-        entry("controls","Controls","mixer",2,"System & devices","View system controls and adjust them in Desktop widgets.","quick controls تنظیمات"),
+        entry("controls","Controls","mixer",2,"System & devices","Click to change the volume and system controls.","quick controls تنظیمات"),
         entry("screen","Screen time","monitor",2,"System & devices","Session activity while this widget is tracking time.","usage screen time زمان استفاده"),
         entry("day","Day progress","sun",0,"Clocks","See how much of today has passed.","progress روز"),
         entry("goodnight","Good Night","clock",0,"Clocks","Time-aware greeting, weekday, date and clock.","goodnight ryoku greeting ساعت"),
@@ -57,6 +57,9 @@ QtObject {
         if (!item) return spec || {}
         return Object.assign({},spec,{kind:item.base,faceId:item.id})
     }
+    function plannerSpec(spec) {
+        return spec?.kind === "calendar" ? Object.assign({},spec,{kind:"events"}) : spec
+    }
     function family(kind) {
         kind = byKey[kind]?.base || kind
         if (kind === "github") return "Feed";
@@ -64,7 +67,7 @@ QtObject {
         if (kind === "media") return "Media";
         if (["weather","news"].includes(kind)) return "Feed";
         if (["image","converter"].includes(kind)) return "Photo";
-        if (["timer","todo","events"].includes(kind)) return "Planner";
+        if (["timer","todo","events","calendar"].includes(kind)) return "Planner";
         if (["battery","world","uptime","screen","controls","user"].includes(kind)) return "System";
         if (["shape","date","day","editorial","japanese"].includes(kind)) return "Decor";
         return "";

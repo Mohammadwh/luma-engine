@@ -2,6 +2,7 @@
 
 #include <QElapsedTimer>
 #include <QObject>
+#include <QMap>
 #include <QStringList>
 
 class QuickPower final : public QObject {
@@ -24,6 +25,7 @@ class QuickPower final : public QObject {
     bool busy() const { return m_busy; }
     bool readingDisplay() const { return m_reading; }
 
+    Q_INVOKABLE QuickPower *forOutput(const QString &name);
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void refreshDisplay();
     Q_INVOKABLE void setBrightness(int value);
@@ -40,10 +42,13 @@ class QuickPower final : public QObject {
         int maximum = 100;
         QStringList selector;
         QByteArray connector;
+        QString output;
     };
-    static Display readDisplay(const QString &root);
+    static Display readDisplay(const QString &root, const QString &outputName);
     static bool writeDisplay(const QString &root, const Display &current, int value);
     const bool m_private;
+    QMap<QString, QuickPower *> m_outputs;
+    QString m_output;
     QString m_root = "/sys/class";
     int m_battery = -1;
     bool m_charging = false, m_busy = false, m_refreshing = false, m_reading = false;

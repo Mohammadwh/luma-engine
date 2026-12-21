@@ -9,35 +9,36 @@ use std::{
 };
 
 #[derive(Debug)]
-pub struct Broker {
+pub struct Connection {
     child: Child,
     commands: Receiver<u8>,
     frames: SyncSender<Vec<u8>>,
-    sources: Vec<(Output, Option<WindowElement>)>,
 }
-impl Drop for Broker {
+impl Drop for Connection {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
-impl Broker {
+impl Connection {
     pub fn spawn(mut cmd: Command) -> io::Result<Self> {
         let (mut link, peer) = UnixStream::pair()?;
         let mut reader = link.try_clone()?;
         let (tx, commands) = mpsc::sync_channel(4);
         let (frames, rx) = mpsc::sync_channel::<Vec<u8>>(1);
+        reader.set_read_timeout(Some(Duration::from_secs(2)))?;
         let mut child = cmd.stdin(Stdio::from(OwnedFd::from(peer))).spawn()?;
         // Advertise the backend before desktop clients activate the portal.
         // The helper must signal before opening a Wayland display.
-        reader.set_read_timeout(Some(Duration::from_secs(2)))?;
         let mut ready = [0];
-        if reader.read_exact(&mut ready).is_err() || ready != [250] {
+        if reader.read_exact(&mut ready).is_err()
+            || ready != [250]
+            || reader.set_read_timeout(None).is_err()
+        {
             let _ = child.kill();
             let _ = child.wait();
             return Err(io::Error::other("ScreenCast broker failed to start"));
         }
-        reader.set_read_timeout(None)?;
         std::thread::spawn(move || {
             let mut op = [0];
             while reader.read_exact(&mut op).is_ok() && tx.send(op[0]).is_ok() {}
@@ -57,14 +58,28 @@ impl Broker {
             child,
             commands,
             frames,
-            sources: vec![],
         })
     }
-    pub fn tick<B: Backend>(&mut self, state: &mut AnvilState<B>) {
-        if self.child.try_wait().ok().flatten().is_some() {
-            state.capture.cast = None;
-            return;
+}
+
+#[derive(Debug)]
+pub struct Broker {
+    link: Connection,
+    sources: Vec<(Output, Option<WindowElement>)>,
+}
+impl Broker {
+    pub fn new(link: Connection) -> Self {
+        Self {
+            link,
+            sources: vec![],
         }
+    }
+
+    pub fn exited(&mut self) -> bool {
+        self.link.child.try_wait().ok().flatten().is_some()
+    }
+
+    pub fn tick<B: Backend>(&mut self, state: &mut AnvilState<B>) {
         if let Some(c) = &state.capture.cast {
             if !state.space.outputs().any(|o| o == &c.output)
                 || (c.live || c.pending) && c.last.elapsed() > Duration::from_secs(8)
@@ -75,7 +90,7 @@ impl Broker {
                 state.capture.cancel_cast();
             }
         }
-        while let Ok(op) = self.commands.try_recv() {
+        while let Ok(op) = self.link.commands.try_recv() {
             match op {
                 0 => {
                     state.capture.cast = None;
@@ -100,7 +115,7 @@ impl Broker {
                             }
                         }
                     }
-                    let _ = self.frames.try_send(list.into_bytes());
+                    let _ = self.link.frames.try_send(list.into_bytes());
                 }
                 255 => state.capture.cast = None,
                 254 => {
@@ -113,7 +128,7 @@ impl Broker {
                     if let Some(c) = &mut state.capture.cast {
                         c.pending = true;
                     } else {
-                        let _ = self.frames.try_send(vec![]);
+                        let _ = self.link.frames.try_send(vec![]);
                     }
                 }
                 n => {
@@ -126,14 +141,14 @@ impl Broker {
                         state.capture.cast = Some(Cast {
                             output: o.clone(),
                             window: w.clone(),
-                            frames: self.frames.clone(),
+                            frames: self.link.frames.clone(),
                             pending: true,
                             live: false,
                             started: Instant::now(),
                             last: Instant::now(),
                         });
                     } else {
-                        let _ = self.frames.try_send(vec![]);
+                        let _ = self.link.frames.try_send(vec![]);
                     }
                 }
             }

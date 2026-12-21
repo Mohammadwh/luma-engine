@@ -14,4 +14,9 @@ export CARGO_TARGET_DIR="$build/rust"
 cargo build --locked --manifest-path "$root/compositor/Cargo.toml" --release -j "$jobs"
 cmake --install "$build/client"
 install -Dm755 "$build/rust/release/luma-compositor" "$stage/bin/luma-compositor"
+if git -C "$root" rev-parse --verify HEAD 2>/dev/null > "$stage/REVISION.tmp"; then
+    mv "$stage/REVISION.tmp" "$stage/REVISION"
+else
+    rm -f "$stage/REVISION.tmp"
+fi
 echo "Built Luma Eclipse in $stage"

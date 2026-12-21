@@ -33,9 +33,10 @@ public:
     Q_INVOKABLE bool edit(int index,int offset); // 0 removes the reference
     Q_INVOKABLE bool choose(const QUrl &picture);
     Q_INVOKABLE bool advance();
+    Q_INVOKABLE bool advanceOn(const QString &output);
     Q_INVOKABLE bool playback(bool play);
     Q_INVOKABLE void search(const QString &term, bool next);
-    Q_INVOKABLE void download(int index, bool apply);
+    Q_INVOKABLE void download(int index, bool apply, const QString &output = {});
     Q_INVOKABLE void cancel();
 signals:
     void changed();
@@ -44,7 +45,7 @@ private:
     friend class WallpaperLibraryTest;
     void reload();
     void schedule();
-    void request(const QStringList &args, bool apply);
+    void request(const QStringList &args, bool apply, const QString &output = {});
     bool write(const QMap<QString,QStringList> &next,const QString &selected);
     bool report(const QString &text);
     QString resolve(const QString &path) const;

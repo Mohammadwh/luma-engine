@@ -1814,16 +1814,26 @@ fn render_surface<'a>(
     } else {
         FrameFlags::DEFAULT
     };
-    let (rendered, states) = surface
-        .drm_output
-        .render_frame(renderer, &elements, clear_color, frame_mode)
-        .map(|render_frame_result| {
-            #[cfg(feature = "renderer_sync")]
-            if let PrimaryPlaneElement::Swapchain(element) = render_frame_result.primary_element {
-                element.sync.wait();
-            }
-            (!render_frame_result.is_empty, render_frame_result.states)
-        })
+    // DRM's frame result borrows the exact element type. Retain only the
+    // presentation state before either slice goes out of scope.
+    macro_rules! render_scene {
+        ($scene:expr, $flags:expr) => {
+            surface.drm_output.render_frame(renderer, $scene, clear_color, $flags)
+                .map(|render_frame_result| {
+                    #[cfg(feature = "renderer_sync")]
+                    if let PrimaryPlaneElement::Swapchain(element) = render_frame_result.primary_element {
+                        element.sync.wait();
+                    }
+                    (!render_frame_result.is_empty, render_frame_result.states)
+                })
+        };
+    }
+    let (rendered, states) = if let Some(zoom) = crate::render::magnification(output) {
+        let scaled = crate::render::magnify(elements, zoom);
+        render_scene!(&scaled, FrameFlags::empty())
+    } else {
+        render_scene!(&elements, frame_mode)
+    }
         .map_err(|err| match err {
             smithay::backend::drm::compositor::RenderFrameError::PrepareFrame(err) => {
                 SwapBuffersError::from(err)

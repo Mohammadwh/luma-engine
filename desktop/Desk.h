@@ -5,6 +5,8 @@
 #include <QTimer>
 #include "AppCatalog.h"
 #include <memory>
+#include <QTemporaryDir>
+class QProcess;
 
 class Tray;
 
@@ -24,6 +26,7 @@ class Desk : public QObject {
     Q_PROPERTY(int battery READ battery NOTIFY batteryChanged)
     Q_PROPERTY(int recordingState READ recordingState NOTIFY recordingChanged)
     Q_PROPERTY(quint32 recordingSeconds READ recordingSeconds NOTIFY recordingChanged)
+    Q_PROPERTY(QStringList fullscreenOutputs READ fullscreenOutputs NOTIFY fullscreenOutputsChanged)
     Q_PROPERTY(QStringList inputLayouts READ inputLayouts NOTIFY layoutChanged)
     Q_PROPERTY(int layoutIndex READ layoutIndex NOTIFY layoutChanged)
     Q_PROPERTY(QString popup READ popup NOTIFY popupChanged)
@@ -32,9 +35,14 @@ class Desk : public QObject {
     Q_PROPERTY(QString powerError READ powerError NOTIFY powerChanged)
     Q_PROPERTY(int visibleApps READ visibleApps NOTIFY workspaceChanged)
     Q_PROPERTY(int workspace READ workspace NOTIFY workspaceChanged)
+    Q_PROPERTY(int workspaceCount READ workspaceCount NOTIFY workspaceChanged)
+    Q_PROPERTY(QString speechMode READ voiceState NOTIFY speechChanged)
+    Q_PROPERTY(QString speechNotice READ voiceNotice NOTIFY speechChanged)
+    Q_PROPERTY(bool speechReady READ speechReady NOTIFY speechChanged)
   public:
     explicit Desk(bool shell);
     ~Desk() override;
+    QStringList fullscreenOutputs() const { return fullscreen; }
     bool barCovered(const QString &screen) const { return covered.contains("*") || covered.contains(screen); }
     void setInputPreferences(const QVariantMap &options);
     void setSessionTray(Tray *tray) { sessionTray = tray; }
@@ -75,6 +83,12 @@ class Desk : public QObject {
     void activateApplication(const QString &entry, const QString &name, bool hasAction);
     void saveCapture(quint64 stamp);
     int visibleApps() const { return visible; }
+    int workspaceCount() const { return deskCount; }
+    QString voiceState() const { return speechMode; }
+    QString voiceNotice() const { return speechNotice; }
+    bool speechReady() const;
+    Q_INVOKABLE void speechAction(const QString &action, const QString &language);
+    Q_INVOKABLE void insertText(const QString &text);
     int workspace() const { return number; }
     QString popup() const { return panel; }
     bool powerBusy() const { return powerPending; }
@@ -93,9 +107,12 @@ class Desk : public QObject {
     Q_INVOKABLE void switchWorkspace(int n);
 
   signals:
+    void fullscreenOutputsChanged();
     void barCoverageChanged();
     void tasksChanged();
     void workspaceChanged();
+    void speechChanged();
+    void transcriptReady(const QString &text);
     void batteryChanged();
     void recordingChanged();
     void layoutChanged();
@@ -105,6 +122,11 @@ class Desk : public QObject {
     void captureResult(const QByteArray &packet);
 
   private:
+    int deskCount = 4;
+    void cancelSpeech();
+    QProcess *speechJob = nullptr;
+    std::unique_ptr<QTemporaryDir> speechFiles;
+    QString speechMode, speechNotice;
     bool sendMessage(const QByteArray &text);
     void setPowerState(bool busy, const QString &error = {});
     quint32 noticeTicket = 0;
@@ -121,6 +143,7 @@ class Desk : public QObject {
     int channel = -1, number = 1, charge = -1, visible = 0, group = 0;
     QByteArray cursorPacket, pendingCursor;
     QByteArray address, inputPacket, pendingInput, currentEffects, pendingEffects;
+    QStringList fullscreen;
     QStringList covered;
     void sendInputPreferences();
     QString panel, choice, selected, target;

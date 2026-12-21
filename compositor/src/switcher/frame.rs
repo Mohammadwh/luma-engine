@@ -90,7 +90,8 @@ pub(super) fn draw(
     minimized: bool,
     desktop: Option<bool>,
 ) -> Option<Vec<u8>> {
-    if !(1..=3).contains(&density) || !(40..=400).contains(&size.w) || !(80..=300).contains(&size.h)
+    let min_width = if desktop.is_some() { 26 } else { 40 };
+    if !(1..=3).contains(&density) || !(min_width..=400).contains(&size.w) || !(80..=300).contains(&size.h)
     {
         return None;
     }

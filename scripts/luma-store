@@ -110,7 +110,7 @@ def download(url,limit,expected=None):
             (url.startswith(OM_PREVIEWS) and IMAGE.fullmatch(url[len(OM_PREVIEWS):]))):
         raise Problem("Unknown catalog host.")
     client=urllib.request.build_opener(FixedOrigin)
-    request=urllib.request.Request(url,headers={"User-Agent":"Luma-Eclipse/0.9"})
+    request=urllib.request.Request(url,headers={"User-Agent":"Luma-Eclipse/0.11"})
     try:
         with client.open(request,timeout=18) as reply:
             if int(reply.headers.get("Content-Length","0"))>limit:
@@ -523,7 +523,54 @@ def listing(category,rows):
     result.sort(key=lambda item:(not item["kind"],not item["installed"],item["name"].casefold()))
     return result
 
-def browse_all(force):
+# Curated presets use only renderers shipped with the application. A local
+# refresh and an install are pure operations, even when all caches are empty.
+LOCAL = {
+    "midnight": ("Midnight", "Deep blue glass and a centered account card.",
+                 dict(kind="login", loginAccent="#3279cd", loginSurface="#172236", loginStyle=0, loginDim=34, loginLayout=0)),
+    "orchid": ("Orchid", "A left-aligned solid panel with a violet accent.",
+               dict(kind="login", loginAccent="#9844be", loginSurface="#2b1b38", loginStyle=2, loginDim=22, loginLayout=1)),
+    "lagoon": ("Lagoon", "A clear right-aligned sign-in form with cool sea tones.",
+               dict(kind="login", loginAccent="#148680", loginSurface="#123330", loginStyle=1, loginDim=48, loginLayout=2)),
+    "copper": ("Copper", "A warm glass card with a copper accent.",
+               dict(kind="login", loginAccent="#b55623", loginSurface="#32211d", loginStyle=0, loginDim=40, loginLayout=1)),
+    "afterglow": ("Afterglow", "A mirrored audio spectrum in dusky pink.",
+                  dict(kind="spectrum", color="#ff9fb2", style=2, scale=125, design="mirrored")),
+    "lunar": ("Lunar", "Minimal analog clock with a cool blue dial.",
+              dict(kind="analog", color="#8ecaff", style=2, scale=120)),
+    "mint": ("Mint", "CPU and memory rings on a compact glass card.",
+             dict(kind="system", color="#7ee1b1", style=0, scale=90)),
+    "sundial": ("Sundial", "Monthly calendar with a warm highlight for today.",
+                dict(kind="calendar", color="#ffc779", style=1, scale=105)),
+    "indigo": ("Indigo", "Now playing with local MPRIS controls.",
+               dict(kind="media", color="#b6a1ff", style=0, scale=115)),
+}
+
+def local_spec(key):
+    if key not in LOCAL:
+        raise Problem("Unknown Luma preset.")
+    spec = LOCAL[key][2].copy()
+    if spec["kind"] == "login":
+        spec.update(loginFollow=False, loginPicture="")
+    return spec
+
+def local_catalog():
+    items = []
+    for key, (title, summary, _) in LOCAL.items():
+        spec = local_spec(key)
+        kind = spec["kind"]
+        items.append(dict(id=key, provider="luma", source="Luma", name=title,
+                          author="Luma", kind=kind, section=SECTIONS[kind],
+                          summary=summary, description=summary, tags=["Built-in", "Offline"],
+                          accent=spec.get("color") or spec.get("loginAccent"),
+                          desktopWidget=kind!="login", widget=spec, installed=True,
+                          hasPreview=False, preview="", motion=False))
+    return dict(items=items, message="")
+
+# Network sources are reachable only through an explicit source selection.
+REMOTE_FEEDS = {"community": ("omarchy",), "legacy": ("ryoku", "login"), "online": tuple(KINDS)}
+
+def browse_remote(force, providers):
     from concurrent.futures import ThreadPoolExecutor
     from itertools import zip_longest
 
@@ -531,8 +578,8 @@ def browse_all(force):
     # feed must not discard the others, or cause a preview to use the wrong ID.
     groups={name:[] for name in (*SECTION_WORDS,"Other")}
     failed=stale=False
-    with ThreadPoolExecutor(max_workers=len(KINDS)) as pool:
-        feeds={provider:pool.submit(catalog,provider,force,include_all=True) for provider in KINDS}
+    with ThreadPoolExecutor(max_workers=len(providers)) as pool:
+        feeds={provider:pool.submit(catalog,provider,force,include_all=True) for provider in providers}
         for provider,future in feeds.items():
             try:
                 rows,message=future.result()
@@ -700,8 +747,13 @@ def install(category,row):
 def run(args):
     if len(args)!=3: raise Problem("Invalid store request.")
     action,category,param=args
-    if category=="all" and action=="browse" and param in ("refresh","cached"):
-        return browse_all(param=="refresh")
+    if action == "browse" and param in ("refresh","cached"):
+        if category == "all":
+            return local_catalog()
+        if category in REMOTE_FEEDS:
+            return browse_remote(param=="refresh", REMOTE_FEEDS[category])
+    if category == "luma" and action == "install":
+        return dict(spec=local_spec(param), message="Luma design selected.")
     if category not in KINDS: raise Problem("Invalid store request.")
     if action=="browse" and param in ("refresh","cached"):
         rows,msg=catalog(category,param=="refresh")
@@ -727,7 +779,7 @@ if __name__=="__main__":
                 print("Cannot load Enfield media:",exc,file=sys.stderr)
                 sys.exit(1)
             sys.exit(subprocess.run(["/usr/bin/pkexec","--disable-internal-agent",
-                "/usr/local/lib/luma-0.10.3/bin/luma-login-theme","activate-enfield"],
+                "/usr/local/lib/luma-0.11.0/bin/luma-login-theme","activate-enfield"],
                 input=payload).returncode)
         print(json.dumps(run(sys.argv[1:]),ensure_ascii=False))
     except Problem as e:

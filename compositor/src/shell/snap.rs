@@ -209,6 +209,68 @@ fn configure(top: &ToplevelSurface, size: Size<i32, Logical>, maximize: bool) {
 }
 
 impl<B: Backend> AnvilState<B> {
+    pub(crate) fn move_to_display(&mut self, right: bool) {
+        let Some(window) = self.active_window() else { return };
+        let Some(loc) = self.space.element_location(&window) else { return };
+        let mut outputs = self.space.outputs().filter_map(|output| {
+            work_area(&self.space, output).map(|area| (output.clone(), area))
+        }).collect::<Vec<_>>();
+        outputs.sort_by_key(|(_, a)| (a.loc.x, a.loc.y));
+        if outputs.len() < 2 { return; }
+        let rect = Rect::new(loc, window.geometry().size);
+        let Some(i) = outputs.iter().position(|(o,_)| o.user_data()
+            .get::<super::FullscreenSurface>().and_then(|s| s.get()).as_ref() == Some(&window))
+            .or_else(|| outputs.iter().enumerate().max_by_key(|(_, (_, area))|
+                area.intersection(rect).map_or(0, |r| i64::from(r.size.w) * i64::from(r.size.h))).map(|(idx,_)|idx))
+            else { return };
+        let (source, old) = &outputs[i];
+        let step = if right { 1 } else { outputs.len() - 1 };
+        let (target, area) = &outputs[(i + step) % outputs.len()];
+        if let Some(slot) = source.user_data().get::<super::FullscreenSurface>() {
+            if slot.get().as_ref() == Some(&window) {
+                let Some(full) = self.space.output_geometry(target) else { return };
+                let next = target.user_data().get_or_insert(super::FullscreenSurface::default);
+                if next.get().is_some() { return; }
+                if let Some(top) = window.0.toplevel() {
+                    top.with_pending_state(|s| s.size = Some(full.size));
+                    top.send_pending_configure();
+                }
+                #[cfg(feature = "xwayland")]
+                if let Some(x11) = window.0.x11_surface() {
+                    if x11.configure(full).is_err() { return; }
+                }
+                slot.clear();
+                next.set(window.clone());
+                self.space.map_element(window.clone(), full.loc, true);
+                self.backend_data.reset_buffers(source);
+                self.backend_data.reset_buffers(target);
+                self.focus_window(Some(window));
+                return;
+            }
+        }
+        let delta = area.loc - old.loc;
+        let snapped = window.wl_surface().and_then(|surface| {
+            with_states(&surface, |states| {
+                let mut data = states.data_map.get::<RefCell<SurfaceData>>()?.borrow_mut();
+                if let Some(saved) = data.geometry.as_mut() {
+                    saved.loc = fit(saved.loc + delta, saved.size, *area);
+                }
+                data.snap_target
+            })
+        });
+        if let Some(mode) = snapped.or_else(|| window.maximized().then_some(Target::Maximize)) {
+            self.place_in_area(&window, mode, *area, None);
+        } else {
+            let to = fit(loc + delta, rect.size, *area);
+            #[cfg(feature = "xwayland")]
+            if let Some(x11) = window.0.x11_surface() {
+                if x11.configure(Rect::new(to, window.0.geometry().size)).is_err() { return; }
+            }
+            self.space.map_element(window.clone(), to, true);
+            self.focus_window(Some(window));
+        }
+    }
+
     pub(crate) fn snap_shortcut(&mut self, window: &WindowElement, side: &str) {
         if side == "layouts" {
             self.show_snap_picker(window);

@@ -92,6 +92,49 @@ class ShellTest : public QObject {
         QTRY_VERIFY(!window->isVisible());
     }
 
+    void assistance() {
+        QQmlEngine engine;
+        QQmlComponent mock(&engine);
+        mock.setData(R"(import QtQuick
+            QtObject {
+                property string popup: "accessibility"
+                property bool powerBusy: false
+                property string speechNotice: ""
+                property string speechMode: ""
+                property bool speechReady: false
+                property string inserted: ""
+                signal transcriptReady(string text)
+                function toggle(id) { popup = popup === id ? "" : id }
+                function speechAction(id, language) { speechMode = id }
+                function insertText(value) { inserted = value }
+            })", QUrl());
+        std::unique_ptr<QObject> service(mock.create());
+        QVERIFY2(service, qPrintable(mock.errorString()));
+        engine.rootContext()->setContextProperty("desk", service.get());
+        QQuickView overlay(&engine, nullptr);
+        overlay.setResizeMode(QQuickView::SizeRootObjectToView);
+        overlay.resize(800, 600);
+        overlay.setSource(qml("Overlay"));
+        QCOMPARE(overlay.status(), QQuickView::Ready);
+        overlay.show();
+        QVERIFY(QTest::qWaitForWindowActive(&overlay));
+        QTest::qWait(220);
+        QVERIFY(click(&overlay, "accessibility-voice"));
+        QCOMPARE(service->property("popup").toString(), QString("voice"));
+        QTest::qWait(170);
+        QVERIFY(click(&overlay, "speech-action"));
+        QCOMPARE(service->property("speechMode").toString(), QString("download"));
+        service->setProperty("speechReady",true);
+        service->setProperty("speechMode",QString());
+        QTest::qWait(170);
+        QVERIFY(click(&overlay, "speech-action"));
+        QCOMPARE(service->property("speechMode").toString(), QString("record"));
+        service->setProperty("popup", "emoji");
+        QTRY_VERIFY(findItem(overlay.contentItem(), "emoji-picker"));
+        QTest::keyClick(&overlay, Qt::Key_Return);
+        QTRY_VERIFY(!service->property("inserted").toString().isEmpty());
+    }
+
     void taskbar() {
         QQmlEngine engine;
         QQmlComponent mock(&engine);

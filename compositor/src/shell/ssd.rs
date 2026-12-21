@@ -27,7 +27,7 @@ use super::{ResizeEdge, WindowElement};
 use crate::{state::Backend, AnvilState};
 
 pub const HEADER_BAR_HEIGHT: i32 = 32;
-const BUTTON_WIDTH: i32 = 44;
+const BUTTON_WIDTH: i32 = 46;
 const MIN_BUTTON: i32 = 20;
 const DRAG_MARGIN: i32 = 12;
 
@@ -36,8 +36,8 @@ const PANEL: Color = [0.110, 0.106, 0.192, 1.0];
 const INK: Color = [0.957, 0.949, 1.0, 1.0];
 const HOVER: Color = [0.222, 0.204, 0.344, 1.0];
 const PRESSED: Color = [0.310, 0.267, 0.450, 1.0];
-const CLOSE_HOVER: Color = [0.780, 0.224, 0.325, 1.0];
-const CLOSE_PRESSED: Color = [0.608, 0.161, 0.247, 1.0];
+const CLOSE_HOVER: Color = [0.769, 0.169, 0.110, 1.0];
+const CLOSE_PRESSED: Color = [0.635, 0.145, 0.102, 1.0];
 
 #[derive(Default)]
 pub struct WindowState {
@@ -484,10 +484,10 @@ mod tests {
         let mut bar = HeaderBar::default();
         let width = 300;
         for (x, expected) in [
-            (167.9, Control::Drag),
-            (168.0, Control::Minimize),
-            (212.0, Control::Maximize),
-            (256.0, Control::Close),
+            (161.9, Control::Drag),
+            (162.0, Control::Minimize),
+            (208.0, Control::Maximize),
+            (254.0, Control::Close),
         ] {
             bar.pointer_enter((x, 9.0).into());
             let pressed = bar.input(width, true);

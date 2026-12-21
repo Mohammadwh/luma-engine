@@ -17,6 +17,8 @@ Item {
     signal useTheme(int index)
     property string initialSection: ""
     property string section: initialSection
+    property string feed: "all"
+    property bool sourceLoaded: false
     property string tag: ""
     property var selection: null
     readonly property bool inspecting: !!selection
@@ -39,10 +41,10 @@ Item {
     readonly property var catalog: {
         const rows = [], counts = new Map();
         const aliases = new Map(taxonomy.map(row => [row[0],row[2]]));
-        const entries = Array.from(service?.items || []);
+        const entries = sourceLoaded ? Array.from(service?.items || []) : [];
         // Only bundled palettes use the local Apply action. Space them out
         // in All, keeping them together when the user chooses Styles.
-        if (includeThemes) Theme.palettes.forEach((preset,index) => {
+        if (includeThemes && feed === "all") Theme.palettes.forEach((preset,index) => {
             entries.splice(2+7*index,0,{
                 id:"palette:"+index,kind:"palette",preset:index,section:"Styles",
                 name:preset[0],author:"Built-in theme",accent:preset[2],
@@ -52,7 +54,7 @@ Item {
         });
         // Built-ins work offline. List each once in All and let Widgets
         // cross-cut the purpose categories, including third-party designs.
-        if (includeWidgets) WidgetCatalog.entries.forEach((entry,index) => {
+        if (includeWidgets && feed === "all") WidgetCatalog.entries.forEach((entry,index) => {
             entries.splice(3 + 4*index,0,{
                 id:"builtin:"+entry.kind,kind:entry.kind,builtin:true,desktopWidget:true,
                 name:entry.name,author:"Built-in widget",section:entry.section,source:"Luma",
@@ -103,7 +105,9 @@ Item {
         section = name;
     }
     function browse(refresh) {
-        if (service && !busy) service.browse("all",refresh);
+        if (!service || busy) return;
+        service.browse(feed,refresh);
+        sourceLoaded = true;
     }
     function use(item) {
         if (item.builtin) useWidget(item.widget);
@@ -111,7 +115,7 @@ Item {
         else service.install(item.id);
     }
     function action(item) {
-        if (item.builtin) return "Add widget";
+        if (item.builtin || (item.provider === "luma" && item.desktopWidget)) return "Add widget";
         if (item.kind === "palette") return "Apply theme";
         if (item.kind === "login") return item.installed ? "Use style" : "Get style";
         return item.installed ? "Add again" : "Get & add";
@@ -132,6 +136,7 @@ Item {
     }
     Shortcut { sequence: "Escape"; enabled: page.inspecting; onActivated: page.back() }
     Component.onCompleted: browse(false)
+    onBusyChanged: if (!busy && !sourceLoaded) browse(false)
     Component.onDestruction: if (service) service.cancelPreviews()
 
     component Artwork: Rectangle {
@@ -141,6 +146,7 @@ Item {
         property bool local: false
         readonly property var info: entry.item
         readonly property bool theme: info.kind === "palette"
+        readonly property bool localLogin: info.provider === "luma" && info.kind === "login"
         readonly property bool widget: info.kind !== "login" && !theme
         readonly property color accent: /^#[0-9a-f]{6}$/i.test(info.accent) ? info.accent : Theme.accent
         readonly property bool picture: !local && image.status === Image.Ready
@@ -153,7 +159,7 @@ Item {
             GradientStop { position: 1; color: Qt.tint(Theme.base,"#32000000") }
         }
         function request() {
-            if (theme || info.builtin || !page.service) return;
+            if (theme || info.builtin || info.provider === "luma" || !page.service) return;
             path = page.service.previewUrl(info.id) || (info.hasPreview ? "" : info.preview || "");
             if (path || !info.hasPreview) return;
             failure = "";
@@ -203,8 +209,20 @@ Item {
             anchors.fill: parent
             sourceComponent: PalettePreview { presetIndex: art.info.preset ?? 0 }
         }
+        Loader {
+            active: art.localLogin
+            anchors.fill: parent
+            sourceComponent: LoginFace {
+                accent: art.info.widget.loginAccent
+                surface: art.info.widget.loginSurface
+                dimming: art.info.widget.loginDim
+                placement: art.info.widget.loginLayout
+                style: art.info.widget.loginStyle
+                wallpaper: Theme.defaultWallpaper
+            }
+        }
         Column {
-            visible: !art.picture && !art.widget && !art.theme
+            visible: !art.picture && !art.widget && !art.theme && !art.localLogin
             width: parent.width - 20
             anchors.centerIn: parent
             spacing: 7
@@ -321,7 +339,7 @@ Item {
         }
         GridLayout {
             width: parent.width
-            columns: page.compact ? 2 : 3
+            columns: page.compact ? 2 : 4
             columnSpacing: 7; rowSpacing: 7
             TextField {
                 id: search
@@ -363,10 +381,28 @@ Item {
                 onClicked: page.busy ? page.service.cancel() : page.browse(true)
             }
             PreferenceSelect {
+                objectName: "store-feed"
+                Accessible.name: "Catalog source"
+                Layout.preferredWidth: Theme.px(168)
+                Layout.minimumWidth: 76
+                Layout.fillWidth: page.compact
+                enabled: !!page.service && !page.busy
+                model: ["Luma · Offline", "Omarchy · Online", "Ryostore · Online"]
+                readonly property var feeds: ["all", "community", "legacy"]
+                currentIndex: feeds.indexOf(page.feed)
+                onActivated: index => {
+                    if (!feeds[index] || feeds[index] === page.feed) return;
+                    page.feed = feeds[index];
+                    page.tag = "";
+                    page.section = "";
+                    search.clear();
+                    page.browse(false);
+                }
+            }
+            PreferenceSelect {
                 objectName: "store-tag"
                 Accessible.name: "Tag"
-                Layout.columnSpan: page.compact ? 2 : 1
-                Layout.preferredWidth: page.compact ? 142 : Math.min(290,page.width*.33)
+                Layout.preferredWidth: page.compact ? 142 : Math.min(245,page.width*.25)
                 Layout.fillWidth: page.compact
                 Layout.minimumWidth: 40
                 enabled: count > 1
@@ -524,7 +560,7 @@ Item {
                 }
                 QuickButton {
                     objectName: "store-source-" + details.info.id
-                    visible: details.info.kind !== "palette" && !details.info.builtin
+                    visible: details.info.kind !== "palette" && !details.info.builtin && details.info.provider !== "luma"
                     text: "View source"
                     glyph: "link"
                     framed: true
@@ -620,6 +656,7 @@ Item {
                             color: Theme.muted
                             wrapMode: Text.Wrap
                             text: preview.theme ? "Theme preview"
+                                : preview.localLogin ? "Luma login preview"
                                 : movie.available ? "Animated preview"
                                 : !preview.local && movie.pending ? "Loading animation…"
                                 : !preview.local && movie.failure ? movie.failure
@@ -679,6 +716,7 @@ Item {
                             color: Theme.muted
                             wrapMode: Text.Wrap
                             text: preview.theme ? "Replaces custom surface and accent colors. Your wallpaper and layout stay the same. Use Undo in Personalization to restore your colors."
+                                : preview.localLogin ? "Opens this style in the login editor. Choose Apply login screen to enable it for everyone."
                                 : details.info.kind === "login" && details.info.rawId === "enfield"
                                 ? "Enfield includes a looping video, clock, animated petals and password controls. Choose Apply login screen in Settings to enable it for everyone."
                                 : details.info.kind === "login" ? "Get style imports the background as a still image and applies the colors in the login editor. Animations play in the Store only."

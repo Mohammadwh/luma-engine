@@ -59,7 +59,8 @@ inline const QList<Section> &sections() {
             slider("dim","Dimming",0,0,70,"%")
         }},
         {"widgets","Desktop widgets","grid","Clock, weather, photos, tasks and more", {
-            {"desktopWidgets","Desktop widgets","widgets",QVariantList{}}
+            {"desktopWidgets","Desktop widgets","widgets",QVariantList{}},
+            toggle("widgetSaver","Reduce widget refresh rates and image memory",false)
         }},
         {"login","Login screen","lock","Preview and customize SDDM", {
             {"loginPicture","Login wallpaper","picture",QStringLiteral("")},

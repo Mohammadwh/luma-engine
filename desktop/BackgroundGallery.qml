@@ -9,6 +9,8 @@ Column {
     objectName: "background-gallery"
     spacing: 9
     readonly property var library: typeof wallpaperLibrary !== "undefined" ? wallpaperLibrary : null
+    property string outputName: ""
+    readonly property string custom: String(Theme.store?.outputWallpaperUrls?.[outputName] || "")
     readonly property bool busy: !!library?.busy
     readonly property bool rotating: !!Theme.options.rotationEnabled
     readonly property string title: library?.names[library.selected] || ""
@@ -155,7 +157,7 @@ Column {
         }
         QuickButton {
             text:"Next picture"; framed:true; enabled: gallery.library?.pictures.length>0
-            onClicked: gallery.library.advance()
+            onClicked: gallery.outputName ? gallery.library.advanceOn(gallery.outputName) : gallery.library.advance()
         }
     }
     GridView {
@@ -176,8 +178,8 @@ Column {
             required property var modelData
             readonly property bool web: gallery.tab===1
             readonly property string label: modelData.name || modelData.title || ""
-            readonly property bool current: !web && Theme.options.wallpaperMode===0 &&
-                String(Theme.wallpaperUrl)===String(modelData.url)
+            readonly property bool current: !web && (!!gallery.custom || Theme.options.wallpaperMode === 0)
+                && (gallery.custom || String(Theme.wallpaperUrl)) === String(modelData.url)
             width: photos.cellWidth-6
             height: photos.cellHeight-7
             radius: 10
@@ -196,7 +198,11 @@ Column {
                 ToolTip.visible: hovered && !!ToolTip.text
                 ToolTip.delay: 450
                 ToolTip.text: card.web ? "Download and apply · " + card.modelData.credit : "Set as background · "+card.label
-                onClicked: card.web ? gallery.library.download(card.index,true) : gallery.library.choose(card.modelData.url)
+                onClicked: {
+                    if (card.web) gallery.library.download(card.index, true, gallery.outputName)
+                    else if (gallery.outputName) Theme.store.setOutputWallpaper(gallery.outputName, card.modelData.url)
+                    else gallery.library.choose(card.modelData.url)
+                }
                 background: Rectangle { radius: 6; color:"transparent"; border.color: action.visualFocus ? Theme.tint : "transparent" }
                 contentItem: Item {
                     Image {
@@ -267,6 +273,7 @@ Column {
         font.pixelSize: Theme.px(13)
     }
     Rectangle {
+        visible: !gallery.outputName
         width: parent.width; height: slide.implicitHeight+20; radius: 9
         color:"#0bffffff"; border.color: Theme.line
         GridLayout {

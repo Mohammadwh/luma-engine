@@ -13,6 +13,8 @@
 #include "CursorThemes.h"
 #include <QTemporaryDir>
 #include <QTest>
+#include <QSettings>
+#include <QSignalSpy>
 
 namespace {
 QQuickItem *findItem(QQuickItem *item, const QString &name) {
@@ -47,7 +49,54 @@ class AppearanceTest : public QObject {
             QTRY_COMPARE(player->property("source").toUrl(),url);
             const auto start=player->property("position").toLongLong();
             QTRY_VERIFY_WITH_TIMEOUT(player->property("position").toLongLong()>start+120,6000);
+            view.rootObject()->setProperty("suspended", true);
+            QTRY_COMPARE(player->property("playbackState").toInt(), 2); // PausedState
+            const auto paused = player->property("position").toLongLong();
+            QTest::qWait(180);
+            QCOMPARE(player->property("position").toLongLong(), paused);
+            view.rootObject()->setProperty("suspended", false);
+            QTRY_VERIFY_WITH_TIMEOUT(player->property("position").toLongLong()>paused+120,6000);
         }
+        QVERIFY(store.reset());
+    }
+    void perDisplayWallpapers() {
+        Appearance store;
+        QVERIFY(store.reset());
+        const auto root = QStringLiteral(LUMA_QML_DIR "/");
+        const auto image = QUrl::fromLocalFile(root + "backgrounds/arch.webp");
+        const auto clip = QUrl::fromLocalFile(root + "motion/eclipse.mp4");
+        const auto shared = QUrl::fromLocalFile(QDir::home().filePath("wallpaper.png"));
+        QVERIFY(store.setWallpaper(shared));
+        Appearance other;
+        QVERIFY(store.setOutputWallpaper("DP-1", image));
+        QVERIFY(other.setOutputWallpaper("HDMI-A-1", clip));
+        QTRY_COMPARE(store.outputWallpaperUrls().size(), 2);
+        QCOMPARE(store.wallpaperUrl(), shared);
+        QCOMPARE(store.outputWallpaperUrls()["DP-1"].toUrl(), image);
+        QCOMPARE(store.outputWallpaperUrls()["HDMI-A-1"].toUrl(), clip);
+        QVERIFY(!store.setOutputWallpaper("../bad", image));
+        QVERIFY(!store.setOutputWallpaper("DP-1", QUrl("https://example.org/u.png")));
+        QVERIFY(store.apply({{"outputWallpapers",QVariantMap{}}}));
+        QCOMPARE(store.outputWallpaperUrls().size(), 2);
+        QQuickView view;
+        view.rootContext()->setContextProperty("lumaAppearance",&store);
+        view.setSource(QUrl::fromLocalFile(root + "WallpaperView.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        auto *item = view.rootObject();
+        item->setProperty("sample", true);
+        item->setProperty("outputName", "DP-1");
+        QTRY_COMPARE(item->property("sourceUrl").toUrl(), image);
+        item->setProperty("outputName", "HDMI-A-1");
+        QTRY_COMPARE(item->property("sourceUrl").toUrl(), clip);
+        QVERIFY(item->property("video").toBool());
+        QVERIFY(store.setOutputWallpaper("HDMI-A-1", {}));
+        QTRY_COMPARE(item->property("sourceUrl").toUrl(), shared);
+        QVERIFY(!item->property("video").toBool());
+        QVERIFY(store.undo());
+        QTRY_COMPARE(item->property("sourceUrl").toUrl(), clip);
+        QVERIFY(store.resetKeys({"outputWallpapers"}));
+        QCOMPARE(store.outputWallpaperUrls().size(), 0);
+        QCOMPARE(store.wallpaperUrl(), shared);
         QVERIFY(store.reset());
     }
     void visualPresets() {
@@ -363,6 +412,87 @@ class AppearanceTest : public QObject {
         bad.close();
         QVERIFY(!appearance.importProfile(QUrl::fromLocalFile(bad.fileName())));
         QCOMPARE(appearance.options().value("desktopWidgets").toList(),shared);
+        QVERIFY(appearance.reset());
+    }
+
+    void migrateBundledMedia() {
+        const QString old="/usr/local/lib/luma-0.9.0/share/luma/desktop/";
+        const auto root=QStringLiteral(LUMA_QML_DIR "/");
+        for (const auto *file : {"motion/eclipse.mp4","logos/luma.png","backgrounds/arch.webp"})
+            QCOMPARE(Appearance::installedMedia(old+file,root),QFileInfo(root+file).absoluteFilePath());
+        for (const auto &file : QStringList{old+"motion/missing.mp4",old+"motion/../logos/luma.png",
+                                            "/home/user/motion/eclipse.mp4",old+"icons/test.svg"})
+            QCOMPARE(Appearance::installedMedia(file,root),file);
+    }
+
+    void privateTransfer() {
+        Appearance appearance;
+        QVERIFY(appearance.reset());
+        const auto root = QDir::homePath()+"/luma/";
+        auto file = QDir::home().filePath("wallpaper.png");
+        auto picture = QUrl::fromLocalFile(file);
+        auto clip = QUrl::fromLocalFile(QStringLiteral(LUMA_QML_DIR "/motion/eclipse.mp4"));
+        QVERIFY(appearance.setWallpaper(clip));
+        QVERIFY(appearance.setOutputWallpaper("DP-1",picture));
+        QVERIFY(appearance.setStartLogo(picture));
+        QVariantMap task{{"title","Important meeting"},{"done",true}};
+        QVariantList entries{QVariantMap{{"kind","image"},{"picture",file}},
+                             QVariantMap{{"kind","todo"},{"tasks",QVariantList{task}}}};
+        QVERIFY(appearance.apply({{"loginPicture",picture.toString()},{"desktopWidgets",entries},{"barHeight",66}}));
+        QVERIFY(appearance.saveProfile("Saved"));
+        {
+            QSettings prefs(root+"taskbar.ini",QSettings::IniFormat);
+            prefs.setValue("pins",QStringList{"files","browser"});
+            prefs.setValue("accessToken","never-transfer-this");
+            QFile layouts(root+"layouts");
+            QVERIFY(layouts.open(QIODevice::WriteOnly));
+            layouts.write("us,ir,de");
+        }
+        QSignalSpy finished(&appearance,&Appearance::transferDone);
+        appearance.transferProfile("Move",{});
+        QTRY_COMPARE(finished.size(),1);
+        QVERIFY2(appearance.error().isEmpty(),qPrintable(appearance.error()));
+        const auto path=appearance.lastExport();
+        QVERIFY(path.endsWith(".luma-profile"));
+        QFile saved(path);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const auto bytes=saved.readAll();
+        QVERIFY(!bytes.contains("never-transfer-this"));
+        QVERIFY(!bytes.contains(file.toUtf8()));
+        QVERIFY(!bytes.contains(clip.toLocalFile().toUtf8()));
+        QVERIFY(!(saved.permissions() & (QFile::ReadGroup|QFile::ReadOther)));
+        saved.close();
+        QVERIFY(appearance.reset());
+        QFile::remove(root+"layouts");
+        QFile::remove(root+"taskbar.ini");
+        QFile corrupt(QDir::home().filePath("corrupt.luma-profile"));
+        QVERIFY(corrupt.open(QIODevice::WriteOnly));
+        corrupt.write(bytes.chopped(2));
+        corrupt.close();
+        appearance.transferProfile({},QUrl::fromLocalFile(corrupt.fileName()));
+        QTRY_COMPARE(finished.size(),2);
+        QVERIFY(!appearance.error().isEmpty());
+        QCOMPARE(appearance.options(),appearance.defaults());
+        QVERIFY(!QFileInfo::exists(root+"layouts"));
+        appearance.transferProfile({},QUrl::fromLocalFile(path));
+        QTRY_COMPARE(finished.size(),3);
+        QVERIFY2(appearance.error().isEmpty(),qPrintable(appearance.error()));
+        const auto restored=appearance.options();
+        QCOMPARE(restored.value("barHeight").toInt(),66);
+        QVERIFY(appearance.wallpaperUrl()!=clip);
+        QVERIFY(QFileInfo::exists(appearance.wallpaperUrl().toLocalFile()));
+        QVERIFY(QFileInfo::exists(QUrl(restored["loginPicture"].toString()).toLocalFile()));
+        const auto widgets=restored["desktopWidgets"].toList();
+        QCOMPARE(widgets.size(),2);
+        QVERIFY(widgets.first().toMap()["picture"].toString()!=file);
+        QCOMPARE(widgets.first().toMap()["picture"].toString(),restored["outputWallpapers"].toMap()["DP-1"].toString());
+        QCOMPARE(widgets.last().toMap()["tasks"].toList().first().toMap()["title"].toString(),QString("Important meeting"));
+        QVERIFY(!appearance.startLogoUrl().isEmpty());
+        QCOMPARE(QSettings(root+"taskbar.ini",QSettings::IniFormat).value("pins").toStringList().size(),2);
+        QVERIFY(QFileInfo::exists(root+"layouts"));
+        QVERIFY(appearance.profiles().contains("Saved-2"));
+        QVERIFY(appearance.removeProfile("Saved"));
+        QVERIFY(appearance.removeProfile("Saved-2"));
         QVERIFY(appearance.reset());
     }
 

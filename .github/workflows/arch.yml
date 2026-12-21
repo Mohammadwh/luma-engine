@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       draft_tag:
-        description: "Optional draft release tag (e.g. v0.10.3-r4)"
+        description: "Optional draft release tag (e.g. v0.11.0)"
         type: string
         required: false
 permissions:
@@ -33,12 +33,18 @@ jobs:
         run: |
           cd /home/builder/luma
           python scripts/test-login-theme.py
+          python scripts/test-update.py
+          python scripts/test-widget-service.py
           scripts/install-session.sh
           grep -Fxq 'Current=luma-eclipse' /etc/sddm.conf.d/zz-luma.conf
-          test -x /usr/local/lib/luma-0.10.3/bin/luma-software
-          test ! -e /usr/share/wayland-sessions/luma-software-0.10.3.desktop
-          test -x /usr/local/lib/luma-0.10.3/bin/luma-auth
-          test -s /usr/local/lib/luma-0.10.3/share/luma/desktop/Authorize.qml
+          test -x /usr/local/lib/luma-0.11.0/bin/luma-software
+          test ! -e /usr/share/wayland-sessions/luma-software-0.11.0.desktop
+          test -x /usr/local/lib/luma-0.11.0/bin/luma-auth
+          test -x /usr/local/lib/luma-0.11.0/bin/luma-update
+          test -x /usr/local/lib/luma-0.11.0/bin/luma-widget-service
+          test -x /usr/bin/whisper-cli
+          test -x /usr/bin/ddcutil
+          test -s /usr/local/lib/luma-0.11.0/share/luma/desktop/Authorize.qml
           echo '[General]' > /usr/share/sddm/themes/luma-eclipse/theme.conf.user
           rm /etc/sddm.conf.d/zz-luma.conf
           scripts/install-session.sh build-session/stage --upgrade
@@ -58,6 +64,8 @@ jobs:
           runuser -u builder -- python scripts/test-luma-backgrounds.py
 
       - name: Package the tested Arch x86_64 build
+        env:
+          RELEASE_TAG: ${{ inputs.draft_tag }}
         if: github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
@@ -74,6 +82,7 @@ jobs:
           cp -aL build-session/stage "/tmp/$bundle/stage"
           cd "/tmp/$bundle"
           printf '%s\n' "$GITHUB_SHA" > REVISION
+          printf '%s\n' "${RELEASE_TAG:-v$version}" > RELEASE
           grep -Ev '^(base-devel|cmake|ninja|rust|glib2-devel|wayland-protocols|vulkan-headers|qt6-shadertools)$' scripts/arch-packages.txt > runtime.txt
           cat > install.sh <<'INSTALL'
           #!/usr/bin/env bash
@@ -127,9 +136,13 @@ jobs:
             if grep -q 'not found' <<<"$libs"; then echo "$libs"; exit 1; fi
           done
           grep -Fxq 'Current=luma-eclipse' /etc/sddm.conf.d/zz-luma.conf
-          test ! -e /usr/share/wayland-sessions/luma-software-0.10.3.desktop
-          test -x /usr/local/lib/luma-0.10.3/bin/luma-auth
-          test -s /usr/local/lib/luma-0.10.3/share/luma/desktop/Authorize.qml
+          test ! -e /usr/share/wayland-sessions/luma-software-0.11.0.desktop
+          test -x /usr/local/lib/luma-0.11.0/bin/luma-auth
+          test -x /usr/local/lib/luma-0.11.0/bin/luma-update
+          test -x /usr/local/lib/luma-0.11.0/bin/luma-widget-service
+          test -x /usr/bin/whisper-cli
+          test -x /usr/bin/ddcutil
+          test -s /usr/local/lib/luma-0.11.0/share/luma/desktop/Authorize.qml
 
   draft:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft_tag != ''

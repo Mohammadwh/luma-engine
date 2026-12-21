@@ -18,6 +18,8 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QProcess>
+#include <QCryptographicHash>
+#include <cstdio>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -164,6 +166,14 @@ Desk::Desk(bool shell) {
                                                  qFromBigEndian<qint32>(msg + 10)));
                     continue;
                 }
+                if (count >= 2 && msg[0] == 'f' && msg[1] == '\n') {
+                    const auto names = QString::fromUtf8(msg + 2, count - 2).split('\n', Qt::SkipEmptyParts);
+                    if (fullscreen != names) {
+                        fullscreen = names;
+                        emit fullscreenOutputsChanged();
+                    }
+                    continue;
+                }
                 if (msg[0] == 'H') {
                     const auto names = QString::fromUtf8(msg + 1, count - 1).split('\n', Qt::SkipEmptyParts);
                     if (covered != names) {
@@ -217,7 +227,12 @@ Desk::Desk(bool shell) {
                         if (panel == "launcher" && run != commandMode) toggle("launcher");
                         commandMode = run;
                         toggle("launcher");
-                    } else if (msg[0] == 'p') openSettings("Displays");
+                    } else if (msg[0] == '!') {
+                        if (panel == "voice" || panel == "emoji" || panel == "accessibility") toggle(panel);
+                    } else if (msg[0] == 'u') toggle("accessibility");
+                    else if (msg[0] == 'h') toggle("voice");
+                    else if (msg[0] == 'e') toggle("emoji");
+                    else if (msg[0] == 'p') openSettings("Displays");
                     else if (msg[0] == 'w') openSettings("widgets");
                     else if (msg[0] == 'k') openSettings("Bluetooth");
                     else if (msg[0] == 'j') openSettings("System");
@@ -237,7 +252,12 @@ Desk::Desk(bool shell) {
                         toggle("power");
                     continue;
                 }
-                if ((count == 2 || count == 3) && msg[0] >= '1' && msg[0] <= '4' &&
+                if (count == 4 && msg[0] >= '1' && msg[0] <= '9' &&
+                    msg[3] >= 1 && msg[3] <= 9 && deskCount != msg[3]) {
+                    deskCount = msg[3];
+                    emit workspaceChanged();
+                }
+                if ((count >= 2 && count <= 4) && msg[0] >= '1' && msg[0] <= '9' &&
                     (msg[0] - '0' != number || msg[1] != visible)) {
                     visible = msg[1];
                     if (panel == "preview" && number != msg[0] - '0')
@@ -245,7 +265,7 @@ Desk::Desk(bool shell) {
                     number = msg[0] - '0';
                     emit workspaceChanged();
                 }
-                if (count == 3 && msg[0] >= '1' && msg[0] <= '4' && msg[2] != group) {
+                if ((count == 3 || count == 4) && msg[0] >= '1' && msg[0] <= '9' && msg[2] != group) {
                     group = msg[2];
                     emit layoutChanged();
                 }
@@ -269,6 +289,7 @@ Desk::Desk(bool shell) {
     power.start(60000);
 }
 Desk::~Desk() {
+    if (speechJob) cancelSpeech();
     if (channel >= 0)
         ::close(channel);
     if (!address.isEmpty())
@@ -361,13 +382,14 @@ void Desk::stopRecording() {
         sendMessage("stop-recording");
 }
 void Desk::switchWorkspace(int n) {
-    if (n >= 1 && n <= 4)
+    if (n >= 1 && n <= deskCount)
         sendMessage("d" + QByteArray::number(n));
 }
 void Desk::toggle(const QString &which) {
     if (powerPending || (which != "launcher" && which != "quick" && which != "power" &&
                          which != "tasks" && which != "calendar" && which != "clipboard" &&
                          which != "context" && which != "preview" && which != "tray" &&
+                         which != "emoji" && which != "voice" && which != "accessibility" &&
                          which != "notifications"))
         return;
     choice.clear();
@@ -377,13 +399,14 @@ void Desk::toggle(const QString &which) {
         selected.clear();
     if (!powerMessage.isEmpty())
         setPowerState(false);
+    if (panel == "voice") cancelSpeech();
     panel = (panel == which) ? QString() : which;
     if (panel != "launcher") commandMode = false;
     if (panel.isEmpty())
         selected.clear();
     if (panel != "context")
         menuWindow = 0;
-    if (catalog && panel == "clipboard")
+    if (catalog && (panel == "clipboard" || panel == "voice" || panel == "emoji"))
         sendMessage("history-open");
     emit popupChanged();
 }
@@ -850,4 +873,138 @@ void Desk::readTasks(const QByteArray &packet) {
             !hasTask(selected, selectedKey, panel == "preview"))
             toggle(panel);
     }
+}
+
+// Speech stays in a private runtime directory. Only the first-use model
+// download uses the network, and the user must explicitly select it.
+namespace {
+QString speechModel() {
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+        + "/luma/speech/ggml-tiny.bin";
+}
+constexpr auto modelBytes = 77691713;
+constexpr auto modelDigest = "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21";
+}
+
+bool Desk::speechReady() const {
+    return QFileInfo(speechModel()).size() == modelBytes;
+}
+
+void Desk::cancelSpeech() {
+    if (speechJob) {
+        auto *job = std::exchange(speechJob, nullptr);
+        job->disconnect(this);
+        job->kill();
+        job->deleteLater();
+    }
+    speechFiles.reset();
+    speechMode.clear();
+    speechNotice.clear();
+    emit speechChanged();
+}
+
+void Desk::speechAction(const QString &action, const QString &language) {
+    if (!catalog || panel != "voice" || powerPending) return;
+    if (action == "cancel") {
+        cancelSpeech();
+        return;
+    }
+    if (action == "stop") {
+        if (speechJob && speechMode == "record") {
+            speechMode = "stopping";
+            speechJob->write("q\n");
+            emit speechChanged();
+        }
+        return;
+    }
+    if (speechJob || (action != "download" && action != "record" && action != "decode")) return;
+    if (language != "auto" && language != "fa" && language != "en") return;
+    auto fail = [this](const QString &message) {
+        speechFiles.reset();
+        speechMode.clear();
+        speechNotice = message;
+        emit speechChanged();
+    };
+    const QString model = speechModel();
+    QString program;
+    QStringList args;
+    if (action == "download") {
+        const QString folder = QFileInfo(model).absolutePath();
+        if (!QDir().mkpath(folder)) return fail(tr("Cannot create the speech model folder."));
+        speechFiles = std::make_unique<QTemporaryDir>(folder + "/.download-XXXXXX");
+        program = "/usr/bin/curl";
+        args = {"--disable","--fail","--silent","--location","--proto","=https","--proto-redir","=https",
+                "--max-time","900","--max-filesize",QString::number(modelBytes),
+                "--output", speechFiles->filePath("download.bin"),
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"};
+    } else if (action == "record") {
+        if (!speechReady()) return fail(tr("Download the speech model first."));
+        if (!QFileInfo("/usr/bin/whisper-cli").isExecutable())
+            return fail(tr("Install whisper-cpp to enable local dictation."));
+        auto runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+        if (runtime.isEmpty()) return fail(tr("Private audio storage is unavailable."));
+        speechFiles = std::make_unique<QTemporaryDir>(runtime + "/luma-voice-XXXXXX");
+        program = "/usr/bin/ffmpeg";
+        args = {"-hide_banner","-loglevel","error","-f","pulse","-i","default",
+                "-t","60","-ac","1","-ar","16000","-c:a","pcm_s16le",speechFiles->filePath("voice.wav")};
+    } else {
+        if (!speechFiles || !QFileInfo::exists(speechFiles->filePath("voice.wav"))) return;
+        program = "/usr/bin/whisper-cli";
+        args = {"-m",model,"-f",speechFiles->filePath("voice.wav"),"-t","3","-l",language,
+                "-nt","-np","-otxt","-of",speechFiles->filePath("text")};
+    }
+    if (!speechFiles->isValid()) return fail(tr("Private storage is unavailable."));
+    auto *job = new QProcess(this);
+    speechJob = job;
+    speechNotice.clear();
+    speechMode = action;
+    emit speechChanged();
+    job->setStandardErrorFile(QProcess::nullDevice());
+    job->setStandardOutputFile(QProcess::nullDevice());
+    connect(job, &QProcess::errorOccurred, this, [this, job, fail](QProcess::ProcessError error) {
+        if (job != speechJob || error != QProcess::FailedToStart) return;
+        speechJob = nullptr;
+        job->deleteLater();
+        fail(tr("Unable to start speech tools. Install curl, ffmpeg and whisper-cpp."));
+    });
+    connect(job, &QProcess::finished, this, [this, job, action, language, fail, model](int code, QProcess::ExitStatus status) {
+        if (job != speechJob) return;
+        speechJob = nullptr;
+        job->deleteLater();
+        if (code || status != QProcess::NormalExit) {
+            return fail(action == "download" ? tr("Download failed. Check your connection and retry.")
+                      : action == "record" ? tr("Could not record. Check your microphone and audio settings.")
+                      : tr("Speech recognition failed. Try again."));
+        }
+        if (action == "record") {
+            speechAction("decode", language);
+        } else if (action == "download") {
+            QFile file(speechFiles->filePath("download.bin"));
+            QCryptographicHash sha(QCryptographicHash::Sha256);
+            if (file.size() != modelBytes || !file.open(QIODevice::ReadOnly) || !sha.addData(&file)
+                || sha.result().toHex() != modelDigest)
+                return fail(tr("Model verification failed. Download discarded."));
+            file.close();
+            if (::rename(QFile::encodeName(file.fileName()).constData(), QFile::encodeName(model).constData()))
+                return fail(tr("Cannot install speech model."));
+            cancelSpeech();
+        } else {
+            QFile result(speechFiles->filePath("text.txt"));
+            if (!result.open(QIODevice::ReadOnly)) return fail(tr("No transcript available."));
+            const auto text = QString::fromUtf8(result.read(32768)).trimmed();
+            if (text.isEmpty()) return fail(tr("No speech detected."));
+            cancelSpeech();
+            emit transcriptReady(text);
+        }
+    });
+    job->start(program, args);
+}
+
+void Desk::insertText(const QString &text) {
+    if (!catalog || (panel != "emoji" && panel != "voice") || text.isEmpty() || powerPending) return;
+    QGuiApplication::clipboard()->setText(text);
+    toggle(panel);
+    QMetaObject::invokeMethod(this, [this] {
+        if (panel.isEmpty()) sendMessage("paste-history");
+    }, Qt::QueuedConnection);
 }

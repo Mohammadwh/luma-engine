@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls
 
 Item {
     id: card
@@ -35,6 +36,26 @@ Item {
     Component.onDestruction: sync(false)
     property date now: new Date()
     property int mail: -1
+    property var popup: null
+    function openPanel(factory) {
+        if (!live || !dataSource) return
+        if (!popup) {
+            const opts={provider:dataSource,transientParent:null}
+            if (factory===effectWindow) opts.quick=quick
+            const win=factory.createObject(card,opts)
+            if (!win) return
+            popup=win
+            win.closing.connect(function() { card.popup=null; win.destroy() })
+            win.show()
+            if (factory===mailWindow) win.refresh()
+        }
+        if (popup.visibility===Window.Minimized) popup.showNormal()
+        popup.requestActivate()
+    }
+    Component { id: chatWindow; ChatSidebar {} }
+    Component { id: mailWindow; WidgetInbox {} }
+    Component { id: lyricWindow; MusicLyrics {} }
+    Component { id: effectWindow; EffectPresets {} }
     Timer {
         repeat: true; triggeredOnStart: true; interval: 15000
         running: card.live && (card.online || ["action","devices"].includes(card.kind) || card.combined || card.typeId==="at_a_glance")
@@ -184,7 +205,13 @@ Item {
             MouseArea {
                 anchors.fill: parent; enabled: card.live
                 cursorShape: Qt.PointingHandCursor
-                onClicked: card.dataSource?.mediaCommand("PlayPause")
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                hoverEnabled: true
+                onClicked: mouse => mouse.button===Qt.RightButton ? card.openPanel(lyricWindow) : card.dataSource?.mediaCommand("PlayPause")
+                onPressAndHold: card.openPanel(lyricWindow)
+                ToolTip.visible: containsMouse
+                ToolTip.delay: 600
+                ToolTip.text: "Play / pause  ·  Right-click for lyrics"
             }
         }
     }
@@ -273,11 +300,11 @@ Item {
                 case "dark_mode_pill": return !q?.appScheme?"Scheme unavailable":q.appScheme==="prefer-dark"?"Dark apps":"Default apps"
                 case "screen_record_pill": return card.shell?.recordingState===1?"Stop · "+card.shell.recordingSeconds+" s":card.shell?.recordingState===3?"Stop sharing":card.shell?.recordingState===2?"Saving…":"Open capture tools"
                 case "search_pill": case "android_search_bar": return "Search apps…"
-                case "ai_chat": return "Open ChatGPT ↗"
+                case "ai_chat": return "Ask a question…"
                 case "quick_actions": return "Open quick settings"
-                case "email_inbox": case "email_inbox_2x1": return card.mail<0?"Open mail app":card.mail+" new · Maildir"
+                case "email_inbox": case "email_inbox_2x1": return card.mail<0?"Read inbox":card.mail+" new · Maildir"
                 case "easy_effects_pill": return q?.hasTool("effects")?"Toggle bypass":"EasyEffects unavailable"
-                default: return q?.hasTool("effects")?(card.spec.text || "Open EasyEffects"):"EasyEffects unavailable"
+                default: return q?.hasTool("effects")?(card.spec.text || "Choose a preset"):"EasyEffects unavailable"
                 }
             }
             Column {
@@ -288,7 +315,14 @@ Item {
             MouseArea {
                 anchors.fill: parent; enabled: card.live
                 cursorShape: Qt.PointingHandCursor
-                onClicked: {
+                readonly property bool effect: shortcut.key.startsWith("easyeffects_") || shortcut.key==="easy_effects_pill"
+                acceptedButtons: effect ? Qt.LeftButton | Qt.RightButton : Qt.LeftButton
+                hoverEnabled: effect
+                ToolTip.visible: effect && containsMouse
+                ToolTip.delay: 600
+                ToolTip.text: "Right-click to manage presets"
+                onClicked: mouse => {
+                    if (mouse.button===Qt.RightButton && effect) { card.openPanel(effectWindow); return }
                     switch(shortcut.key) {
                     case "wifi_pill": card.quick?.toggle("wifi"); break
                     case "bluetooth_pill": card.quick?.toggle("bluetooth"); break
@@ -297,11 +331,11 @@ Item {
                     case "dark_mode_pill": card.quick?.toggle("app-scheme"); break
                     case "screen_record_pill": if (card.shell?.recordingState) card.shell.stopRecording(); else card.shell?.openCapture(); break
                     case "search_pill": case "android_search_bar": card.shell?.toggle("launcher"); break
-                    case "ai_chat": Qt.openUrlExternally("https://chatgpt.com/"); break
-                    case "email_inbox": case "email_inbox_2x1": card.quick?.openTool("inbox"); break
+                    case "ai_chat": card.openPanel(chatWindow); break
+                    case "email_inbox": case "email_inbox_2x1": card.openPanel(mailWindow); break
                     case "quick_actions": card.shell?.toggle("quick"); break
                     case "easy_effects_pill": card.quick?.openTool("effects-toggle"); break
-                    default: if (card.spec.text) card.quick?.loadEffect(card.spec.text); else card.quick?.openTool("effects")
+                    default: if (card.spec.text) card.quick?.loadEffect(card.spec.text); else card.openPanel(effectWindow)
                     }
                 }
             }

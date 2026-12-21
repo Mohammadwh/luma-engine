@@ -121,11 +121,15 @@ Column {
             ["Win + Home", "Minimize other windows or restore them"],
             ["Win + arrows / Win + Z", "Snap windows / layouts"],
             ["Alt + Tab / Alt + Shift + Tab", "Cycle windows forward / backward"],
-            ["Win + Ctrl + 1 … 4", "Go to a desktop"],
-            ["Win + Ctrl + D / F4", "Find an empty desktop / merge with neighbour"],
+            ["Win + . or Win + ;", "Emoji and symbols"],
+            ["Win + Plus / Minus", "Magnify around the pointer"],
+            ["Hold Win + comma", "Peek at the desktop"],
+            ["Win + Shift + ← / →", "Move window between displays"],
+            ["Win + Ctrl + 1 … 9", "Go to a desktop"],
+            ["Win + Ctrl + D / F4", "Add or remove a desktop (1–9)"],
             ["Win + Pause", "System information"],
             ...[["W","Desktop widgets"],["P","Displays"],["X","Start context menu"],["K","Bluetooth"],
-                ["G","Capture tools"],["Q","Search"],["T","Cycle tasks"]]
+                ["G","Capture tools"],["U","Accessibility"],["H","Voice typing"],["Q","Search"],["T","Cycle tasks"]]
                 .filter(pair => !editor.bindings.includes(pair[0])).map(pair => ["Win + "+pair[0],pair[1]])
         ]
         delegate: Row {

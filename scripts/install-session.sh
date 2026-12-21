@@ -4,14 +4,37 @@ set -euo pipefail
 umask 022
 root="$(cd "$(dirname "$0")/.." && pwd)"
 stage="$(realpath -e "${1:-$root/build-session/stage}")"
-dest=/usr/local/lib/luma-0.10.3
+dest=/usr/local/lib/luma-0.11.0
 sessions=/usr/share/wayland-sessions
-entry="$sessions/luma-0.10.3.desktop"
+entry="$sessions/luma-0.11.0.desktop"
 if [[ $EUID != 0 ]]; then
     echo "Install as an administrator with sudo scripts/install-session.sh '$stage'" >&2
     exit 1
 fi
+# Only retire a stock older login entry. Keep its binaries for a one-step
+# rollback and for clients still running until the next sign-in.
+previous=
+if [[ ${2:-} == --upgrade ]]; then
+    for prior in "$sessions"/luma-[0-9]*.desktop; do
+        [[ -f "$prior" && ! -L "$prior" && "$prior" != "$entry" ]] || continue
+        name=$(basename "$prior" .desktop)
+        [[ $name =~ ^luma-[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+        prefix=/usr/local/lib/$name
+        [[ -d "$prefix" && ! -L "$prefix" && -x "$prefix/bin/luma-compositor" ]] || continue
+        [[ $(stat -c %u "$prefix") == 0 ]] || continue
+        cmp -s "$prefix/share/luma/luma.desktop" "$prior" || continue
+        grep -Fxq "TryExec=$prefix/bin/luma-compositor" "$prior" || continue
+        [[ "$(vercmp "${name#luma-}" "${dest##*/luma-}")" == -1 ]] || continue
+        previous=$name
+    done
+fi
 upgrade=false
+if [[ -n $previous && -d $dest && ! -L $dest && ! -e $entry && ! -L $entry &&
+      -f $dest/PREVIOUS && $(cat "$dest/PREVIOUS") == "$previous" ]] &&
+    cmp -s "$dest/share/luma/luma.desktop" "$root/desktop/luma.desktop"; then
+    # A rollback leaves the newer version dormant.
+    install -m644 "$dest/share/luma/luma.desktop" "$entry"
+fi
 if [[ -e "$dest" || -L "$dest" || -e "$entry" || -L "$entry" ]]; then
     if [[ ${2:-} != --upgrade || ! -d "$dest" || -L "$dest" || -L "$entry" ||
           ! -x "$dest/bin/luma-compositor" || ! -f "$entry" ]] ||
@@ -25,6 +48,11 @@ test -s "$stage/share/luma/desktop/Languages.qml"
 test -x "$stage/bin/luma-desktop"
 test -x "$stage/bin/luma-file-chooser"
 test -x "$stage/bin/luma-auth"
+test -x "$stage/bin/luma-update"
+test -x "$stage/bin/luma-widget-service"
+for part in UpdatePanel AssistPanel WidgetActions WaterTracker WidgetInbox MusicLyrics ChatSidebar; do
+    test -s "$stage/share/luma/desktop/$part.qml"
+done
 test -s "$stage/share/luma/desktop/Authorize.qml"
 test -f "$stage/share/xdg-desktop-portal/portals/luma.portal"
 test -x "$stage/bin/luma-compositor"
@@ -59,7 +87,7 @@ for part in Main.qml LoginFace.qml metadata.desktop theme.conf wallpaper.png; do
     if ! "$install_greeter"; then
         # Replace only the exact stock entry point from the previous build.
         if [[ "$part" == Main.qml && ${2:-} == --upgrade && ! -L "$greeter/$part" && -f "$greeter/$part" ]] &&
-            [[ $(sha256sum "$greeter/$part" | cut -d' ' -f1) =~ ^(22ac4f9b3d88dc4676b79ddb744917703b0c13ed0f2cf0d1dd1caa1a93a782ce|33bad8223d86f316dad6dd28ba691dde51031e137cc7122cb9e3759056dbebf5|e9f7d803d3022c2a65c8785cf1848f91a17f76986c15faa67ef2bdb67fdd4eca)$ ]]; then
+            [[ $(sha256sum "$greeter/$part" | cut -d' ' -f1) =~ ^(7cc77cfff0df816da6e8bd8d0a9dcd869ab32e65fedb14fb53a189facffcd758|22ac4f9b3d88dc4676b79ddb744917703b0c13ed0f2cf0d1dd1caa1a93a782ce|33bad8223d86f316dad6dd28ba691dde51031e137cc7122cb9e3759056dbebf5|e9f7d803d3022c2a65c8785cf1848f91a17f76986c15faa67ef2bdb67fdd4eca)$ ]]; then
             refresh_main=true
             continue
         fi
@@ -83,7 +111,7 @@ mkdir -p /usr/local/lib "$sessions"
 pending=$(mktemp -d /usr/local/lib/.luma.XXXXXX)
 trap 'rm -rf -- "$pending"' EXIT
 install -d "$pending/bin" "$pending/share/luma/desktop/icons"
-for app in luma-compositor luma-desktop luma-file-chooser luma-auth; do
+for app in luma-compositor luma-desktop luma-file-chooser luma-auth luma-widget-service luma-update; do
     install -m755 "$stage/bin/$app" "$pending/bin/"
 done
 install -m755 "$stage/bin/luma-cast" "$stage/bin/luma-cast.so" "$pending/bin/"
@@ -118,6 +146,22 @@ install -Dm644 "$root/desktop/luma.desktop" "$pending/share/luma/luma.desktop"
 bash "$root/scripts/install-gtk-layout.sh"
 install -m755 "$root/scripts/luma-firefox-theme" "$root/scripts/luma-software" "$pending/bin/"
 install -m644 "$root/desktop/luma-software.ini" "$pending/share/luma/"
+if [[ -s "$root/REVISION" ]] && grep -qxE '[0-9a-f]{40}' "$root/REVISION"; then
+    install -m644 "$root/REVISION" "$pending/REVISION"
+elif [[ -s "$stage/REVISION" ]] && grep -qxE '[0-9a-f]{40}' "$stage/REVISION"; then
+    install -m644 "$stage/REVISION" "$pending/REVISION"
+fi
+if [[ -s "$root/RELEASE" ]] && grep -qxE 'v[0-9]+[.][0-9]+[.][0-9]+(-r[0-9]+)?' "$root/RELEASE"; then
+    install -m644 "$root/RELEASE" "$pending/RELEASE"
+else
+    echo "v${dest##*/luma-}" > "$pending/RELEASE"
+fi
+if [[ -n $previous ]]; then
+    echo "$previous" > "$pending/PREVIOUS"
+elif "$upgrade" && [[ -s "$dest/PREVIOUS" ]]; then
+    install -m644 "$dest/PREVIOUS" "$pending/PREVIOUS"
+fi
+install -m755 "$root/scripts/install-file-portal.sh" "$pending/bin/luma-register-portal"
 chmod 755 "$pending"
 backup=$(mktemp -d /usr/local/lib/.luma-backup.XXXXXX)
 rollback() {
@@ -165,11 +209,15 @@ elif "$refresh_main"; then
 fi
 bash "$root/scripts/install-file-portal.sh" "$dest"
 # Never reselect a theme on upgrade, including after an intentional Restore.
-if ! "$upgrade" && "$install_greeter"; then
+if ! "$upgrade" && "$install_greeter" && [[ -z $previous ]]; then
     "$dest/bin/luma-login-theme" install-default
 else
     echo 'Keeping the existing sign-in theme and personalization.'
 fi
+if [[ -n $previous ]]; then
+    rm -- "$sessions/$previous.desktop"
+    echo "Saved $previous as the rollback version."
+fi
 trap - EXIT
 if ! rmdir "$backup" 2>/dev/null; then echo "Previous files saved in $backup"; fi
-echo 'Luma (Eclipse 0.10.3) is now available in the session chooser.'
+echo 'Luma (Eclipse 0.11.0) is now available in the session chooser.'

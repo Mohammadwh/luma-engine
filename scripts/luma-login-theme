@@ -110,6 +110,36 @@ def checked_media(stream):
     return media
 
 
+# On machines with a third-party session launcher, selecting Luma must
+# keep working if the other desktop is later removed. Keep its config intact.
+PLATFORM = MARK + """[General]
+DisplayServer=x11
+GreeterEnvironment=QT_QPA_PLATFORM=xcb,XCURSOR_THEME=Adwaita,XCURSOR_SIZE=24
+
+[Wayland]
+CompositorCommand=/usr/bin/weston --shell=kiosk-shell.so --idle-time=0
+SessionCommand=/usr/share/sddm/scripts/wayland-session
+"""
+
+
+def independent_launcher(enable):
+    override = DROP.with_name("zz-luma-platform.conf")
+    if os.path.lexists(override):
+        if existing(override) != PLATFORM:
+            return
+        if not enable:
+            override.unlink()
+        return
+    if not enable:
+        return
+    for path in DROP.parent.glob("*.conf"):
+        if not path.is_symlink() and path.is_file() and re.search(
+                r"(?im)^\s*SessionCommand\s*=\s*/usr/share/ryoku/", path.read_text(errors="replace")):
+            if all(os.access(file, os.X_OK) for file in ["/usr/bin/X", "/usr/share/sddm/scripts/wayland-session"]):
+                publish(override, PLATFORM)
+            break
+
+
 def change(action, media=None):
     if action == "install-default":
         return install_default()
@@ -127,6 +157,7 @@ def change(action, media=None):
     old = int(match[1]) if match else None
     if action == "restore":
         if selected:
+            independent_launcher(False)
             DROP.unlink()
         if old:
             config.unlink()
@@ -163,6 +194,7 @@ def change(action, media=None):
         publish(folder / name, value, uid)
     publish(config, OPTIONS + str(uid) + "\n")
     publish(DROP, SELECT)
+    independent_launcher(True)
     if old and old != uid:
         forget(old)
 

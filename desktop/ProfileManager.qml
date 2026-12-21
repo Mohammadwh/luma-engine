@@ -15,6 +15,14 @@ Column {
     readonly property bool compact: width < Theme.px(420)
     readonly property int corner: Math.min(10, Theme.radius)
     property string message: ""
+    property string transferStatus: ""
+    readonly property bool busy: store?.transferBusy ?? false
+    enabled: !busy
+    Connections {
+        target: page.store
+        ignoreUnknownSignals: true
+        function onTransferDone(message) { page.transferStatus = message }
+    }
 
     function notice(text) {
         message = text;
@@ -256,14 +264,14 @@ Column {
             }
             Hint {
                 width: parent.width
-                text: "Export your current settings as a .luma.json file. Import applies settings immediately and keeps your local picture."
+                text: "Share a theme (.luma.json) without personal images. Use a private backup (.luma-profile) to move your personal desktop to another computer."
             }
             Flow {
                 width: parent.width
                 spacing: 8
                 Action {
                     objectName: "profile-export"
-                    text: "Export current"
+                    text: "Export theme"
                     onClicked: {
                         if (page.store.exportProfile(page.draft || Theme.name))
                             page.notice("Theme exported");
@@ -271,7 +279,7 @@ Column {
                 }
                 Action {
                     objectName: "profile-import"
-                    text: "Import…"
+                    text: "Import theme…"
                     onClicked: {
                         const docs = Core.StandardPaths.writableLocation(Core.StandardPaths.DocumentsLocation);
                         const path = page.actions.pickerFolder(page.store.exportDirectory, docs);
@@ -279,6 +287,44 @@ Column {
                         picker.open();
                     }
                 }
+            }
+            Rectangle { width: parent.width; height: 1; color: Theme.line }
+            Label {
+                width: parent.width
+                text: "Private desktop backup"
+                font.weight: Font.DemiBold
+            }
+            Hint {
+                width: parent.width
+                text: "Includes your active and saved profiles, wallpaper collections, display backgrounds, widget content, logos, keyboard layouts, taskbar pins and Files preferences. Apps, passwords, account permissions and hardware settings stay on this computer."
+            }
+            Flow {
+                width: parent.width
+                spacing: 8
+                Action {
+                    objectName: "profile-backup"
+                    text: "Create backup…"
+                    enabled: !!page.store
+                    primary: true
+                    onClicked: transfer.ask("")
+                }
+                Action {
+                    objectName: "profile-restore"
+                    text: "Restore backup…"
+                    enabled: !!page.store
+                    onClicked: {
+                        const docs = Core.StandardPaths.writableLocation(Core.StandardPaths.DocumentsLocation);
+                        const path = page.actions?.pickerFolder(page.store.exportDirectory, docs);
+                        backupPicker.currentFolder = path?.toString() ? path : docs;
+                        backupPicker.open();
+                    }
+                }
+            }
+            Hint {
+                width: parent.width
+                visible: page.busy || page.transferStatus.length > 0
+                color: Theme.tint
+                text: page.busy ? "Transferring settings and media… Keep Settings open." : page.transferStatus
             }
             RowLayout {
                 visible: !!page.store?.lastExport
@@ -312,6 +358,64 @@ Column {
         onAccepted: {
             if (page.store.importProfile(selectedFile))
                 page.notice("Theme imported");
+        }
+    }
+    LumaPicker {
+        id: backupPicker
+        objectName: "profile-backup-picker"
+        title: "Restore a private desktop backup"
+        nameFilters: ["Luma profile (*.luma-profile)"]
+        acceptLabel: "Review"
+        onAccepted: transfer.ask(selectedFile)
+    }
+    Dialog {
+        id: transfer
+        property url source
+        readonly property bool restoring: source.toString().length > 0
+        function ask(file) { source = file; open() }
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(430, parent ? parent.width - 24 : 400)
+        padding: 18
+        modal: true
+        focus: true
+        header: null
+        footer: null
+        closePolicy: Popup.CloseOnEscape
+        onOpened: back.forceActiveFocus()
+        background: Rectangle {
+            color: Theme.panel
+            border.color: Theme.rim
+            radius: page.corner
+        }
+        contentItem: Column {
+            spacing: 12
+            Label {
+                width: parent.width
+                text: transfer.restoring ? "Restore this desktop?" : "Create a private backup?"
+                font.weight: Font.DemiBold
+                font.pixelSize: Theme.px(16)
+            }
+            Hint {
+                width: parent.width
+                text: transfer.restoring
+                    ? "Only open a backup you trust. This replaces current settings and wallpaper collections. Existing named profiles are kept. Back up this desktop first to preserve your settings."
+                    : "The file is unencrypted. It can contain personal pictures, text, locations and tasks. Keep it private. Include up to 512 media files totaling 512 MiB."
+            }
+            Row {
+                spacing: 8
+                anchors.right: parent.right
+                Action { id: back; text: "Cancel"; onClicked: transfer.reject() }
+                Action {
+                    text: transfer.restoring ? "Restore" : "Create backup"
+                    primary: true
+                    onClicked: transfer.accept()
+                }
+            }
+        }
+        onAccepted: {
+            page.transferStatus = "";
+            page.store.transferProfile(page.draft || Theme.name, transfer.source);
         }
     }
     Dialog {

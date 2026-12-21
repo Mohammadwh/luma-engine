@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(LumaDesktop VERSION 0.10.3 LANGUAGES C CXX)
+project(LumaDesktop VERSION 0.11.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -24,7 +24,7 @@ target_link_libraries(luma-history PRIVATE Qt6::Gui PkgConfig::WAYLAND)
 add_library(luma-files STATIC FileModel.cpp FileModel.h ArchiveJob.cpp ArchiveJob.h ArchiveIO.h
             ArchiveCompress.cpp ArchiveExtract.cpp OpenWith.cpp OpenWith.h)
 target_link_libraries(luma-files PUBLIC Qt6::Gui LibArchive::LibArchive PRIVATE PkgConfig::GIO)
-add_executable(luma-desktop main.cpp
+add_executable(luma-desktop main.cpp LumaUpdate.h
     WallpaperLibrary.cpp WallpaperLibrary.h QuickShellManager.cpp QuickShellManager.h CaptureHistory.cpp CaptureHistory.h StoreBridge.cpp StoreBridge.h Accounts.cpp Accounts.h WidgetData.cpp WidgetData.h WidgetFeeds.cpp WidgetFeeds.h WidgetImages.cpp WidgetImages.h WidgetLayout.h LoginSettings.cpp LoginSettings.h
     BarLayer.h DesktopItems.cpp DesktopItems.h
     DisplayControl.cpp DisplayControl.h SettingsApps.cpp SettingsApps.h SessionPreferences.cpp SessionPreferences.h
@@ -48,7 +48,7 @@ add_custom_target(wallpaper ALL DEPENDS wallpaper.png)
 install(FILES ../lock/shell.qml DESTINATION share/luma/lock)
 install(FILES ../login/Main.qml ../login/theme.conf ../login/metadata.desktop LoginFace.qml
               "${CMAKE_CURRENT_BINARY_DIR}/wallpaper.png" DESTINATION share/luma/login)
-install(PROGRAMS ../scripts/luma-terminal ../scripts/luma-backgrounds ../scripts/luma-store ../scripts/luma-login-theme DESTINATION bin)
+install(PROGRAMS ../scripts/luma-update ../scripts/luma-widget-service ../scripts/luma-terminal ../scripts/luma-backgrounds ../scripts/luma-store ../scripts/luma-login-theme DESTINATION bin)
 install(TARGETS luma-desktop luma-file-chooser luma-auth RUNTIME DESTINATION bin)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/wallpaper.png" qmldir fonts.conf DESTINATION share/luma/desktop)
 install(DIRECTORY ./ DESTINATION share/luma/desktop FILES_MATCHING PATTERN "*.qml" PATTERN "*.svg" PATTERN "themes" EXCLUDE PATTERN "firefox" EXCLUDE)
@@ -118,6 +118,7 @@ if(BUILD_TESTING)
     add_executable(WidgetFeedsTest WidgetFeedsTest.cpp WidgetFeeds.h WidgetFeeds.cpp)
     target_link_libraries(WidgetFeedsTest PRIVATE Qt6::Network)
     add_executable(WidgetImagesTest WidgetImagesTest.cpp WidgetImages.h WidgetImages.cpp)
+    configure_file(../scripts/luma-widget-service luma-widget-service COPYONLY)
     add_executable(WidgetDataTest WidgetDataTest.cpp WidgetData.h WidgetData.cpp)
     add_executable(SettingsAppsTest SettingsAppsTest.cpp SettingsApps.cpp SettingsApps.h AppCatalog.cpp AppCatalog.h Terminal.h)
     target_link_libraries(SettingsAppsTest PRIVATE PkgConfig::GIO)

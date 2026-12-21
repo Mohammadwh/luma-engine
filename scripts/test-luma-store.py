@@ -65,6 +65,37 @@ class StoreTest(unittest.TestCase):
         self.payloads[self.store.BASE+folder+"/registry.json"] = encode({folder:[row]})
         return base
 
+    def test_luma_offline_without_cache_or_feeds(self):
+        s = self.store
+        with patch.object(s, "download", side_effect=AssertionError("offline catalog accessed network")):
+            rows = s.run(["browse","all","cached"])["items"]
+            self.assertEqual(rows, s.run(["browse","all","refresh"])["items"])
+            self.assertEqual({r["provider"] for r in rows}, {"luma"})
+            self.assertIn("login", {r["kind"] for r in rows})
+            self.assertIn("media", {r["kind"] for r in rows})
+            for row in rows:
+                self.assertEqual(s.run(["install","luma",row["id"]])["spec"], row["widget"])
+                self.assertFalse(row["hasPreview"])
+            with self.assertRaises(s.Problem):
+                s.run(["install","luma","enfield"])
+            self.assertFalse(s.CACHE.exists())
+            self.assertFalse(s.LIB.exists())
+
+    def test_online_feeds_require_independent_opt_in(self):
+        s = self.store
+        self.payloads[s.OM] = encode(dict(plugins=[self.om]))
+        self.payloads[s.BASE+"plugins/registry.json"] = encode(dict(plugins=[self.ryo]))
+        item, = s.run(["browse","community","refresh"])["items"]
+        self.assertEqual(item["provider"], "omarchy")
+        self.assertEqual(self.urls, [s.OM])
+        self.urls.clear()
+        item, = s.run(["browse","legacy","refresh"])["items"]
+        self.assertEqual(item["provider"], "ryoku")
+        self.assertTrue(self.urls and all(url.startswith(s.BASE) for url in self.urls))
+        self.urls.clear()
+        s.run(["browse","all","cached"])
+        self.assertFalse(self.urls)
+
     def test_reject_requests_before_network(self):
         s = self.store
         for key in ("../folder","abc..def","/tmp/foo","a%20b","a b","-flags","n\n","x;true","x"*161):
@@ -110,7 +141,7 @@ class StoreTest(unittest.TestCase):
                    previewImage="assets/img/plugins/glass.webp")
         same_id=dict(self.om,id=self.ryo["id"],name="Nothing Analog Clock")
         self.payloads[s.OM]=encode(dict(plugins=[self.om,same_id,style]))
-        data=s.run(["browse","all","refresh"])
+        data=s.run(["browse","online","refresh"])
         self.assertEqual(data["message"],"")
         self.assertEqual(len(self.urls),3)
         rows=data["items"]
@@ -124,7 +155,7 @@ class StoreTest(unittest.TestCase):
         self.assertNotIn("demo.vetro",{row["id"] for row in rows})
         self.assertEqual({row["provider"] for row in rows if row["id"]==self.ryo["id"]},
                          {"ryoku"})
-        self.assertEqual(data,s.run(["browse","all","cached"]))
+        self.assertEqual(data,s.run(["browse","online","cached"]))
         self.assertEqual(len(self.urls),3)
         legacy=s.run(["browse","omarchy","cached"])["items"]
         self.assertEqual({row["id"] for row in legacy},{self.om["id"],self.ryo["id"]})
@@ -143,21 +174,21 @@ class StoreTest(unittest.TestCase):
                 dict(self.om,id="sysmon",repo="https://invalid.invalid/not/valid")]
         self.payloads[s.OM]=encode(dict(plugins=panels+[self.om]))
         self.payloads[s.BASE+"plugins/registry.json"]=encode(dict(plugins=[dict(self.ryo,manifestSha256=None)]))
-        entries=s.run(["browse","all","refresh"])["items"]
+        entries=s.run(["browse","online","refresh"])["items"]
         self.assertEqual([item["id"] for item in entries],[self.om["id"]])
 
     def test_unified_browse_uses_cached_and_partial_data(self):
         s=self.store
         with self.assertRaises(s.Problem):
-            s.run(["browse","all","cached"])
+            s.run(["browse","online","cached"])
         self.payloads[s.OM]=encode(dict(plugins=[self.om]))
         self.payloads[s.BASE+"plugins/registry.json"]=b"malformed"
-        partial=s.run(["browse","all","refresh"])
+        partial=s.run(["browse","online","refresh"])
         self.assertIn("unavailable",partial["message"])
         self.assertEqual([row["id"] for row in partial["items"]],[self.om["id"]])
         self.payloads.clear()
         self.payloads[s.BASE+"plugins/registry.json"]=encode(dict(plugins=[self.ryo]))
-        mixed=s.run(["browse","all","refresh"])
+        mixed=s.run(["browse","online","refresh"])
         self.assertIn("saved",mixed["message"])
         self.assertIn("unavailable",mixed["message"])
         self.assertEqual({row["provider"] for row in mixed["items"]},{"ryoku","omarchy"})

@@ -8,8 +8,19 @@ Rectangle {
     readonly property int tileColumns: (Theme.options.quickColumns ?? 1) + 2
     readonly property bool tileLabels: Theme.options.quickLabels !== false
     readonly property var mixerRows: ["brightness","volume"].filter(item => item === "brightness" ? Theme.options.quickBrightness !== false : Theme.options.quickVolume !== false)
+    readonly property var monitorNames: Array.from(Qt.application.screens).map(s => s.name).filter(Boolean)
+    readonly property bool selectMonitor: monitorNames.length > 1 && mixerRows.includes("brightness")
+    property string brightnessTarget: ""
+    readonly property string activeMonitor: monitorNames.includes(brightnessTarget) ? brightnessTarget
+            : monitorNames.includes(Screen.name) ? Screen.name : monitorNames[0] || ""
+    readonly property var monitor: activeMonitor && typeof controls.energy.forOutput === "function"
+            ? controls.energy.forOutput(activeMonitor) : controls.energy
+    function readMonitor() {
+        if (monitor) monitor.refreshDisplay()
+    }
+    onMonitorChanged: readMonitor()
     implicitWidth: (tileColumns === 4 ? 489 : 404) + Math.max(0, Theme.px(200) - 200)
-    readonly property int homeHeight: 174 - 41*(2-mixerRows.length) + Math.ceil(tiles.length / tileColumns) * ((tileLabels ? 85 : 63) + Math.max(0,Theme.px(16)-16))
+    readonly property int homeHeight: 174 + (selectMonitor ? 43 : 0) - 41*(2-mixerRows.length) + Math.ceil(tiles.length / tileColumns) * ((tileLabels ? 85 : 63) + Math.max(0,Theme.px(16)-16))
     // The shell clamps this to the current work area. Keep room for at least
     // one complete mixer row and for all nine entries in the tile editor.
     implicitHeight: Math.max(homeHeight, page === "edit" ? 496
@@ -196,11 +207,11 @@ Rectangle {
         rows.push(["refresh-cw", "Refresh", () => {
             controls.refresh();
             if (key === "wifi" && controls.wifi) controls.wireless.scan();
-            if (key === "display") controls.energy.refreshDisplay();
+            if (key === "display") root.readMonitor();
         }]);
         menu.showAt(anchor, x, y, rows);
     }
-    Component.onCompleted: controls.energy.refreshDisplay()
+    Component.onCompleted: root.readMonitor()
     Component.onDestruction: if (page === "bluetooth" && controls && controls.blue) controls.blue.stopScan()
     Timer { id: clearNote; interval: 3200; onTriggered: root.note = "" }
     Timer {
@@ -242,7 +253,7 @@ Rectangle {
         visible: !root.page
         readonly property int rows: Math.ceil(root.tiles.length / 3)
         readonly property int gap: root.compact ? 8 : 12
-        readonly property int levels: root.mixerRows.length * (root.compact ? 37 : 43) + 5
+        readonly property int levels: (root.mixerRows.length + (root.selectMonitor ? 1 : 0)) * (root.compact ? 37 : 43) + 5
         Flickable {
             id: gridScroll
             interactive: !root.tilePressed
@@ -370,13 +381,32 @@ Rectangle {
             anchors.bottom: footer.top
             anchors.bottomMargin: root.compact ? 6 : 15
             spacing: root.compact ? 2 : 9
+            RowLayout {
+                visible: root.selectMonitor
+                width: parent.width
+                height: 34
+                QuickLabel {
+                    Layout.fillWidth: true
+                    text: "Brightness display"
+                    color: Theme.muted
+                    font.pixelSize: Theme.px(13)
+                }
+                PreferenceSelect {
+                    objectName: "quick-brightness-output"
+                    Accessible.name: "Brightness display"
+                    model: root.monitorNames
+                    currentIndex: root.monitorNames.indexOf(root.activeMonitor)
+                    Layout.preferredWidth: Math.min(parent.width * .54, 215)
+                    onActivated: index => root.brightnessTarget = root.monitorNames[index]
+                }
+            }
             Repeater {
                 model: root.mixerRows
                 delegate: RowLayout {
                     id: row
                     required property string modelData
                     readonly property bool audio: modelData === "volume"
-                    readonly property int reading: audio ? controls.volume : controls.brightness
+                    readonly property int reading: audio ? controls.volume : root.monitor === controls.energy ? controls.brightness : (root.monitor?.brightness ?? -1)
                     width: parent.width
                     height: 34
                     spacing: 9
@@ -396,12 +426,15 @@ Rectangle {
                         liveInterval: row.audio ? 40 : 80
                         quiet: row.audio && controls.muted
                         from: row.audio ? 0 : 1
-                        onCommit: percent => controls.setLevel(row.modelData,percent)
+                        onCommit: percent => {
+                            if (row.audio || root.monitor === controls.energy) controls.setLevel(row.modelData, percent)
+                            else root.monitor?.setBrightness(percent)
+                        }
                     }
                     QuickLabel {
                         Layout.fillWidth: true
                         visible: row.reading < 0
-                        text: row.audio ? "No audio output" : controls.energy.readingDisplay ? "Reading display…" : "Brightness unavailable"
+                        text: row.audio ? "No audio output" : root.monitor?.readingDisplay ? "Reading display…" : "Brightness unavailable"
                         font.pixelSize: Theme.px(13)
                         color: Theme.muted
                     }
@@ -412,8 +445,8 @@ Rectangle {
                         text: row.audio ? "Select a sound output" : "Refresh brightness"
                         hint: row.audio && controls.audio.outputName ? controls.audio.outputName + " · Sound output" : text
                         opacity: !row.audio && row.reading >= 0 ? 0 : 1
-                        enabled: row.audio || (row.reading < 0 && !controls.energy.readingDisplay)
-                        onClicked: row.audio ? root.go("sound",chooseOutput) : controls.energy.refreshDisplay()
+                        enabled: row.audio || (row.reading < 0 && !root.monitor?.readingDisplay)
+                        onClicked: row.audio ? root.go("sound",chooseOutput) : root.readMonitor()
                     }
                     TapHandler {
                         acceptedButtons: Qt.RightButton

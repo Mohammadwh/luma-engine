@@ -34,7 +34,7 @@ DesktopWindow {
         readonly property string accountName: prefs?.anonymous ? "Account" : prefs?.displayName || info.user || "Local account"
         readonly property var sections: [
             ["Home","home","overview خانه"],
-            ["System","monitor","battery power storage device memory kernel system information about سیستم"],
+            ["System","monitor","battery power storage device memory kernel system information about update rollback diagnostics سیستم"],
             ["Bluetooth","bluetooth","devices pairing بلوتوث"],
             ["Network","globe","wi-fi wifi ethernet internet connections شبکه اینترنت وای فای"],
             ["Personalization","image","appearance themes شخصی سازی ظاهر"],
@@ -460,6 +460,10 @@ DesktopWindow {
                                 Icon { name: "chevron-right"; size: 15; color: Theme.muted; Layout.rightMargin: 16 }
                             }
                         }
+                    }
+                    Loader {
+                        width: parent.width; active: content.sectionName === "System" && typeof lumaUpdate !== "undefined"
+                        visible: active; sourceComponent: UpdatePanel {}
                     }
                     LabelText { text: "About this PC"; height: 45; font.pixelSize: Theme.px(18); font.weight: Font.DemiBold }
                 }

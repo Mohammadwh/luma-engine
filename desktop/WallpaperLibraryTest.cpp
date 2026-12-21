@@ -30,6 +30,9 @@ private slots:
         for(int i=0;i<5;++i) QVERIFY(img.save(at(i).toLocalFile(),"PNG"));
         QVERIFY(!lib.erase());
         QVERIFY(lib.choose(at(0)));
+        QVERIFY(lib.advanceOn("DP-1"));
+        QCOMPARE(store.outputWallpaperUrls().value("DP-1").toUrl(),at(1));
+        QCOMPARE(store.wallpaperUrl(), at(0));
         QVERIFY(lib.playback(true));
         QVERIFY(!lib.rotation.isActive());
         QVERIFY(shell.rotation.isActive());
