@@ -18,6 +18,8 @@ class QMimeData;
 // Positions in every view refer to the same filtered, sorted list.
 class FileModel final : public QAbstractListModel {
     Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.luma.Drop1")
+    Q_PROPERTY(QVariantList shelf READ shelf NOTIFY shelfChanged)
     Q_PROPERTY(QUrl directoryUrl READ directoryUrl NOTIFY locationChanged)
     Q_PROPERTY(QString path READ path NOTIFY locationChanged)
     Q_PROPERTY(QString name READ name NOTIFY locationChanged)
@@ -47,6 +49,15 @@ class FileModel final : public QAbstractListModel {
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
   public:
     explicit FileModel(QObject *parent = nullptr);
+    ~FileModel() override;
+    QVariantList shelf() const;
+    Q_INVOKABLE void showDrop(const QList<QUrl> &urls);
+    Q_INVOKABLE bool addToDrop(const QList<QUrl> &urls);
+    Q_INVOKABLE void removeFromDrop(int position);
+    Q_INVOKABLE void closeDrop();
+    Q_INVOKABLE void copyDrop(const QUrl &folder);
+    Q_INVOKABLE void dragDropItems(QObject *window, const QColor &panel, const QColor &tint);
+    Q_INVOKABLE int peek(int index, bool textEnabled);
     QHash<int, QByteArray> roleNames() const override;
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
@@ -133,7 +144,13 @@ class FileModel final : public QAbstractListModel {
     Q_INVOKABLE void filter(const QString &text);
     Q_INVOKABLE void refresh();
 
+  public slots:
+    Q_SCRIPTABLE bool Collect(const QStringList &uris);
+
   signals:
+    void presentDrop();
+    void shelfChanged();
+    void peekReady(int request, const QVariantMap &sample);
     void locationChanged();
     void drivesChanged();
     void breadcrumbsChanged();
@@ -159,7 +176,10 @@ class FileModel final : public QAbstractListModel {
     enum View { Mixed, ExtraLarge, Large, Medium, Small, List, Details, Tiles, Content };
     QList<Tab> pages;
     int active = 0;
-    int previewSerial = 0;
+    int previewSerial = 0, peekSerial = 0;
+    bool ownsDrop = false, shelfDrag = false;
+    QList<QUrl> collected;
+    void dragFiles(const QList<QUrl> &urls, QObject *window, const QColor &panel, const QColor &tint, bool copyOnly);
     int columns = 4, folderCount = 0, sortBy = 0;
     int mode = Mixed;
     bool hidden = false, reverse = false;

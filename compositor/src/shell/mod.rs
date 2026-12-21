@@ -560,8 +560,12 @@ fn ensure_initial_configure(
                     .initial_configure_sent
             });
             if !initial_configure_sent {
+                if window.task_labels().is_some_and(|(app, title)| app == "luma-files" && title == "Luma Drop") {
+                    window.mark_drop_shelf();
+                }
                 if let Some(area) = area {
                     let preferred = match app_id(&window).as_deref() {
+                        Some("luma-files") if window.is_drop_shelf() => Some((408, 380)),
                         Some("luma-files") => Some((966, 645)),
                         Some("luma-settings") => Some((958, 764)),
                         Some("luma-photos") => Some((936, 640)),
@@ -668,6 +672,8 @@ fn place_new_window(
         area.loc.y + (area.size.h - size.h) / 2,
     ));
     let mut location = match app_id(window).as_deref() {
+        Some("luma-files") if window.is_drop_shelf() =>
+            Point::from((area.loc.x + area.size.w - size.w - 24, center.y)),
         Some("luma-files") => screen.loc + Point::from((42, 144)),
         Some("luma-settings") => screen.loc + Point::from((screen.size.w - size.w - 39, 71)),
         _ => center,

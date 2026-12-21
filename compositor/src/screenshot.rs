@@ -90,6 +90,7 @@ impl Video {
 #[derive(Debug)]
 enum Outcome {
     Ready(Vec<u8>, u64, Vec<u8>),
+    Text(Vec<u8>),
     Record([u32; 4]),
     Cancelled,
     Failed,
@@ -157,6 +158,21 @@ impl<B: Backend> AnvilState<B> {
             }
             Outcome::Failed => Some(vec![b'F']),
             Outcome::Cancelled => None,
+            Outcome::Text(text) => {
+                if crate::lock::active()
+                    || !source.is_some_and(|s| s.valid() && self.space.outputs().any(|o| o == &s.output))
+                {
+                    return None;
+                }
+                self.capture.copied = None;
+                smithay::wayland::selection::data_device::set_data_device_selection(
+                    &self.display_handle,
+                    &self.seat,
+                    vec!["text/plain;charset=utf-8".into(), "text/plain".into()],
+                    Some(Arc::new(text)),
+                );
+                None
+            }
             Outcome::Ready(bytes, stamp, notice) => {
                 let bytes = Arc::new(bytes);
                 self.capture.copied = matches!(notice[0], b'C' | b'U').then(|| (stamp, Arc::downgrade(&bytes)));
@@ -440,7 +456,11 @@ fn prepare(
         if !reply.status.success() {
             return Err("Region picker unavailable".into());
         }
-        let response = std::str::from_utf8(&reply.stdout)?.trim();
+        let response = std::str::from_utf8(&reply.stdout)?;
+        if let Some(text) = response.strip_prefix("text ") {
+            return lens_text(text).ok_or_else(|| "Invalid Lens text".into());
+        }
+        let response = response.trim();
         if response.is_empty() {
             return Ok(Outcome::Cancelled);
         }
@@ -461,6 +481,14 @@ fn prepare(
     let status = if saved { b'S' } else if save_full { b'U' } else { b'C' };
     let notice = capture_notice(status, stamp, &pixels, width, height);
     Ok(Outcome::Ready(png, stamp, notice))
+}
+
+// Preserve line breaks and the user's edits. Lens never encodes or saves a PNG.
+fn lens_text(text: &str) -> Option<Outcome> {
+    if text.len() > 1024 * 1024 || text.contains('\0') || text.trim().is_empty() {
+        return None;
+    }
+    Some(Outcome::Text(text.as_bytes().to_vec()))
 }
 
 // Datagram sent only to the desktop process: tag, file timestamp, preview
@@ -540,7 +568,7 @@ fn save(dir: &Path, png: &[u8], timestamp: u64) -> Result<(), Box<dyn std::error
 
 /// A client may read slowly, request the same image many times or give us a
 /// nonblocking pipe. Never wait for a paste on the compositor thread.
-pub(crate) fn send_png(fd: OwnedFd, bytes: Arc<Vec<u8>>) {
+pub(crate) fn send_clipboard(fd: OwnedFd, bytes: Arc<Vec<u8>>) {
     use smithay::reexports::rustix::{
         event::{poll, PollFd, PollFlags, Timespec},
         fs::{fcntl_getfl, fcntl_setfl, OFlags},
@@ -622,12 +650,21 @@ mod tests {
     }
 
     #[test]
+    fn lens_copy_preserves_edits_and_rejects_invalid_payloads() {
+        let text = "  متن فارسی\nEnglish text\n";
+        assert!(matches!(lens_text(text), Some(Outcome::Text(bytes)) if bytes == text.as_bytes()));
+        assert!(lens_text(" \n").is_none());
+        assert!(lens_text("part\0two").is_none());
+        assert!(lens_text(&"a".repeat(1024 * 1024 + 1)).is_none());
+    }
+
+    #[test]
     fn clipboard_can_serve_repeated_large_requests() {
         use std::io::Read;
         let image = Arc::new(vec![27; 1024 * 1024]);
         for _ in 0..2 {
             let (rx, tx) = smithay::reexports::rustix::pipe::pipe().unwrap();
-            send_png(tx, image.clone());
+            send_clipboard(tx, image.clone());
             let mut received = Vec::new();
             fs::File::from(rx).read_to_end(&mut received).unwrap();
             assert_eq!(&received, &*image);

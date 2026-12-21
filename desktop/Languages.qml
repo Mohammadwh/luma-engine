@@ -114,6 +114,26 @@ Column {
         }
     }
     Card {
+        RowLayout {
+            width: parent.width
+            Heading { text: "Smart Language"; Layout.fillWidth: true }
+            QuickButton {
+                objectName: "language-smart"
+                readonly property bool active: Theme.options.smartLanguage ?? true
+                text: active ? "On" : "Off"
+                primary: active
+                framed: !active
+                Accessible.name: "Remember the keyboard layout for each app"
+                Accessible.checked: active
+                onClicked: Theme.store.apply({smartLanguage: !active})
+            }
+        }
+        Caption { text: "Remember the last keyboard layout for each app until sign-out. Changing the layout list clears these choices." }
+        Rectangle { width: parent.width; height: 1; color: Theme.line }
+        Heading { width: parent.width; text: "Fix a keyboard mix-up" }
+        Caption { text: "Select text and press Win+Ctrl+K to switch between English and Persian characters. The corrected text replaces your clipboard. For apps without selection support, copy the text and right-click it in Win+V." }
+    }
+    Card {
         Heading { width: parent.width; text: "Add a layout" }
         TextField {
             id: search

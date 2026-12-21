@@ -23,7 +23,7 @@ DesktopWindow {
 
     property int cursorIndex: -1
     readonly property var selection: new Set(selected)
-    readonly property bool dialogOpen: pcMenu.visible || archiveDialog.visible || chooser.visible || transferMenu.visible || folderPicker.visible || operation.visible || context.visible || overflow.visible || viewMenu.visible || sortMenu.visible || newMenu.visible || info.visible || tabMenu.visible || locationMenu.visible || columnMenu.visible || address.editMenuOpen || search.editMenuOpen
+    readonly property bool dialogOpen: peek.visible || pcMenu.visible || archiveDialog.visible || chooser.visible || transferMenu.visible || folderPicker.visible || operation.visible || context.visible || overflow.visible || viewMenu.visible || sortMenu.visible || newMenu.visible || info.visible || tabMenu.visible || locationMenu.visible || columnMenu.visible || address.editMenuOpen || search.editMenuOpen
     readonly property int mode: filesModel.viewMode
     readonly property var viewNames: ["Folders and details", "Extra large icons", "Large icons", "Medium icons", "Small icons", "List", "Details", "Tiles", "Content"]
     readonly property var sortNames: ["Name", "Date modified", "Size", "Type"]
@@ -367,6 +367,20 @@ DesktopWindow {
         onAccepted: filesModel.transferTo(sources, selectedFolder, moving)
     }
 
+    FilePeek {
+        id: peek
+        parent: root.contentItem
+        model: filesModel
+        onClosed: root.focusContent()
+    }
+    DropShelf {
+        id: shelf
+        model: filesModel
+    }
+    function collect() {
+        filesModel.showDrop(filesModel.selectionUrls(root.selected));
+    }
+
     function editPath() {
         editing = true;
         address.text = root.pc ? "This PC" : filesModel.path;
@@ -453,7 +467,12 @@ DesktopWindow {
             next = filesModel.count - 1;
             break;
         case Qt.Key_Space:
-            choose(Math.max(index, 0), checkboxes && !event.modifiers ? Qt.ControlModifier : event.modifiers);
+            if (!event.modifiers) {
+                if (!event.isAutoRepeat) {
+                    if (index < 0) choose(0, Qt.NoModifier);
+                    peek.showItem(Math.max(index, 0));
+                }
+            } else choose(Math.max(index, 0), event.modifiers);
             event.accepted = true;
             return;
         default:
@@ -520,6 +539,12 @@ DesktopWindow {
             root.clearSelection();
             listing.positionViewAtBeginning();
         }
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+D"
+        enabled: root.canNavigate
+        autoRepeat: false
+        onActivated: root.collect()
     }
     Shortcut {
         sequences: ["Ctrl+L", "Alt+D", "F4"]
@@ -1194,6 +1219,14 @@ DesktopWindow {
                 }
                 Item {
                     Layout.fillWidth: true
+                }
+                Tool {
+                    objectName: "files-drop"
+                    symbol: "download"
+                    text: root.width >= 960 ? "Drop" : ""
+                    visible: root.width >= 770
+                    hint: (root.hasSelection ? "Add to Luma Drop" : "Open Luma Drop") + "   Ctrl+Shift+D"
+                    onClicked: root.collect()
                 }
                 Tool {
                     objectName: "files-preview"
@@ -2510,6 +2543,13 @@ DesktopWindow {
         Commands {
             id: overflow
             Command {
+                objectName: "files-overflow-drop"
+                symbol: "download"
+                text: "Luma Drop"
+                keys: "Ctrl+Shift+D"
+                onTriggered: filesModel.showDrop([])
+            }
+            Command {
                 objectName: "files-overflow-pc"
                 symbol: "monitor"
                 text: "This PC"
@@ -2786,6 +2826,22 @@ DesktopWindow {
                 keys: "Enter"
                 visible: root.one
                 onTriggered: filesModel.openEntry(root.selected[0])
+            }
+            Command {
+                objectName: "files-context-peek"
+                symbol: "image"
+                text: "Luma Peek"
+                keys: "Space"
+                visible: root.one
+                onTriggered: peek.showItem(root.selected[0])
+            }
+            Command {
+                objectName: "files-context-drop"
+                symbol: "download"
+                text: "Add to Luma Drop"
+                keys: "Ctrl+Shift+D"
+                visible: root.hasSelection
+                onTriggered: root.collect()
             }
             Command {
                 objectName: "files-context-extract"

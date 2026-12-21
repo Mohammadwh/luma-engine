@@ -140,7 +140,7 @@ pub fn action<B: Backend>(state: &mut AnvilState<B>, key: &[u8], close: bool) {
 // requested window must still be visible and focused when the shell replies.
 pub fn take_menu<B: Backend>(state: &mut AnvilState<B>) -> Option<[u8; 14]> {
     let window = state.window_menu.take()?;
-    if state.switcher_active() || state.space.elements().last() != Some(&window) {
+    if state.switcher_active() || state.active_window().as_ref() != Some(&window) {
         return None;
     }
     let pointer = state.pointer.current_location();

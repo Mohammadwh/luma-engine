@@ -9,6 +9,7 @@
 #include <QProcess>
 #include <QScopeGuard>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTest>
 
 struct ImageData {
@@ -36,6 +37,7 @@ class Probe final : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.kde.StatusNotifierItem")
     Q_PROPERTY(QString Title MEMBER title)
+    Q_PROPERTY(QString Id MEMBER appId)
     Q_PROPERTY(QString Status MEMBER status)
     Q_PROPERTY(Images IconPixmap READ icon)
     Q_PROPERTY(Images AttentionIconPixmap READ attention)
@@ -43,6 +45,7 @@ class Probe final : public QObject {
     Q_PROPERTY(bool ItemIsMenu MEMBER menuOnly)
   public:
     QString title = "Test application", status = "Active";
+    QString appId = "org.example.TrayProbe";
     bool menuOnly = false;
     QStringList calls;
     Images icon() const { return {{-1, -1, {}}, {1, 1, QByteArray::fromHex("fffe77aa")}}; }
@@ -145,9 +148,18 @@ class TrayTest final : public QObject {
         };
         QCOMPARE(color(first), QColor("#fe77aa"));
         const auto id = first["id"].toString();
+        QVERIFY(!first["pinned"].toBool());
+        QVERIFY(primary->pinnedItems().isEmpty());
+        QVERIFY(!primary->setPinned("unknown", true));
+        QVERIFY(primary->setPinned(id, true));
+        QVERIFY(primary->setPinned(id, true));
+        QCOMPARE(primary->pinnedItems().size(), 1);
+        QCOMPARE(primary->pinnedItems().first().toMap()["id"].toString(), id);
+        QVERIFY(primary->items().first().toMap()["pinned"].toBool());
         Tray follower(other);
         QVERIFY(follower.start());
         QTRY_COMPARE(follower.items(), primary->items());
+        QCOMPARE(follower.pinnedItems(), primary->pinnedItems());
         publish(service);
         publish("/StatusNotifierItem");
         QCOMPARE(primary->items().size(), 1);
@@ -165,14 +177,22 @@ class TrayTest final : public QObject {
         QTRY_COMPARE(follower.items(), primary->items());
         QVERIFY(follower.items().first().toMap()["menuOnly"].toBool());
         QCOMPARE(color(follower.items().first().toMap()), QColor("#00fe33"));
+        QCOMPARE(color(primary->pinnedItems().first().toMap()), QColor("#00fe33"));
         QVERIFY(client.unregisterService(service));
         QTRY_VERIFY(primary->items().isEmpty());
         QTRY_VERIFY(follower.items().isEmpty());
+        QVERIFY(primary->pinnedItems().isEmpty());
+        QVERIFY(!primary->setPinned(id, false));
         primary->prepareLogout(finish);
         QCOMPARE(finishes, 4); // A local window with no tray entry is left alone.
         publish("/StatusNotifierItem");
         QTRY_COMPARE(primary->items().size(), 1);
         QTRY_COMPARE(follower.items().size(), 1);
+        QCOMPARE(primary->pinnedItems().size(), 1);
+        QCOMPARE(primary->pinnedItems().first().toMap()["title"].toString(), item.title);
+        QVERIFY(primary->setPinned(id, false));
+        QVERIFY(primary->pinnedItems().isEmpty());
+        QVERIFY(!primary->items().first().toMap()["pinned"].toBool());
         primary->prepareLogout(finish);
         QTRY_COMPARE(application.actions.size(), 2);
         QDBusConnection::disconnectFromBus("tray-client");
@@ -185,6 +205,9 @@ class TrayTest final : public QObject {
 };
 
 int main(int argc, char **argv) {
+    QTemporaryDir config;
+    if (!config.isValid()) return 1;
+    qputenv("XDG_CONFIG_HOME", config.path().toLocal8Bit());
     qputenv("QT_QPA_PLATFORM", "offscreen");
     qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
     QGuiApplication app(argc, argv);

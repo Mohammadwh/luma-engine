@@ -12,6 +12,7 @@ class TrayMenu final : public QObject {
     Q_PROPERTY(QString title READ title NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY changed)
+    Q_PROPERTY(QString itemId READ itemId NOTIFY changed)
 
   public:
     explicit TrayMenu(QDBusConnection connection = QDBusConnection::sessionBus());
@@ -19,6 +20,7 @@ class TrayMenu final : public QObject {
     QString title() const { return pages.isEmpty() ? QString() : pages.last().label; }
     bool busy() const { return loading; }
     bool canGoBack() const { return pages.size() > 1; }
+    QString itemId() const { return pages.isEmpty() ? QString() : service + itemPath; }
     Q_INVOKABLE void open(const QVariantMap &item, int x, int y);
     Q_INVOKABLE void trigger(int id);
     Q_INVOKABLE void back();

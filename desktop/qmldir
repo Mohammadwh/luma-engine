@@ -11,6 +11,9 @@ QuickSlider 1.0 QuickSlider.qml
 QuickDetails 1.0 QuickDetails.qml
 PowerPanel 1.0 PowerPanel.qml
 Files 1.0 Files.qml
+FilePeek 1.0 FilePeek.qml
+DropShelf 1.0 DropShelf.qml
+WorkspaceProfiles 1.0 WorkspaceProfiles.qml
 Photos 1.0 Photos.qml
 Settings 1.0 Settings.qml
 Languages 1.0 Languages.qml

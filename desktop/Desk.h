@@ -4,6 +4,7 @@
 #include <QPoint>
 #include <QTimer>
 #include "AppCatalog.h"
+#include "WorkspaceProfiles.h"
 #include <memory>
 #include <QTemporaryDir>
 class QProcess;
@@ -13,6 +14,7 @@ class Tray;
 class Desk : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList apps READ apps CONSTANT)
+    Q_PROPERTY(QObject *workspaceProfiles READ workspaceProfiles CONSTANT)
     Q_PROPERTY(QString userName READ userName CONSTANT)
     Q_PROPERTY(QString powerChoice READ powerChoice NOTIFY popupChanged)
     Q_PROPERTY(QVariantList tasks READ tasks NOTIFY tasksChanged)
@@ -42,6 +44,7 @@ class Desk : public QObject {
     Q_PROPERTY(bool speechReady READ speechReady NOTIFY speechChanged)
   public:
     explicit Desk(bool shell);
+    QObject *workspaceProfiles() const { return profiles; }
     ~Desk() override;
     bool gameModeActive() const { return playing; }
     QStringList fullscreenOutputs() const { return fullscreen; }
@@ -64,6 +67,7 @@ class Desk : public QObject {
     Q_INVOKABLE void openSettings(const QString &page);
     Q_INVOKABLE void copyDateTime();
     Q_INVOKABLE void pasteHistory();
+    void replaceSelection(quint32 token);
     Q_INVOKABLE void openPower(const QString &action);
     Q_INVOKABLE void taskPreview(const QString &app, int x, quint32 key = 0);
     Q_INVOKABLE void previewHover(const QString &app, bool inside, bool panel);
@@ -122,6 +126,7 @@ class Desk : public QObject {
     void popupChanged();
     void powerChanged();
     void launchNotice(const QString &message);
+    void fixLayoutRequested(quint32 token);
     void captureResult(const QByteArray &packet);
 
   private:
@@ -137,6 +142,7 @@ class Desk : public QObject {
     void activateTrayItem();
     Tray *sessionTray = nullptr;
     std::unique_ptr<AppCatalog> catalog;
+    WorkspaceProfiles *profiles = nullptr;
     QTimer poll, power, previewLeave;
     bool overPin = false, overPreview = false;
     int recordState = 0; // 0 idle, 1 recording, 2 saving

@@ -23,7 +23,10 @@ Rectangle {
             if (desk.available("terminal"))
                 row("terminal", "Terminal", "terminal", "Ctrl+Alt+T");
         }
-        function overview() { row("overview", "Task view", "restore", "Win+Tab"); }
+        function overview() {
+            row("overview", "Task view", "restore", "Win+Tab");
+            row("workspaces", "Workspace profiles", "grid");
+        }
         function showDesktop() { row("desktop", "Show or restore desktop", "monitor", Theme.shortcut(2)); }
         function quick() { row("quick", "Quick settings", "grid", Theme.shortcut(4)); }
         function searchToggle() {
@@ -197,7 +200,7 @@ Rectangle {
         case "desktop": desk.showDesktop(); return;
         case "overview": desk.overview(); return;
         case "copy-time": desk.copyDateTime(); return;
-        case "clipboard": case "calendar": case "quick": case "launcher": case "power":
+        case "clipboard": case "calendar": case "quick": case "launcher": case "power": case "workspaces":
             desk.toggle(id);
             return;
         case "files": case "terminal": case "settings":

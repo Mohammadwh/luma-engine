@@ -11,6 +11,8 @@
 #include <QImageReader>
 #include <QPainter>
 #include <QRegularExpression>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QtEndian>
 #include <algorithm>
@@ -21,6 +23,24 @@ constexpr auto watcherName = "org.kde.StatusNotifierWatcher";
 constexpr auto watcherPath = "/StatusNotifierWatcher";
 constexpr auto itemInterface = "org.kde.StatusNotifierItem";
 constexpr auto properties = "org.freedesktop.DBus.Properties";
+
+QString taskbarFile() {
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/luma/taskbar.ini";
+}
+
+// StatusNotifierItem.Id is the application identifier. Unique D-Bus
+// owners change each login, and a tooltip may contain private message text.
+QString pinKey(const QString &appId, const QString &service, const QString &owner, const QDBusConnection &bus) {
+    if (!appId.trimmed().isEmpty())
+        return "app:" + appId.trimmed();
+    if (!service.startsWith(':'))
+        return "service:" + service;
+    // Legacy items registered by path sometimes omit Id. Only remember
+    // the executable name, never the dynamic owner or full path.
+    const auto pid = bus.interface()->servicePid(owner).value();
+    const auto name = QFileInfo(QFileInfo(QString("/proc/%1/exe").arg(pid)).symLinkTarget()).fileName();
+    return name.isEmpty() ? QString() : "exe:" + name;
+}
 
 bool validPath(const QString &path) {
     static const QRegularExpression pattern(QStringLiteral("^/(?:[A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)*)?$"));
@@ -179,6 +199,9 @@ void TrayWatcher::RegisterStatusNotifierHost(const QString &service) {
 Tray::Tray(QDBusConnection connection, QObject *parent)
     : QObject(parent), bus(std::move(connection)),
       names(watcherName, bus, QDBusServiceWatcher::WatchForOwnerChange) {
+    pins = QSettings(taskbarFile(), QSettings::IniFormat).value("trayPins").toStringList();
+    pins.removeAll(QString());
+    pins.removeDuplicates();
     connect(&names, &QDBusServiceWatcher::serviceOwnerChanged, this, &Tray::ownerChanged);
 }
 
@@ -194,10 +217,45 @@ Tray::~Tray() {
 
 QVariantList Tray::items() const {
     QVariantList result;
-    for (const auto &entry : entries)
-        if (!entry.row.isEmpty())
-            result.append(entry.row);
+    for (const auto &entry : entries) {
+        if (entry.row.isEmpty()) continue;
+        auto row = entry.row;
+        row.insert("pinned", pins.contains(entry.pinKey));
+        row.insert("pinnable", !entry.pinKey.isEmpty());
+        result.append(row);
+    }
     return result;
+}
+
+QVariantList Tray::pinnedItems() const {
+    QVariantList result;
+    // Never launch dormant applications. Reconnect their live icon as soon
+    // as it registers, in user order rather than registration order.
+    for (const auto &key : pins) {
+        for (const auto &entry : entries) {
+            if (entry.pinKey != key || entry.row.isEmpty()) continue;
+            result.append(entry.row);
+            break;
+        }
+    }
+    return result;
+}
+
+bool Tray::setPinned(const QString &id, bool enabled) {
+    const int index = find(id);
+    if (index < 0 || entries.at(index).pinKey.isEmpty()) return false;
+    const auto &key = entries.at(index).pinKey;
+    if (pins.contains(key) == enabled) return true;
+    auto next = pins;
+    if (enabled) next.append(key);
+    else next.removeOne(key);
+    QSettings prefs(taskbarFile(), QSettings::IniFormat);
+    prefs.setValue("trayPins", next);
+    prefs.sync();
+    if (prefs.status() != QSettings::NoError) return false;
+    pins = next;
+    emit itemsChanged();
+    return true;
 }
 
 bool Tray::start() {
@@ -422,6 +480,8 @@ void Tray::refresh(const QString &id) {
         if (row == entry.row)
             return;
         const bool fresh = entry.row.isEmpty();
+        if (fresh || row.value("appId") != entry.row.value("appId"))
+            entry.pinKey = pinKey(row.value("appId").toString(), entry.name, entry.owner, bus);
         entry.row = row;
         if (fresh && owned)
             emit watcher.StatusNotifierItemRegistered(entry.published());

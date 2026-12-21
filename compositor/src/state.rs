@@ -86,7 +86,7 @@ use smithay::{
                 set_primary_focus, PrimarySelectionHandler, PrimarySelectionState,
             },
             wlr_data_control::{DataControlHandler, DataControlState},
-            SelectionHandler, SelectionTarget,
+            SelectionHandler, SelectionSource, SelectionTarget,
         },
         shell::{
             wlr_layer::WlrLayerShellState,
@@ -119,7 +119,6 @@ use crate::{
 use smithay::{
     delegate_xwayland_keyboard_grab, delegate_xwayland_shell,
     utils::Size,
-    wayland::selection::SelectionSource,
     wayland::xwayland_keyboard_grab::{XWaylandKeyboardGrabHandler, XWaylandKeyboardGrabState},
     wayland::xwayland_shell,
     xwayland::{X11Wm, XWayland, XWaylandEvent},
@@ -163,6 +162,9 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub layer_shell_state: WlrLayerShellState,
     pub output_manager_state: OutputManagerState,
     pub primary_selection_state: PrimarySelectionState,
+    // Nonzero only when a client set PRIMARY since the latest focus change.
+    pub(crate) current_selection: u32,
+    selection_counter: u32,
     pub data_control_state: DataControlState,
     pub seat_state: SeatState<AnvilState<BackendData>>,
     pub keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState,
@@ -259,13 +261,17 @@ delegate_output!(@<BackendData: Backend + 'static> AnvilState<BackendData>);
 impl<BackendData: Backend> SelectionHandler for AnvilState<BackendData> {
     type SelectionUserData = Option<Arc<Vec<u8>>>;
 
-    #[cfg(feature = "xwayland")]
     fn new_selection(
         &mut self,
         ty: SelectionTarget,
         source: Option<SelectionSource>,
         _seat: Seat<Self>,
     ) {
+        if ty == SelectionTarget::Primary {
+            self.selection_counter = self.selection_counter.wrapping_add(1).max(1);
+            self.current_selection = if source.is_some() { self.selection_counter } else { 0 };
+        }
+        #[cfg(feature = "xwayland")]
         if let Some(xwm) = self.xwm.as_mut() {
             if let Err(err) = xwm.new_selection(ty, source.map(|source| source.mime_types())) {
                 warn!(?err, ?ty, "Failed to set Xwayland selection");
@@ -282,8 +288,10 @@ impl<BackendData: Backend> SelectionHandler for AnvilState<BackendData> {
         user_data: &Self::SelectionUserData,
     ) {
         if let Some(bytes) = user_data {
-            if ty == SelectionTarget::Clipboard && mime_type == "image/png" {
-                crate::screenshot::send_png(fd, bytes.clone());
+            if ty == SelectionTarget::Clipboard
+                && matches!(mime_type.as_str(), "image/png" | "text/plain" | "text/plain;charset=utf-8")
+            {
+                crate::screenshot::send_clipboard(fd, bytes.clone());
             }
             return;
         }
@@ -328,6 +336,7 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, target: Option<&KeyboardFocusTarget>) {
+        self.current_selection = 0;
         if let Some(KeyboardFocusTarget::Window(w)) = target {
             self.policy.focused(WindowElement(w.clone()));
         }
@@ -744,6 +753,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             layer_shell_state,
             output_manager_state,
             primary_selection_state,
+            current_selection: 0,
+            selection_counter: 0,
             data_control_state,
             seat_state,
             keyboard_shortcuts_inhibit_state,

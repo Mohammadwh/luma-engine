@@ -173,6 +173,19 @@ int main(int argc, char **argv) {
     const QString dest = home.filePath("to");
     const auto files = QList<QUrl>{url("from/tree"), url("from/one.txt")};
     CHECK(browser.sameVolume(files, dest));
+    CHECK(home.mkpath("shelf"));
+    browser.showDrop(files);
+    CHECK(browser.shelf().size() == 2);
+    CHECK(browser.addToDrop(files) && browser.shelf().size() == 2);
+    CHECK(!browser.addToDrop({url("outside"), QUrl("https://invalid.test/file")}));
+    CHECK(!browser.addToDrop({url("missing")}) && browser.shelf().size() == 2);
+    browser.copyDrop(url("shelf"));
+    CHECK(finish() && home.exists("from/one.txt") && read("shelf/one.txt") == read("from/one.txt"));
+    CHECK(read("shelf/tree/nested/سلام #4") == "hello");
+    browser.removeFromDrop(0);
+    CHECK(browser.shelf().size() == 1 && home.exists("from/tree"));
+    browser.closeDrop();
+    CHECK(browser.shelf().isEmpty() && home.exists("from/one.txt"));
     const auto unicodeUrl = url("from/tree/nested/سلام #4");
     CHECK(browser.decodeTransfer(QString::fromLatin1(unicodeUrl.toEncoded()) + "\n") ==
           QList<QUrl>{unicodeUrl});

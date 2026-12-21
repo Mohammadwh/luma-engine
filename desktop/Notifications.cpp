@@ -2,6 +2,7 @@
 
 #include <QBuffer>
 #include <QDBusMessage>
+#include <QDateTime>
 #include <QFileInfo>
 #include <QProcess>
 #include <QtEndian>
@@ -144,6 +145,18 @@ bool openCapture(quint64 stamp, bool reveal) {
 
 Notifications::Notifications(QDBusConnection connection, QObject *parent)
     : QObject(parent), bus(std::move(connection)) {
+    wakeTimer.setSingleShot(true);
+    wakeTimer.setTimerType(Qt::PreciseTimer);
+    connect(&wakeTimer, &QTimer::timeout, this, [this] {
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        QList<uint> due;
+        for (const auto &entry : std::as_const(history))
+            if (entry.wakeAt && entry.wakeAt <= now)
+                due.append(entry.id);
+        for (uint id : due)
+            wake(id);
+        scheduleWake();
+    });
     const auto directory = QFileInfo(preferences()).absolutePath();
     if (QDir().mkpath(directory))
         settings.addPath(directory);
@@ -237,11 +250,15 @@ void Notifications::configureBanners(int seconds, int count) {
     count = std::clamp(count, 1, 4);
     if (maxPopups == count) return;
     maxPopups = count;
+    limitPopups();
+    emit changed();
+}
+
+void Notifications::limitPopups() {
     int visible = 0;
     for (auto &entry : history)
         if (entry.popup && ++visible > maxPopups)
             hidePopup(entry);
-    emit changed();
 }
 
 void Notifications::markRead() {
@@ -259,9 +276,76 @@ void Notifications::markRead() {
 QVariantList Notifications::entries() const {
     QVariantList list;
     for (const auto &entry : history)
-        if (!entry.transient)
+        if (!entry.transient && !entry.wakeAt)
             list.append(entry.data);
     return list;
+}
+
+QVariantList Notifications::snoozed() const {
+    QVariantList list;
+    for (const auto &entry : history) {
+        if (!entry.wakeAt) continue;
+        auto data = entry.data;
+        data["until"] = QDateTime::fromMSecsSinceEpoch(entry.wakeAt);
+        list.append(data);
+    }
+    return list;
+}
+
+void Notifications::scheduleWake() {
+    qint64 next = 0;
+    for (const auto &entry : history)
+        if (entry.wakeAt && (!next || entry.wakeAt < next))
+            next = entry.wakeAt;
+    if (!next) {
+        wakeTimer.stop();
+        return;
+    }
+    // One timer for the whole session. Re-check wall time after suspend,
+    // since the platform's monotonic clock may pause during sleep.
+    const auto remaining = next - QDateTime::currentMSecsSinceEpoch();
+    wakeTimer.start(int(std::clamp<qint64>(remaining, 0, 30000)));
+}
+
+bool Notifications::snooze(uint id, int delayMs) {
+    const int index = indexOf(id);
+    if (index < 0 || delayMs <= 0 || delayMs > 24 * 60 * 60 * 1000)
+        return false;
+    auto &entry = history[index];
+    // Transient notices (including screenshots) must never enter history.
+    if (entry.transient || entry.data.contains("capture")) return false;
+    entry.wakeAt = QDateTime::currentMSecsSinceEpoch() + delayMs;
+    entry.popup = entry.unread = false;
+    entry.paused = -1;
+    if (entry.timer) entry.timer->stop();
+    scheduleWake();
+    emit changed();
+    return true;
+}
+
+bool Notifications::wake(uint id) {
+    const int index = indexOf(id);
+    if (index < 0 || !history.at(index).wakeAt) return false;
+    auto entry = history.takeAt(index);
+    const bool banner = !quiet && (!gaming || entry.data.value("urgency").toInt() == 2);
+    entry.wakeAt = 0;
+    entry.unread = true;
+    entry.popup = banner;
+    entry.data["time"] = QTime::currentTime().toString("HH:mm");
+    // A historical reminder gets a local popup timer only. An expired
+    // notification never regains its actions or a live D-Bus identity.
+    if (!entry.timer && banner) {
+        entry.timer = expiryTimer(id);
+        entry.timer->start(defaultDuration);
+    } else if (entry.timer && entry.timer->interval() > 0) {
+        entry.timer->start(defaultDuration);
+    }
+    history.prepend(std::move(entry));
+    limitPopups();
+    scheduleWake();
+    emit changed();
+    if (banner) emit bannerArrived();
+    return true;
 }
 
 QVariantList Notifications::popups() const {
@@ -363,7 +447,8 @@ uint Notifications::enqueue(const QString &appName, uint replacesId, const QStri
                             const QString &summary, const QString &body, const QStringList &actions,
                             const QVariantMap &hints, int expireTimeout, const QVariantMap &local) {
     const int old = indexOf(replacesId);
-    const bool replacing = old >= 0 && history.at(old).timer && !history.at(old).data.contains("capture");
+    const bool replacing = old >= 0 && history.at(old).active() && !history.at(old).data.contains("capture");
+    const qint64 pending = replacing ? history.at(old).wakeAt : 0;
     uint id = replacesId;
     if (replacing) {
         delete history.takeAt(old).timer;
@@ -372,8 +457,11 @@ uint Notifications::enqueue(const QString &appName, uint replacesId, const QStri
             id = nextId++;
         } while (!id || indexOf(id) >= 0);
     }
-    if (history.size() >= maxHistory)
-        closeAt(history.size() - 1, 4);
+    if (history.size() >= maxHistory) {
+        int last = history.size() - 1;
+        while (last > 0 && history.at(last).wakeAt) --last;
+        closeAt(last, 4);
+    }
 
     bool hasDefault = false;
     QVariantList buttons;
@@ -407,6 +495,32 @@ uint Notifications::enqueue(const QString &appName, uint replacesId, const QStri
         }
     }
     data.insert(local);
+    auto *timer = expiryTimer(id);
+    const bool transient = hints.value("transient").toBool();
+    data["canSnooze"] = !transient && local.isEmpty();
+    // Application progress updates replace the content, not the user's deadline.
+    const qint64 wakeAt = transient ? 0 : pending;
+    const bool banner = !wakeAt && !quiet && (!gaming || urgency == 2);
+    history.prepend({id, std::move(data), timer, -1, transient, hints.value("resident").toBool(),
+                     banner, !wakeAt, wakeAt});
+    limitPopups();
+    if (pending && !wakeAt) scheduleWake();
+    // Zero requests persistence. Critical notifications also persist by default.
+    const int duration = expireTimeout < 0 ? (urgency == 2 ? 0 : defaultDuration) : expireTimeout;
+    if (wakeAt)
+        timer->setInterval(duration);
+    else if (transient && !banner)
+        timer->start(0);
+    else if (duration > 0)
+        timer->start(duration);
+    emit changed();
+    // Progress updates may replace a banner repeatedly without a new alert.
+    if (banner && !replacing)
+        emit bannerArrived();
+    return id;
+}
+
+QTimer *Notifications::expiryTimer(uint id) {
     auto *timer = new QTimer(this);
     timer->setSingleShot(true);
     connect(timer, &QTimer::timeout, this, [this, id] {
@@ -416,26 +530,7 @@ uint Notifications::enqueue(const QString &appName, uint replacesId, const QStri
             emit changed();
         }
     });
-    const bool transient = hints.value("transient").toBool();
-    const bool banner = !quiet && (!gaming || urgency == 2);
-    history.prepend({id, std::move(data), timer, -1, transient, hints.value("resident").toBool(),
-                     banner, true});
-    int visible = 0;
-    for (auto &entry : history) {
-        if (entry.popup && ++visible > maxPopups)
-            hidePopup(entry);
-    }
-    // Zero requests persistence. Critical notifications also persist by default.
-    const int duration = expireTimeout < 0 ? (urgency == 2 ? 0 : defaultDuration) : expireTimeout;
-    if (transient && !banner)
-        timer->start(0);
-    else if (duration > 0)
-        timer->start(duration);
-    emit changed();
-    // Progress updates may replace a banner repeatedly without a new alert.
-    if (banner && !replacing)
-        emit bannerArrived();
-    return id;
+    return timer;
 }
 
 void Notifications::hidePopup(Entry &entry) {
@@ -467,9 +562,9 @@ void Notifications::setHovered(uint id, bool hovered) {
 void Notifications::closeAt(int index, uint reason) {
     auto &entry = history[index];
     const uint id = entry.id;
-    const bool active = entry.timer != nullptr;
-    const bool report = active && !entry.data.contains("capture");
-    if (active) {
+    const bool report = entry.active() && !entry.data.contains("capture");
+    const bool pending = entry.wakeAt != 0;
+    if (entry.timer) {
         entry.timer->stop();
         entry.timer->deleteLater();
         entry.timer = nullptr;
@@ -485,13 +580,14 @@ void Notifications::closeAt(int index, uint reason) {
     } else {
         history.removeAt(index);
     }
+    if (pending) scheduleWake();
     if (report)
         emit NotificationClosed(id, reason);
 }
 
 void Notifications::CloseNotification(uint id) {
     const int index = indexOf(id);
-    if (index < 0 || !history.at(index).timer || history.at(index).data.contains("capture")) {
+    if (index < 0 || !history.at(index).active() || history.at(index).data.contains("capture")) {
         if (calledFromDBus())
             sendErrorReply(QDBusError::InvalidArgs, "No active notification with that ID");
         return;
@@ -523,7 +619,7 @@ void Notifications::finishActivation(uint id) {
 
 bool Notifications::activate(uint id) {
     const int index = indexOf(id);
-    if (index < 0) return false;
+    if (index < 0 || history.at(index).wakeAt) return false;
     const auto data = history.at(index).data;
     if (data.value("hasDefault").toBool()) return invoke(id);
     if (data.contains("capture")) return false;
@@ -540,7 +636,7 @@ bool Notifications::activate(uint id) {
 
 bool Notifications::invoke(uint id, const QString &key) {
     const int index = indexOf(id);
-    if (index < 0 || !history.at(index).timer)
+    if (index < 0 || !history.at(index).active() || history.at(index).wakeAt)
         return false;
     const auto &entry = history.at(index);
     const auto buttons = entry.data.value("actions").toList();
@@ -575,8 +671,9 @@ bool Notifications::invoke(uint id, const QString &key) {
     return true;
 }
 
-void Notifications::clear() {
-    while (!history.isEmpty())
-        closeAt(history.size() - 1, 2);
+void Notifications::clear(bool includeSnoozed) {
+    for (int i = history.size() - 1; i >= 0; --i)
+        if (includeSnoozed || !history.at(i).wakeAt)
+            closeAt(i, 2);
     emit changed();
 }

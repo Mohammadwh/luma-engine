@@ -89,6 +89,7 @@ class TrayMenuTest : public QObject {
         QSignalSpy opened(&menu, &TrayMenu::opened);
         QSignalSpy dismissed(&menu, &TrayMenu::dismissed);
         menu.open(item, 123, 42);
+        QCOMPARE(menu.itemId(), server.baseService() + "/Item");
         QTRY_COMPARE_WITH_TIMEOUT(opened.size(), 1, 2500);
         const auto row = [&](int i) { return menu.entries().value(i).toMap(); };
         QCOMPARE(menu.entries().size(), 4);
@@ -116,6 +117,7 @@ class TrayMenuTest : public QObject {
         QVERIFY(!menu.canGoBack());
         menu.trigger(1);
         QCOMPARE(dismissed.size(), 1);
+        QVERIFY(menu.itemId().isEmpty());
         QTRY_COMPARE_WITH_TIMEOUT(app.clicked.value(0).toInt(), 1, 2000);
         menu.open(item, 50, 50);
         menu.close(); // A late GetLayout response cannot reopen the popup.

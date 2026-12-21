@@ -15,6 +15,7 @@ class Notifications final : public QObject, protected QDBusContext {
     Q_PROPERTY(bool dnd READ dnd WRITE setDnd NOTIFY changed)
     Q_PROPERTY(int unread READ unread NOTIFY changed)
     Q_PROPERTY(QVariantList entries READ entries NOTIFY changed)
+    Q_PROPERTY(QVariantList snoozed READ snoozed NOTIFY changed)
     Q_PROPERTY(QVariantList popups READ popups NOTIFY changed)
 
   public:
@@ -28,14 +29,17 @@ class Notifications final : public QObject, protected QDBusContext {
     bool dnd() const { return quiet; }
     int unread() const;
     QVariantList entries() const;
+    QVariantList snoozed() const;
     QVariantList popups() const;
     Q_INVOKABLE void setDnd(bool value);
     Q_INVOKABLE void markRead();
     Q_INVOKABLE void setHovered(uint id, bool hovered);
     Q_INVOKABLE void dismiss(uint id);
+    Q_INVOKABLE bool snooze(uint id, int delayMs);
+    Q_INVOKABLE bool wake(uint id);
     Q_INVOKABLE bool activate(uint id);
     Q_INVOKABLE bool invoke(uint id, const QString &key = "default");
-    Q_INVOKABLE void clear();
+    Q_INVOKABLE void clear(bool includeSnoozed = true);
 
   public slots:
     Q_SCRIPTABLE QStringList GetCapabilities() const;
@@ -61,6 +65,8 @@ class Notifications final : public QObject, protected QDBusContext {
         QTimer *timer;
         int paused = -1;
         bool transient, resident, popup, unread;
+        qint64 wakeAt = 0;
+        bool active() const { return timer && !data.value("expired").toBool(); }
     };
     uint enqueue(const QString &appName, uint replacesId, const QString &appIcon,
                  const QString &summary, const QString &body, const QStringList &actions,
@@ -69,9 +75,13 @@ class Notifications final : public QObject, protected QDBusContext {
     void closeAt(int index, uint reason);
     void finishActivation(uint id);
     void hidePopup(Entry &entry);
+    QTimer *expiryTimer(uint id);
+    void limitPopups();
+    void scheduleWake();
     void reload();
     QDBusConnection bus;
     QFileSystemWatcher settings;
+    QTimer wakeTimer;
     QList<Entry> history;
     int defaultDuration = 6000, maxPopups = 3;
     uint nextId = 1;

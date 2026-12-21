@@ -18,6 +18,7 @@ Item {
     readonly property bool notificationsOpen: desk.popup === "notifications"
     readonly property bool quick: desk.popup === "quick"
     readonly property bool calendar: desk.popup === "calendar"
+    readonly property bool workspaces: desk.popup === "workspaces"
     readonly property bool assist: ["emoji", "voice", "accessibility"].includes(desk.popup)
     readonly property bool clipboard: desk.popup === "clipboard" || assist
     readonly property bool contextMenu: desk.popup === "context"
@@ -63,7 +64,7 @@ Item {
                 return Math.max(8, parent.width - width - 86);
             if (overlay.start && Theme.taskbarLeft)
                 return 8;
-            if (overlay.powerOpen || overlay.start || overlay.clipboard)
+            if (overlay.powerOpen || overlay.start || overlay.clipboard || overlay.workspaces)
                 return Math.round((parent.width - width) / 2);
             return parent.width - width - 12;
         }
@@ -89,12 +90,13 @@ Item {
         width: Math.min(parent.width - 20 - (overlay.vertical ? overlay.free : 0), overlay.tray || overlay.quick ? (item ? item.implicitWidth : 254) : overlay.start ? (item ? item.implicitWidth : 618) : overlay.tasks ? 335 : overlay.calendar ? 346
                         : overlay.clipboard ? 410 : overlay.contextMenu ? 292 : 430)
         height: Math.min(parent.height - 24 - (overlay.vertical ? 0 : overlay.free), overlay.powerOpen ? 238 : overlay.start ? (item ? item.implicitHeight : 678)
-                         : overlay.notificationsOpen ? 554 : overlay.tasks || overlay.tray || overlay.quick || overlay.contextMenu ? (item ? item.implicitHeight : 96)
+                         : overlay.workspaces ? 470 : overlay.notificationsOpen ? 554 : overlay.tasks || overlay.tray || overlay.quick || overlay.contextMenu ? (item ? item.implicitHeight : 96)
                          : overlay.calendar ? 365 : overlay.assist ? (item ? item.implicitHeight : 384) : overlay.clipboard ? 530 : 326)
         focus: true
         source: {
             switch (desk.popup) {
             case "tray": return "TrayPanel.qml";
+            case "workspaces": return "WorkspaceProfiles.qml";
             case "notifications": return "NotificationCenter.qml";
             case "power": return "PowerPanel.qml";
             case "launcher": return "Launcher.qml";

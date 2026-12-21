@@ -42,7 +42,19 @@ use crate::{focus::PointerFocusTarget, state::Backend, AnvilState};
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowElement(pub Window);
 
+// An ordinary window tier, below panels and the lock screen. Cache this at
+// first configure so the renderer never takes an XDG lock when sorting.
+struct DropShelf;
+
 impl WindowElement {
+    pub(crate) fn mark_drop_shelf(&self) {
+        self.user_data().insert_if_missing(|| DropShelf);
+    }
+
+    pub(crate) fn is_drop_shelf(&self) -> bool {
+        self.user_data().get::<DropShelf>().is_some()
+    }
+
     pub fn surface_under(
         &self,
         location: Point<f64, Logical>,
@@ -446,7 +458,7 @@ impl SpaceElement for WindowElement {
         }
     }
     fn z_index(&self) -> u8 {
-        SpaceElement::z_index(&self.0)
+        SpaceElement::z_index(&self.0).saturating_add(u8::from(self.is_drop_shelf()))
     }
 
     fn set_activate(&self, activated: bool) {

@@ -43,7 +43,7 @@ DesktopWindow {
             ["Displays","monitor","monitors resolution scale refresh brightness نمایشگر صفحه"],
             ["Sound","volume-2","audio volume microphone speaker output input صدا"],
             ["Notifications","bell","banners focus do not disturb اعلان"],
-            ["Privacy","lock","clipboard history حریم خصوصی"],
+            ["Privacy","lock","clipboard history microphone camera privacy حریم خصوصی دوربین میکروفون"],
             ["Languages","globe","keyboard layout input Persian English زبان کیبورد فارسی"],
             ["Terminal","terminal","fastfetch logo ascii art arch distro kitty image لوگو ترمینال متنی"]
         ]

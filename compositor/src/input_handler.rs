@@ -1818,6 +1818,7 @@ pub(crate) struct InputPreferences {
     pub(crate) edge_snap: bool,
     pub(crate) accent: u32,
     follow_pointer: bool,
+    pub(crate) smart_language: bool,
 }
 
 impl Default for InputPreferences {
@@ -1827,6 +1828,7 @@ impl Default for InputPreferences {
             edge_snap: true,
             accent: 0x733ed0,
             follow_pointer: false,
+            smart_language: true,
         }
     }
 }
@@ -1834,6 +1836,10 @@ impl Default for InputPreferences {
 impl InputPreferences {
     pub(crate) fn parse(payload: &[u8]) -> Option<Self> {
         // Old shells provide only shortcuts and pointer options.
+        let (payload, smart_language) = match payload {
+            [rest @ .., flag @ (b'0' | b'1')] if rest.len() == 24 => (rest, *flag == b'1'),
+            _ => (payload, Self::default().smart_language),
+        };
         let (payload, accent) = match payload.len() {
             18 => (payload, Self::default().accent),
             24 if payload[18..].iter().all(u8::is_ascii_hexdigit) => {
@@ -1857,6 +1863,7 @@ impl InputPreferences {
             edge_snap: *edge == b'1',
             accent,
             follow_pointer: *follow == b'1',
+            smart_language,
         })
     }
 
@@ -1983,6 +1990,7 @@ fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Optio
     if modifiers.logo && !modifiers.alt {
         if modifiers.ctrl && !modifiers.shift {
             match keysym {
+                Keysym::k => return Some(KeyAction::Panel(0xb1)),
                 Keysym::d => return Some(KeyAction::DeskChange(true)),
                 Keysym::F4 => return Some(KeyAction::DeskChange(false)),
                 _ if (xkb::KEY_1..=xkb::KEY_9).contains(&keysym.raw()) =>
@@ -2106,6 +2114,9 @@ mod shortcut_tests {
         );
         let custom = InputPreferences::parse(b"FIDRAMVNBQTOLJKP01").unwrap();
         assert!(custom.follow_pointer && !custom.edge_snap);
+        assert!(!InputPreferences::parse(b"EIDRAMVNB-------10ab090f0").unwrap().smart_language);
+        assert!(InputPreferences::parse(b"EIDRAMVNB-------10ab090f1").unwrap().smart_language);
+        assert!(InputPreferences::parse(b"EIDRAMVNB-------10ab090f2").is_none());
         assert!(InputPreferences::parse(b"----------------00").is_some());
         assert_eq!(
             InputPreferences::parse(b"EIDRAMVNB-------10ab090f")
@@ -2191,6 +2202,7 @@ mod shortcut_tests {
             assert!(matches!(chord(&[133, 26]), Some(KeyAction::Files)));
             assert!(matches!(chord(&[133, 39]), Some(KeyAction::Panel(b'L'))));
             assert!(matches!(chord(&[133, 55]), Some(KeyAction::Panel(b'V'))));
+            assert!(matches!(chord(&[133, 37, 45]), Some(KeyAction::Panel(0xb1))));
             assert!(matches!(chord(&[133, 57]), Some(KeyAction::Panel(b'N'))));
             assert!(matches!(chord(&[133, 56]), Some(KeyAction::Panel(b'B'))));
             assert!(chord(&[37, 57]).is_none());

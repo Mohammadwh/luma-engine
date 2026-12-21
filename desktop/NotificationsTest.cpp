@@ -1,7 +1,13 @@
 #include "Notifications.h"
 
 #include <QDBusArgument>
+#include <QDir>
+#include <QFileInfo>
+#include <QGuiApplication>
 #include <QImage>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickView>
 #include <QtEndian>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -20,6 +26,15 @@ const QStringList actions{"default", "Open", "reply", "Reply"};
 uint post(Notifications &server, int timeout, const QVariantMap &hints = {}, uint replace = 0) {
     return server.Notify("Chat", replace, "https://example.invalid/icon.svg", "Message", "سلام",
                          actions, hints, timeout);
+}
+
+QQuickItem *visibleItem(QQuickItem *parent, const QString &name) {
+    if (!parent || !parent->isVisible()) return nullptr;
+    if (parent->objectName() == name) return parent;
+    for (auto *child : parent->childItems())
+        if (auto *item = visibleItem(child, name))
+            return item;
+    return nullptr;
 }
 } // namespace
 
@@ -151,6 +166,136 @@ class NotificationsTest : public QObject {
         post(shell, 0, {{"transient", true}});
         QCOMPARE(shell.unread(), 0);
         QCOMPARE(arrivals.count(), 2);
+    }
+
+    void snoozeAndWake() {
+        Notifications shell(QDBusConnection("unused"));
+        shell.setDnd(false);
+        QSignalSpy arrivals(&shell, &Notifications::bannerArrived);
+        QSignalSpy closes(&shell, &Notifications::NotificationClosed);
+        QSignalSpy invoked(&shell, &Notifications::ActionInvoked);
+        const auto id = post(shell, 20);
+        shell.setHovered(id, true);
+        QVERIFY(!shell.snooze(id, 0));
+        QVERIFY(!shell.snooze(id, -1));
+        QVERIFY(!shell.snooze(id, 86400001));
+        QVERIFY(shell.snooze(id, 120));
+        shell.setHovered(id, false);
+        QVERIFY(shell.entries().isEmpty());
+        QVERIFY(shell.popups().isEmpty());
+        QCOMPARE(shell.snoozed().size(), 1);
+        QCOMPARE(shell.unread(), 0);
+        QVERIFY(!shell.activate(id));
+        QVERIFY(!shell.invoke(id, "reply"));
+        const auto deadline = shell.snoozed().first().toMap().value("until");
+        QVERIFY(deadline.isValid());
+        QCOMPARE(shell.Notify("Chat",id,{},"Updated",{},actions,{},60), id);
+        QCOMPARE(shell.snoozed().first().toMap().value("until"), deadline);
+        QCOMPARE(arrivals.count(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(arrivals.count(), 2, 900);
+        QVERIFY(shell.snoozed().isEmpty());
+        QCOMPARE(shell.popups().size(), 1);
+        QCOMPARE(shell.popups().first().toMap().value("summary").toString(), "Updated");
+        QCOMPARE(shell.unread(), 1);
+        QVERIFY(closes.isEmpty());
+        QVERIFY(shell.invoke(id, "reply"));
+        QCOMPARE(invoked.takeFirst(), QVariantList({id, QString("reply")}));
+        QCOMPARE(closes.takeFirst(), QVariantList({id, 2u}));
+        QVERIFY(!shell.wake(id));
+
+        // An expired history card can be re-shown without reviving client actions.
+        const auto expired = post(shell, 10);
+        QTRY_COMPARE(closes.count(), 1);
+        QVERIFY(shell.snooze(expired, 60000));
+        QVERIFY(shell.wake(expired));
+        QVERIFY(!shell.wake(expired));
+        QCOMPARE(shell.popups().size(), 1);
+        QVERIFY(shell.popups().first().toMap().value("expired").toBool());
+        QVERIFY(!shell.invoke(expired));
+        shell.CloseNotification(expired);
+        QCOMPARE(shell.popups().size(), 1);
+        QVERIFY(post(shell, 0, {}, expired) != expired);
+        shell.dismiss(expired);
+        QCOMPARE(closes.count(), 1);
+        QVERIFY(invoked.isEmpty());
+    }
+
+    void snoozeCancellationAndPolicy() {
+        Notifications shell(QDBusConnection("unused"));
+        shell.setDnd(false);
+        shell.configureBanners(5, 1);
+        const auto transient = post(shell, 0, {{"transient", true}});
+        QVERIFY(!shell.snooze(transient, 50));
+        shell.dismiss(transient);
+        const auto id = post(shell, 0);
+        const auto other = post(shell, 0);
+        QVERIFY(shell.snooze(id, 60));
+        QVERIFY(shell.snooze(other, 60));
+        QVERIFY(shell.snooze(other, 60000));
+        shell.CloseNotification(id);
+        post(shell, 0);
+        shell.clear(false);
+        QTest::qWait(100);
+        QCOMPARE(shell.snoozed().size(), 1);
+        QVERIFY(shell.entries().isEmpty() && shell.popups().isEmpty());
+        QVERIFY(!shell.wake(id));
+        shell.setDnd(true);
+        QVERIFY(shell.wake(other));
+        QCOMPARE(shell.unread(), 1);
+        QVERIFY(shell.popups().isEmpty());
+        shell.setDnd(false);
+        shell.setGameMode(true);
+        QVERIFY(shell.snooze(other, 500));
+        QVERIFY(shell.wake(other));
+        QVERIFY(shell.popups().isEmpty());
+        const auto urgent = post(shell, 0, {{"urgency", 2}});
+        QVERIFY(shell.snooze(urgent, 500));
+        post(shell, 0, {{"urgency", 2}});
+        QVERIFY(shell.wake(urgent));
+        QCOMPARE(shell.popups().size(), 1);
+        QCOMPARE(shell.popups().first().toMap().value("id").toUInt(), urgent);
+        QVERIFY(shell.snooze(urgent, 500));
+        shell.dismiss(urgent);
+        QVERIFY(!shell.wake(urgent));
+        QVERIFY(shell.snooze(other, 500));
+        for (int i = 0; i < 48; ++i) post(shell, 0);
+        QCOMPARE(shell.snoozed().size(), 1);
+        QCOMPARE(shell.entries().size(), 39);
+        shell.clear();
+        QVERIFY(!shell.wake(other));
+    }
+
+    void snoozeControls() {
+        Notifications shell(QDBusConnection("unused"));
+        shell.setDnd(false);
+        const auto id = QString::number(post(shell, 0));
+        QQuickView view;
+        view.rootContext()->setContextProperty("notifications", &shell);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.resize(430, 554);
+        const auto folder = QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir();
+        view.setSource(QUrl::fromLocalFile(folder.filePath("NotificationCenter.qml")));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        const auto click = [&](const QString &name) {
+            QTRY_VERIFY_WITH_TIMEOUT(visibleItem(view.contentItem(), name), 1000);
+            QTest::qWait(35);
+            auto *control = visibleItem(view.contentItem(), name);
+            QVERIFY(control);
+            const auto point = control->mapToScene(control->boundingRect().center()).toPoint();
+            QTest::mouseClick(&view, Qt::LeftButton, {}, point);
+        };
+        click("snooze-notification-" + id);
+        click("snooze-15-" + id);
+        QTRY_COMPARE(shell.snoozed().size(), 1);
+        QVERIFY(shell.entries().isEmpty());
+        click("notifications-snoozed");
+        click("wake-notification-" + id);
+        QTRY_VERIFY(shell.snoozed().isEmpty());
+        QCOMPARE(shell.entries().size(), 1);
+        click("dismiss-notification-" + id);
+        QVERIFY(shell.entries().isEmpty());
     }
 
     void gamingBanners() {
@@ -362,7 +507,10 @@ int main(int argc, char **argv) {
         return 1;
     qputenv("HOME", home.path().toUtf8());
     qputenv("XDG_CONFIG_HOME", home.filePath("config").toUtf8());
-    QCoreApplication app(argc, argv);
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    qputenv("QT_QUICK_BACKEND", "software");
+    qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
+    QGuiApplication app(argc, argv);
     NotificationsTest test;
     return QTest::qExec(&test, argc, argv);
 }

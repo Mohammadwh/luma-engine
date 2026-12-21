@@ -9,8 +9,11 @@ Rectangle {
     property bool toast: false
     readonly property bool hiddenContent: toast && (Theme.options.toastPrivate ?? false)
     readonly property bool capture: !!modelData.capture
-    readonly property bool clickable: capture ? !!modelData.hasDefault && !hiddenContent
-                                             : !!(modelData.hasDefault || modelData.openAction || modelData.canFocus)
+    readonly property bool sleeping: !!modelData.until
+    property bool choosingDelay: false
+    readonly property bool clickable: !sleeping && !choosingDelay &&
+        (capture ? !!modelData.hasDefault && !hiddenContent
+                 : !!(modelData.hasDefault || modelData.openAction || modelData.canFocus))
     readonly property int messageId: modelData.id
     color: hit.containsMouse && clickable ? Qt.tint(Theme.panel, Theme.hover) : Theme.glass
     radius: Math.min(13, Theme.radius)
@@ -22,6 +25,10 @@ Rectangle {
     activeFocusOnTab: clickable
     Keys.onReturnPressed: event => { if (clickable) invoke(); else event.accepted = false; }
     Keys.onEnterPressed: event => { if (clickable) invoke(); else event.accepted = false; }
+    Keys.onEscapePressed: event => {
+        if (choosingDelay) choosingDelay = false;
+        else event.accepted = false;
+    }
     Accessible.onPressAction: if (clickable) invoke()
     function invoke(key) {
         // Activation may remove this delegate synchronously.
@@ -91,17 +98,28 @@ Rectangle {
                 color: Theme.muted
             }
             Caption {
-                text: card.modelData.time
+                text: card.sleeping ? "Until " + Qt.formatDateTime(card.modelData.until, "ddd HH:mm") : card.modelData.time
                 visible: !card.toast || (Theme.options.toastTime ?? true)
-                color: Theme.muted
+                color: card.sleeping ? Theme.tint : Theme.muted
                 font.pixelSize: Theme.px(12)
+            }
+            QuickButton {
+                objectName: "snooze-notification-" + card.messageId
+                visible: !!card.modelData.canSnooze
+                text: card.choosingDelay ? "Cancel" : card.sleeping ? "Change reminder" : "Snooze"
+                glyph: "clock"
+                iconSize: 16
+                Layout.preferredWidth: 28
+                Layout.preferredHeight: 27
+                primary: card.choosingDelay
+                onClicked: card.choosingDelay = !card.choosingDelay
             }
             AbstractButton {
                 id: closeBtn
                 objectName: "dismiss-notification-" + card.messageId
                 implicitWidth: 28
                 implicitHeight: 27
-                Accessible.name: "Dismiss"
+                Accessible.name: card.sleeping ? "Cancel reminder and dismiss" : "Dismiss"
                 hoverEnabled: true
                 onClicked: notifications.dismiss(card.messageId)
                 background: Rectangle {
@@ -152,7 +170,37 @@ Rectangle {
             color: Qt.tint(Theme.muted, "#64ffffff")
         }
         RowLayout {
-            visible: row.count > 0
+            visible: card.choosingDelay
+            Layout.fillWidth: true
+            Layout.topMargin: 5
+            spacing: 5
+            Repeater {
+                model: card.choosingDelay ? [5, 15, 60, 240] : []
+                QuickButton {
+                    required property int modelData
+                    objectName: "snooze-" + modelData + "-" + card.messageId
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: 64
+                    Layout.preferredHeight: 30
+                    framed: true
+                    text: modelData < 60 ? modelData + " min" : (modelData / 60) + " h"
+                    Accessible.name: "Remind me in " + text
+                    onClicked: notifications.snooze(card.messageId, modelData * 60000)
+                }
+            }
+        }
+        QuickButton {
+            visible: card.sleeping && !card.choosingDelay
+            objectName: "wake-notification-" + card.messageId
+            text: "Show now"
+            framed: true
+            Layout.alignment: Qt.AlignRight
+            Layout.preferredHeight: 30
+            onClicked: notifications.wake(card.messageId)
+        }
+        RowLayout {
+            visible: !card.sleeping && !card.choosingDelay && row.count > 0
             Layout.topMargin: visible ? 6 : 0
             Layout.fillWidth: true
             spacing: 6

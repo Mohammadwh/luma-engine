@@ -26,6 +26,29 @@ class ClipboardHistoryTest : public QObject {
         QVERIFY(ClipboardHistory::decode("text/plain", QByteArray(1024 * 1024 + 1, 'x')).data.isEmpty());
     }
 
+    void correctKeyboardLayout() {
+        auto convert = [](const QString &text) {
+            const auto source = ClipboardHistory::decode("text/plain", text.toUtf8());
+            return QString::fromUtf8(ClipboardHistory::corrected(source).data);
+        };
+        QCOMPARE(convert("sghl"), QStringLiteral("سلام"));
+        QCOMPARE(convert(QStringLiteral("سلام")), QStringLiteral("sghl"));
+        QCOMPARE(convert("Hf 123?"), QStringLiteral("آب ۱۲۳؟"));
+        QCOMPARE(convert(QStringLiteral("آب ۱۲۳؟")), QStringLiteral("Hf 123?"));
+        QCOMPARE(convert("sghl\nخ"), QString());
+        QVERIFY(convert(QString(65537, 'a')).isEmpty());
+        QVERIFY(convert("123").isEmpty());
+        const auto files = ClipboardHistory::decode("text/uri-list", "file:///tmp/test.txt");
+        QVERIFY(ClipboardHistory::corrected(files).data.isEmpty());
+        ClipboardHistory history;
+        text(history, "sghl");
+        const int id = history.history.front().id;
+        history.togglePin(id);
+        QVERIFY(!history.activateCorrected(id)); // No live seat in these tests.
+        QCOMPARE(history.history.front().data, "sghl");
+        QVERIFY(history.history.front().pinned);
+    }
+
     void textAndPins() {
         ClipboardHistory history;
         const QByteArray sample = QStringLiteral("سلام\n  desktop ✓ ").toUtf8();

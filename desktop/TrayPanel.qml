@@ -10,8 +10,21 @@ Rectangle {
     readonly property bool menuMode: !!trayMenu.title || trayMenu.busy || trayMenu.entries.length > 0
     readonly property bool contextOpen: menuMode
     property bool returning: false
+    property bool editingPins: false
+    property string dragging: ""
+    property bool overBar: false
+    readonly property var menuItem: menuMode ? items.find(entry => entry.id === trayMenu.itemId) : null
+    function pin(id, value) {
+        if (!trayModel.setPinned(id, value))
+            errorTime.restart();
+    }
+    function towardBar(point) {
+        const p = mapFromItem(null, point);
+        return [p.y >= height, p.y <= 0, p.x <= 0, p.x >= width][Theme.barEdge];
+    }
+    Timer { id: errorTime; interval: 2300 }
     readonly property int columns: Math.max(1, Math.min(5, items.length))
-    implicitWidth: menuMode ? 288 : Math.max(212, 26 + columns * 48)
+    implicitWidth: menuMode ? 288 : Math.max(246, 26 + columns * 48)
     implicitHeight: menuMode ? 59 + Math.max(48, Math.min(420, list.contentHeight)) : !items.length ? 100 : 62 + Math.min(6, Math.ceil(items.length / columns)) * 46
     color: Theme.glass
     GlassPane {}
@@ -78,10 +91,45 @@ Rectangle {
     }
     LabelText {
         x: 47
-        width: parent.width - 57
+        width: parent.width - 57 - (pinButton.visible ? pinButton.width + 6 : 0)
         height: 47
-        text: panel.menuMode ? trayMenu.title || "Application" : "Background apps"
+        text: errorTime.running ? "Could not save pin" :
+              panel.menuMode ? trayMenu.title || "Application" :
+              panel.dragging ? (panel.overBar ? "Release to pin" : "Drag to taskbar") :
+              panel.editingPins ? "Select tray pins" : "Background apps"
+        color: panel.overBar ? Theme.tint : Theme.text
         font.weight: Font.DemiBold
+    }
+    AbstractButton {
+        id: pinButton
+        objectName: "tray-edit-pins"
+        visible: panel.menuMode ? !!panel.menuItem?.pinnable && !trayMenu.canGoBack : panel.items.length > 0
+        width: Math.max(46, pinTitle.implicitWidth + 18)
+        height: 29
+        anchors.right: parent.right
+        anchors.rightMargin: 10
+        y: 9
+        text: panel.menuMode ? (panel.menuItem?.pinned ? "Unpin" : "Pin") : panel.editingPins ? "Done" : "Pin"
+        Accessible.name: panel.menuMode ? text + " " + trayMenu.title : panel.editingPins ? "Finish pinning" : "Pin apps to taskbar"
+        hoverEnabled: true
+        onClicked: {
+            if (panel.menuMode && panel.menuItem)
+                panel.pin(panel.menuItem.id, !panel.menuItem.pinned);
+            else
+                panel.editingPins = !panel.editingPins;
+        }
+        background: Rectangle {
+            radius: 6
+            color: pinButton.hovered || pinButton.down ? Theme.hover : "#12ffffff"
+            border.color: pinButton.visualFocus ? Theme.tint : Theme.line
+        }
+        contentItem: LabelText {
+            id: pinTitle
+            text: pinButton.text
+            horizontalAlignment: Text.AlignHCenter
+            font.pixelSize: Theme.px(12)
+            color: Theme.tint
+        }
     }
     Rectangle {
         x: 12
@@ -115,6 +163,29 @@ Rectangle {
         ScrollBar.vertical: ScrollBar {
             policy: ScrollBar.AsNeeded
         }
+        // The overlay and the taskbar live on different Wayland surfaces.
+        // Track the original grab to the edge without exporting a MIME drag.
+        DragHandler {
+            target: null
+            enabled: panel.editingPins || grid.contentHeight <= grid.height
+            acceptedButtons: Qt.LeftButton
+            dragThreshold: 8
+            grabPermissions: PointerHandler.CanTakeOverFromAnything | PointerHandler.ApprovesCancellation
+            onGrabChanged: (transition, point) => {
+                if (transition === PointerDevice.GrabExclusive) {
+                    const pos = grid.contentItem.mapFromItem(null, point.scenePressPosition);
+                    const row = panel.items[grid.indexAt(pos.x, pos.y)];
+                    panel.dragging = row?.pinnable ? row.id : "";
+                } else if (transition === PointerDevice.CancelGrabExclusive || transition === PointerDevice.UngrabExclusive) {
+                    const id = panel.dragging;
+                    panel.dragging = "";
+                    panel.overBar = false;
+                    if (id && transition === PointerDevice.UngrabExclusive && panel.towardBar(point.scenePosition))
+                        Qt.callLater(() => panel.pin(id, true));
+                }
+            }
+            onCentroidChanged: if (active && panel.dragging) panel.overBar = panel.towardBar(centroid.scenePosition)
+        }
         delegate: AbstractButton {
             id: item
             required property var modelData
@@ -123,8 +194,12 @@ Rectangle {
             height: 44
             hoverEnabled: true
             objectName: "tray-item-" + index
-            Accessible.name: modelData.title
+            Accessible.name: (panel.editingPins ? (modelData.pinned ? "Unpin " : "Pin ") : "") + modelData.title
             function activate(button) {
+                if (button === Qt.LeftButton && panel.editingPins) {
+                    panel.pin(modelData.id, !modelData.pinned);
+                    return;
+                }
                 const point = mapToGlobal(width / 2, height / 2);
                 if (button === Qt.RightButton || (button !== Qt.MiddleButton && modelData.menuOnly)) {
                     trayMenu.open(modelData, point.x, point.y);
@@ -142,7 +217,8 @@ Rectangle {
             background: Rectangle {
                 radius: 8
                 color: item.hovered || item.down || rightMouse.containsMouse ? Theme.hover : "transparent"
-                border.color: item.visualFocus ? Theme.tint : "transparent"
+                border.color: item.visualFocus || panel.dragging === item.modelData.id ||
+                              (panel.editingPins && item.modelData.pinned) ? Theme.tint : "transparent"
             }
             Image {
                 id: art
@@ -176,6 +252,19 @@ Rectangle {
                 color: Theme.tint
                 border.color: Theme.base
             }
+            Rectangle {
+                visible: item.modelData.pinned || panel.editingPins
+                x: 30; y: 28
+                width: 15; height: width; radius: 5
+                color: item.modelData.pinned ? Theme.tint : Theme.panel
+                border.color: Theme.line
+                Icon {
+                    visible: item.modelData.pinned
+                    name: "check"; size: 12; stroke: 2.3
+                    color: Theme.base
+                    anchors.centerIn: parent
+                }
+            }
             MouseArea {
                 id: rightMouse
                 anchors.fill: parent
@@ -185,7 +274,7 @@ Rectangle {
                 onWheel: wheel => trayModel.scroll(item.modelData.id, wheel.angleDelta.y || wheel.angleDelta.x, wheel.angleDelta.y ? "vertical" : "horizontal")
             }
             ToolTip.delay: 450
-            ToolTip.visible: grid.visible && (hovered || rightMouse.containsMouse)
+            ToolTip.visible: grid.visible && !panel.dragging && (hovered || rightMouse.containsMouse)
             ToolTip.text: modelData.title.replace(/&/g, "&amp;").replace(/</g, "&lt;")
         }
     }

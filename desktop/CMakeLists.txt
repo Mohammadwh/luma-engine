@@ -23,16 +23,17 @@ target_include_directories(luma-history PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(luma-history PRIVATE Qt6::Gui PkgConfig::WAYLAND)
 add_library(luma-files STATIC FileModel.cpp FileModel.h ArchiveJob.cpp ArchiveJob.h ArchiveIO.h
             ArchiveCompress.cpp ArchiveExtract.cpp OpenWith.cpp OpenWith.h)
-target_link_libraries(luma-files PUBLIC Qt6::Gui LibArchive::LibArchive PRIVATE PkgConfig::GIO)
-add_executable(luma-desktop main.cpp LumaUpdate.h Diagnostics.h Diagnostics.cpp GameMode.h
+target_link_libraries(luma-files PUBLIC Qt6::DBus Qt6::Gui LibArchive::LibArchive PRIVATE PkgConfig::GIO)
+pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
+add_executable(luma-desktop main.cpp PrivacyMonitor.cpp PrivacyMonitor.h WorkspaceProfiles.cpp WorkspaceProfiles.h LumaUpdate.h Diagnostics.h Diagnostics.cpp GameMode.h
     WallpaperLibrary.cpp WallpaperLibrary.h QuickShellManager.cpp QuickShellManager.h CaptureHistory.cpp CaptureHistory.h StoreBridge.cpp StoreBridge.h Accounts.cpp Accounts.h WidgetData.cpp WidgetData.h WidgetFeeds.cpp WidgetFeeds.h WidgetImages.cpp WidgetImages.h WidgetLayout.h LoginSettings.cpp LoginSettings.h
     BarLayer.h DesktopItems.cpp DesktopItems.h
     DisplayControl.cpp DisplayControl.h SettingsApps.cpp SettingsApps.h SessionPreferences.cpp SessionPreferences.h
     QuickAudio.cpp QuickAudio.h QuickPower.cpp QuickPower.h
     QuickWifi.cpp QuickWifi.h QuickBluetooth.cpp QuickBluetooth.h
     WindowPreviews.cpp WindowPreviews.h Tray.cpp Tray.h TrayMenu.cpp TrayMenu.h Notifications.cpp Notifications.h
-    AccentIcons.cpp AccentIcons.h FileManagerService.cpp FileManagerService.h Fonts.h AppActions.h PickerDirectory.h Appearance.cpp Appearance.h PersonalizationOptions.h Snip.cpp Snip.h Terminal.h Desk.cpp Desk.h Controls.cpp Controls.h AppCatalog.cpp AppCatalog.h)
-target_link_libraries(luma-desktop PRIVATE luma-files luma-history Qt6::DBus Qt6::Gui Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Qml Qt6::Svg Qt6::WaylandClient LayerShellQt::Interface PkgConfig::GIO)
+    AccentIcons.cpp AccentIcons.h FileManagerService.cpp FileManagerService.h Fonts.h AppActions.h PickerDirectory.h Appearance.cpp Appearance.h PersonalizationOptions.h Snip.cpp Snip.h SnipLens.h Terminal.h Desk.cpp Desk.h Controls.cpp Controls.h AppCatalog.cpp AppCatalog.h)
+target_link_libraries(luma-desktop PRIVATE PkgConfig::PIPEWIRE luma-files luma-history Qt6::DBus Qt6::Gui Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Qml Qt6::Svg Qt6::WaylandClient LayerShellQt::Interface PkgConfig::GIO)
 set_target_properties(luma-desktop PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
 add_executable(luma-file-chooser FilePortal.cpp PortalOptions.cpp PortalOptions.h
     AccentIcons.cpp AccentIcons.h Appearance.cpp Appearance.h PersonalizationOptions.h
@@ -81,7 +82,21 @@ if(BUILD_TESTING)
     set_tests_properties(AppCatalogTest PROPERTIES TIMEOUT 15)
     add_executable(FileManagerServiceTest FileManagerServiceTest.cpp FileManagerService.cpp FileManagerService.h)
     target_link_libraries(FileManagerServiceTest PRIVATE luma-files Qt6::DBus)
-    add_executable(SnipTest SnipTest.cpp)
+    add_executable(SnipTest SnipTest.cpp SnipLens.h)
+    add_executable(PrivacyMonitorTest PrivacyMonitorTest.cpp PrivacyMonitor.cpp PrivacyMonitor.h)
+    target_link_libraries(PrivacyMonitorTest PRIVATE Qt6::Test PkgConfig::PIPEWIRE)
+    add_test(NAME PrivacyMonitorTest COMMAND PrivacyMonitorTest graph)
+    find_program(PIPEWIRE_BIN pipewire)
+    find_program(PW_CLI_BIN pw-cli)
+    find_program(PW_LINK_BIN pw-link)
+    if(PIPEWIRE_BIN AND PW_CLI_BIN AND PW_LINK_BIN)
+        add_test(NAME PrivacyCaptureTest COMMAND bash
+            "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/test-privacy.sh" $<TARGET_FILE:PrivacyMonitorTest>)
+        set_tests_properties(PrivacyCaptureTest PROPERTIES TIMEOUT 25)
+    endif()
+    add_executable(WorkspaceProfilesTest WorkspaceProfilesTest.cpp WorkspaceProfiles.cpp WorkspaceProfiles.h)
+    target_link_libraries(WorkspaceProfilesTest PRIVATE Qt6::Test)
+    add_test(NAME WorkspaceProfilesTest COMMAND WorkspaceProfilesTest)
     add_executable(AppearanceTest AppearanceTest.cpp SessionPreferences.cpp SessionPreferences.h Appearance.cpp Appearance.h PersonalizationOptions.h)
     add_executable(ClipboardHistoryTest ClipboardHistoryTest.cpp)
     target_link_libraries(ClipboardHistoryTest PRIVATE luma-history)
@@ -154,7 +169,6 @@ if(BUILD_TESTING)
     add_test(NAME ShellControlsHiDPI COMMAND ShellTest)
     set_tests_properties(ShellControlsHiDPI PROPERTIES ENVIRONMENT "QT_SCALE_FACTOR=2")
 endif()
-pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
 add_library(luma-cast-transport MODULE LumaCast.c)
 set_target_properties(luma-cast-transport PROPERTIES PREFIX "" OUTPUT_NAME "luma-cast" AUTOMOC OFF)
 target_link_libraries(luma-cast-transport PRIVATE PkgConfig::PIPEWIRE)

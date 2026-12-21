@@ -117,6 +117,15 @@ Desk::Desk(bool shell) {
             toggle("preview");
     });
     catalog = std::make_unique<AppCatalog>();
+    profiles = new WorkspaceProfiles(
+        QFileInfo(layoutFile()).dir().filePath("workspace-profiles.json"),
+        [this](const QByteArray &packet) { return sendMessage(packet); },
+        [this](const QString &app) {
+            // Only launch a known local application via the normal shell
+            // catalog. A saved window ID cannot supply arbitrary arguments.
+            const auto key = catalog->taskForWindow(app);
+            return !key.isEmpty() && catalog->available(key) && catalog->launch(key);
+        }, this);
     const QSettings prefs(taskbarSettings(), QSettings::IniFormat);
     pinned = prefs.value("pins", QStringList{"files", "browser", "terminal", "code", "photos", "settings"})
                  .toStringList();
@@ -151,6 +160,14 @@ Desk::Desk(bool shell) {
                     }
                     continue;
                 }
+                if (count == 5 && static_cast<quint8>(msg[0]) == 0xb1) {
+                    const auto token = qFromBigEndian<quint32>(msg + 1);
+                    if (token && !powerPending && panel.isEmpty())
+                        emit fixLayoutRequested(token);
+                    else if (!powerPending)
+                        emit launchNotice("Select text first, or copy it and use Win+V to fix its layout.");
+                    continue;
+                }
                 if (count == 1 && msg[0] == 'y') {
                     emit launchNotice("Could not load keyboard layouts. Check xkeyboard-config.");
                     continue;
@@ -183,6 +200,10 @@ Desk::Desk(bool shell) {
                     }
                     continue;
                 }
+                if (msg[0] == '~') {
+                    profiles->receive(QByteArray(msg, count));
+                    continue;
+                }
                 if (msg[0] == 'T') {
                     readTasks(QByteArray(msg, count));
                     continue;
@@ -209,6 +230,17 @@ Desk::Desk(bool shell) {
                 }
                 if (count == 1) {
                     const auto code = static_cast<quint8>(msg[0]);
+                    if ((code == '[' || code == ']') && qgetenv("LUMA_PRIVATE_PREVIEW") == "1"
+                        && qgetenv("LUMA_NATIVE_SESSION") == "0") {
+                        if (code == '[') {
+                            toggle("workspaces");
+                            profiles->save("Nested test");
+                        } else {
+                            if (panel == "workspaces") toggle("workspaces");
+                            profiles->restore("Nested test");
+                        }
+                        continue;
+                    }
                     if (code >= 0x80 && code <= 0x99) {
                         const int index = code & 15;
                         if (index >= groups.size()) continue;
@@ -330,7 +362,8 @@ void Desk::setInputPreferences(const QVariantMap &saved) {
     const auto bytes = QByteArray("K") + options.value("shortcutKeys").toString().toLatin1()
         + (options.value("edgeSnap", true).toBool() ? '1' : '0')
         + (options.value("focusFollowsMouse").toBool() ? '1' : '0')
-        + options.value("accent", "#733ed0").toString().mid(1,6).toLatin1();
+        + options.value("accent", "#733ed0").toString().mid(1,6).toLatin1()
+        + (options.value("smartLanguage", true).toBool() ? '1' : '0');
     pendingInput = bytes == inputPacket ? QByteArray() : bytes;
     // Effects::parse validates this protocol as one unit. Send a new packet
     // only when a compositor setting changes, and retry on a full socket.
@@ -404,7 +437,7 @@ void Desk::toggle(const QString &which) {
                          which != "tasks" && which != "calendar" && which != "clipboard" &&
                          which != "context" && which != "preview" && which != "tray" &&
                          which != "emoji" && which != "voice" && which != "accessibility" &&
-                         which != "notifications"))
+                         which != "workspaces" && which != "notifications"))
         return;
     choice.clear();
     previewLeave.stop();
@@ -476,6 +509,14 @@ void Desk::copyDateTime() {
         return;
     QGuiApplication::clipboard()->setText(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm"));
     toggle("context");
+}
+
+void Desk::replaceSelection(quint32 token) {
+    if (!catalog || !token || !panel.isEmpty() || powerPending) return;
+    QByteArray request("fix-layout");
+    request.append(QByteArray(4, 0));
+    qToBigEndian(token, request.data() + 10);
+    sendMessage(request);
 }
 
 void Desk::pasteHistory() {

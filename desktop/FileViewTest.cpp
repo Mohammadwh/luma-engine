@@ -368,6 +368,18 @@ class FileViewTest : public QObject {
         click("files-entry-1");
         QTRY_VERIFY(item("files-preview-text") && item("files-preview-text")->isVisible());
         QCOMPARE(item("files-preview-text")->property("text").toString(), QString("Text for preview"));
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(dialog());
+        QTRY_VERIFY(item("files-peek-text") && item("files-peek-text")->isVisible());
+        QCOMPARE(item("files-peek-text")->property("text").toString(), QString("Text for preview"));
+        QTest::keyClick(window, Qt::Key_Left);
+        QTRY_COMPARE(item("files-peek-text")->property("text").toString(), QString("Empty folder"));
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(!dialog());
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(dialog());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog());
         click("files-entry-0");
         QVERIFY(!item("files-preview-text")->isVisible());
         QTest::keyClick(window, Qt::Key_P, Qt::AltModifier);
@@ -417,6 +429,38 @@ class FileViewTest : public QObject {
         QTRY_VERIFY(item("files-name") && item("files-name")->isVisible());
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(QFileInfo::exists(examples + "/New Text Document.txt"));
+    }
+
+    void dropShelf() {
+        QDir folder(QDir::home().filePath("Shelf"));
+        QVERIFY(folder.mkpath("Collection"));
+        QVERIFY(folder.mkpath("Second"));
+        FileModel model;
+        QVERIFY(model.navigate(folder.path()));
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("filesModel", &model);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(LUMA_QML_DIR "/Files.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *files = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(files && QTest::qWaitForWindowExposed(files));
+        QTRY_VERIFY(files->isActive());
+        QVERIFY(model.revealItems({folder.filePath("Collection")}, false));
+        QTest::keyClick(files, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(model.shelf().size(), 1);
+        QQuickWindow *shelf = nullptr;
+        for (auto *w : QGuiApplication::topLevelWindows())
+            if (w->objectName() == "files-drop-shelf")
+                shelf = qobject_cast<QQuickWindow *>(w);
+        QVERIFY(shelf && QTest::qWaitForWindowExposed(shelf));
+        auto *intake = findItem(shelf->contentItem(), "drop-intake");
+        QVERIFY(intake);
+        QMimeData payload;
+        payload.setUrls({QUrl::fromLocalFile(folder.filePath("Second"))});
+        QVERIFY(drop(shelf, &payload, intake->mapToScene(intake->boundingRect().center()).toPoint()));
+        QCOMPARE(model.shelf().size(), 2);
+        QVERIFY(shelf->close());
+        QTRY_VERIFY(model.shelf().isEmpty());
+        QVERIFY(folder.exists("Second") && folder.exists("Collection"));
     }
 
     void previewLimits() {

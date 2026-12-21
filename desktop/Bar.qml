@@ -40,7 +40,7 @@ Item {
     readonly property color accent: Theme.options.barPillColor || Theme.tint
     readonly property var currentApp: Array.from(desk.tasks).find(t => t.active) || null
     readonly property bool reveal: !!Theme.options.barTrayHover
-    readonly property bool trayVisible: !reveal || trayArea.hovered || linger.running || status.dragged !== null || desk.recordingState > 0
+    readonly property bool trayVisible: !reveal || trayArea.hovered || linger.running || status.dragged !== null || desk.recordingState > 0 || sensor.visible
                                         || ["tray","quick","calendar","notifications","context"].includes(desk.popup)
     function along(item, x) {
         return Math.round(item.mapToItem(bar, x, 0).x);
@@ -736,6 +736,29 @@ Item {
         height: parent.height
         spacing: [4, 1, 8][bar.trayStyle]
         Click {
+            id: sensor
+            objectName: "bar-privacy"
+            readonly property var source: typeof lumaPrivacy !== "undefined" ? lumaPrivacy : null
+            readonly property var audio: source?.microphones || []
+            readonly property var video: source?.cameras || []
+            visible: audio.length || video.length
+            statusControl: true
+            width: audio.length && video.length && bar.width >= 520 ? 48 : 28
+            text: [audio.length ? "Microphone · " + audio.join(", ") : "",
+                   video.length ? "Camera · " + video.join(", ") : ""].filter(Boolean).join("   ")
+            onClicked: desk.openSettings("Privacy")
+            contentItem: Item {
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 2
+                    Icon { visible: sensor.audio.length; name: "mic"; rotation: -bar.rotation
+                           size: sensor.width < 30 && sensor.video.length ? 13 : 18; color: "#ffbd65" }
+                    Icon { visible: sensor.video.length; name: "video-camera"; rotation: -bar.rotation
+                           size: sensor.width < 30 && sensor.audio.length ? 13 : 18; color: "#51d9a8" }
+                }
+            }
+        }
+        Click {
             id: recorder
             objectName: "bar-recording"
             readonly property int hours: Math.floor(desk.recordingSeconds / 3600)
@@ -783,6 +806,97 @@ Item {
                         font.pixelSize: Theme.px(13)
                         font.weight: Font.Medium
                         color: recorder.saving ? Theme.muted : "white"
+                    }
+                }
+            }
+        }
+        // Keep live StatusNotifierItems separate from pinned launcher apps.
+        // On a narrow rail overflow items remain available in Background apps.
+        Row {
+            id: pinnedTray
+            readonly property var entries: typeof trayModel !== "undefined" && trayModel ? trayModel.pinnedItems : []
+            readonly property int room: Math.max(0, bar.width - status.width - (edge.visible ? edge.width : 0) -
+                                                  (recorder.visible ? recorder.width : 0) - (sensor.visible ? sensor.width + tray.spacing : 0) -
+                                                  Math.max(256, bar.width * .45) - bar.sideInset * 2)
+            height: tray.height
+            spacing: status.gap
+            visible: slots.count > 0
+            Repeater {
+                id: slots
+                // NewIcon signals should repaint without replacing the delegate
+                // that is currently receiving pointer or keyboard input.
+                model: Math.min(pinnedTray.entries.length, Math.floor(pinnedTray.room / (bar.statusWidth + status.gap)))
+                Click {
+                    id: live
+                    required property int index
+                    readonly property var entry: pinnedTray.entries[index]
+                    property string pressedId: ""
+                    objectName: "bar-tray-pin-" + index
+                    statusControl: true
+                    width: bar.statusWidth
+                    text: entry?.title || ""
+                    tip: (entry?.tooltip || text) + " · Shift+Right-click to unpin"
+                    function invoke(button, modifiers) {
+                        if (!entry) return;
+                        const pt = mapToGlobal(width / 2, height / 2);
+                        if (button === Qt.RightButton && (modifiers & Qt.ShiftModifier)) {
+                            trayModel.setPinned(entry.id, false);
+                        } else if (button === Qt.MiddleButton) {
+                            trayModel.secondaryActivate(entry.id, pt.x, pt.y);
+                        } else if (button === Qt.RightButton || entry.menuOnly) {
+                            // A native context menu can be dispatched immediately
+                            // without ever needing the overlay.
+                            trayMenu.open(entry, pt.x, pt.y);
+                            if ((trayMenu.busy || trayMenu.title) && desk.popup !== "tray")
+                                desk.toggle("tray");
+                        } else {
+                            trayModel.activate(entry.id, pt.x, pt.y);
+                        }
+                    }
+                    onPressed: pressedId = entry?.id || ""
+                    onClicked: if (!pressedId || pressedId === entry?.id) invoke(Qt.LeftButton, 0)
+                    Keys.onMenuPressed: invoke(Qt.RightButton, 0)
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton | Qt.MiddleButton
+                        onPressed: live.pressedId = live.entry?.id || ""
+                        onClicked: event => {
+                            if (live.pressedId === live.entry?.id)
+                                live.invoke(event.button, event.modifiers);
+                        }
+                        onWheel: wheel => {
+                            if (live.entry)
+                                trayModel.scroll(live.entry.id, wheel.angleDelta.y || wheel.angleDelta.x,
+                                                 wheel.angleDelta.y ? "vertical" : "horizontal");
+                        }
+                    }
+                    contentItem: Item {
+                        rotation: -bar.rotation
+                        Image {
+                            id: appIcon
+                            anchors.centerIn: parent
+                            width: bar.statusSize; height: width
+                            sourceSize: Qt.size(56, 56)
+                            fillMode: Image.PreserveAspectFit
+                            source: live.entry?.icon || ""
+                        }
+                        Rectangle {
+                            visible: appIcon.status !== Image.Ready
+                            anchors.fill: appIcon
+                            radius: 5; color: Theme.selection
+                            Caption {
+                                anchors.centerIn: parent
+                                text: live.text.slice(0, 1).toUpperCase()
+                                font.weight: Font.DemiBold
+                                font.pixelSize: 12
+                            }
+                        }
+                        Rectangle {
+                            visible: live.entry?.status === "NeedsAttention"
+                            x: appIcon.x + appIcon.width - 5; y: appIcon.y - 1
+                            width: 8; height: width; radius: 4
+                            color: Theme.tint; border.color: Theme.base
+                        }
                     }
                 }
             }

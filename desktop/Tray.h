@@ -41,6 +41,7 @@ class TrayWatcher final : public QObject, protected QDBusContext {
 class Tray final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList items READ items NOTIFY itemsChanged)
+    Q_PROPERTY(QVariantList pinnedItems READ pinnedItems NOTIFY itemsChanged)
 
   public:
     explicit Tray(QDBusConnection bus = QDBusConnection::sessionBus(), QObject *parent = nullptr);
@@ -49,6 +50,8 @@ class Tray final : public QObject {
     void noteTelegramWindow();
     void prepareLogout(std::function<void()> finish);
     QVariantList items() const;
+    QVariantList pinnedItems() const;
+    Q_INVOKABLE bool setPinned(const QString &id, bool enabled);
     Q_INVOKABLE void activate(const QString &id, int x, int y);
     Q_INVOKABLE void secondaryActivate(const QString &id, int x, int y);
     Q_INVOKABLE void contextMenu(const QString &id, int x, int y);
@@ -73,12 +76,14 @@ class Tray final : public QObject {
         bool busy = false, dirty = false;
         QString id() const { return owner + path; }
         QString published() const { return name + path; }
+        QString pinKey;
     };
     QDBusConnection bus;
     QDBusServiceWatcher names;
     TrayWatcher watcher{this};
     QString host, external, telegramOwner;
     QList<Entry> entries;
+    QStringList pins;
     quint64 serial = 0;
     bool owned = false;
     void bindWatcher();

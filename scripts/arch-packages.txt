@@ -10,6 +10,11 @@ qt6-svg
 qt6-wayland
 qt6-imageformats
 qt6-multimedia-ffmpeg
+poppler
+tesseract
+tesseract-data-eng
+tesseract-data-fas
+psmisc
 layer-shell-qt
 adwaita-cursors
 breeze-cursors

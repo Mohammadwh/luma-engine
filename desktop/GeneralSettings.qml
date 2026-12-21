@@ -15,11 +15,13 @@ Column {
     readonly property bool system: section === "System"
     readonly property bool account: section === "Accounts"
     readonly property bool privacy: section === "Privacy"
+    readonly property var sensors: typeof lumaPrivacy !== "undefined" ? lumaPrivacy : null
     readonly property bool alerts: section === "Notifications"
     readonly property bool narrow: width < 390
     readonly property var fields: (Theme.store?.categories || []).reduce((rows,c) => rows.concat(Array.from(c.rows)), [])
     property var device: ({})
     function refreshPage() {
+        if (privacy && sensors) sensors.start();
         if (section === "Accounts") accounts?.refresh();
 
         if (prefs) {
@@ -400,6 +402,30 @@ Column {
     Column {
         visible: page.privacy
         width: page.width; spacing: 6
+        Title { text: "Microphone and camera" }
+        Card {
+            width: page.width
+            Repeater {
+                model: [
+                    {name: "Microphone", icon: "mic", users: page.sensors?.microphones || []},
+                    {name: "Camera", icon: "video-camera", users: page.sensors?.cameras || []}
+                ]
+                RowLayout {
+                    required property var modelData
+                    width: parent.width
+                    spacing: 11
+                    Icon { name: modelData.icon; size: 19; color: modelData.users.length ? "#51d9a8" : Theme.muted }
+                    Detail {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        color: modelData.users.length ? Theme.text : Theme.muted
+                        text: modelData.name + "  ·  " + (modelData.users.length ? modelData.users.join(", ") :
+                              page.sensors?.connected ? "No active capture detected" : "PipeWire unavailable")
+                    }
+                }
+            }
+        }
+        Detail { text: "Shows active PipeWire capture streams and direct camera access visible to your account. No audio, video or usage history is saved." }
         Title { text: "Clipboard" }
         Setting {
             objectName: "session-clipboard"

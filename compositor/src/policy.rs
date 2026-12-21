@@ -1,5 +1,8 @@
 //! The active desk lives in Space. Keep inactive and minimized clients alive without
 //! exposing them to rendering, hit testing or keyboard focus.
+#[path = "workspace_profiles.rs"]
+mod workspace_profiles;
+
 use smithay::{
     desktop::{layer_map_for_output, space::SpaceElement, Space, WindowSurface},
     output::Output,
@@ -273,12 +276,12 @@ impl<B: Backend> AnvilState<B> {
     }
 
     pub(crate) fn focus_top(&mut self) {
-        let top = self
-            .space
-            .elements()
-            .filter(|w| w.is_task())
-            .last()
-            .cloned();
+        let top = self.space.elements().filter(|w| w.is_task()).last().cloned();
+        let top = if top.as_ref().is_some_and(WindowElement::is_drop_shelf) {
+            self.last_focused_visible()
+        } else {
+            top
+        };
         self.focus_window(top);
     }
 
@@ -380,7 +383,7 @@ impl<B: Backend> AnvilState<B> {
             h.desk == desk
                 && h.minimized
                 && h.window.is_task()
-                && (app.is_none() || app_id(&h.window).as_deref() == app)
+                && (app.is_none() || (!h.window.is_drop_shelf() && app_id(&h.window).as_deref() == app))
         }) else {
             return false;
         };
@@ -398,7 +401,7 @@ impl<B: Backend> AnvilState<B> {
         let window = self
             .space
             .elements()
-            .filter(|w| w.is_task() && app_id(w).as_deref() == Some(app))
+            .filter(|w| w.is_task() && !w.is_drop_shelf() && app_id(w).as_deref() == Some(app))
             .last()
             .cloned();
         if window.is_some() {

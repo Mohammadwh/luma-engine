@@ -148,8 +148,12 @@ def test():
                 print("Input layout · EN → FA → EN")
                 send("files")
                 expect(1, 1)
+                wait_for(lambda: tasks()["luma-files"][1] & 2, "Files focus")
+                assert send("layout")[-1] == "\x01"
+                time.sleep(0.15)
                 send("settings")
                 expect(1, 2)
+                wait_for(lambda: send("status")[-1] == "\x00", "Settings English layout")
                 # Use the mirrored 35/65 layout. Merely offering another
                 # window must not move it or transfer keyboard focus.
                 send("test-snap-assist")
@@ -161,6 +165,39 @@ def test():
                 wait_for(lambda: frames() == [(0, 585), (585, 1087)], "both snapped windows")
                 assert tasks()["luma-files"][1] & 2
                 print("Snap Assist · Settings and Files share the work area 35/65")
+                wait_for(lambda: send("status")[-1] == "\x01", "Files Persian layout")
+                assert send("layout")[-1] == "\x00"
+                print("Smart Language · separate layouts remembered for Files and Settings")
+                if shutil.which("wl-copy") and shutil.which("wl-paste"):
+                    # This test runs only against the private nested compositor.
+                    clip_env = dict(os.environ, WAYLAND_DISPLAY=display)
+                    def read_text(*args):
+                        return subprocess.run(["wl-paste", "-n", *args], env=clip_env,
+                                              capture_output=True, timeout=3).stdout
+                    with client("wl-copy", "--foreground", "--primary", "--type",
+                                "text/plain", "sghl", display=display):
+                        wait_for(lambda: read_text("--primary") == b"sghl", "test selection")
+                        wait_for(lambda: tasks()["luma-files"][1] & 2, "Files selection target")
+                        send("test-layout-fix")
+                        wait_for(lambda: read_text() == "سلام".encode(), "fixed Persian text")
+                        print("Keyboard correction · PRIMARY selection sghl → سلام")
+                # The private shell saves a real profile. Park its clients on
+                # an inactive desktop, then restore both in a single action.
+                profiles = Path(os.environ["XDG_CONFIG_HOME"]) / "luma/workspace-profiles.json"
+                send("test-profile-save")
+                wait_for(profiles.exists, "Workspace profile saved")
+                saved = json.loads(profiles.read_text())["profiles"][0]
+                assert saved["name"] == "Nested test" and saved["desk"] == 1
+                assert sorted(w["app"] for w in saved["windows"]) == ["luma-files", "luma-settings"]
+                assert all(set(w) == {"app", "placement"} for w in saved["windows"])
+                assert stat.S_IMODE(profiles.stat().st_mode) == 0o600
+                time.sleep(0.15)
+                send("d2")
+                expect(2, 0)
+                send("test-profile-restore")
+                expect(1, 2)
+                wait_for(lambda: frames() == [(0, 585), (585, 1087)], "saved workspace positions")
+                print("Workspace profiles · two windows, desktop, size and position restored")
                 send("settings")
                 before = tasks()
                 assert before["luma-settings"][1] & 2

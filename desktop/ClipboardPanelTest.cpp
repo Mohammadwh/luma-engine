@@ -50,6 +50,7 @@ class ClipboardPanelTest : public QObject {
                 property bool available: true
                 property bool paused: false
                 property int chosen: -1
+                property int correctedId: -1
                 property int pinnedId: -1
                 property int removedId: -1
                 property var entries: [
@@ -58,6 +59,7 @@ class ClipboardPanelTest : public QObject {
                     {id:2,kind:"text",title:"یادداشت",pinned:false}
                 ]
                 function activate(item) { chosen = item; return true }
+                function activateCorrected(item) { correctedId = item; return true }
                 function togglePin(item) { pinnedId = item }
                 function remove(item) { removedId = item }
                 function clear() { entries = entries.filter(row => row.pinned) }
@@ -94,6 +96,11 @@ class ClipboardPanelTest : public QObject {
         QTest::keyClick(&view, Qt::Key_Return);
         QCOMPARE(history->property("chosen").toInt(), 7);
 
+        QVERIFY(click(view, "row-7", Qt::RightButton));
+        QTRY_VERIFY(root->property("contextOpen").toBool());
+        QVERIFY(click(view, "menu-fix"));
+        QTRY_COMPARE(history->property("correctedId").toInt(), 7);
+        QTRY_VERIFY(!root->property("contextOpen").toBool());
         QVERIFY(click(view, "row-7", Qt::RightButton));
         QTRY_VERIFY(root->property("contextOpen").toBool());
         QVERIFY(click(view, "menu-pin"));

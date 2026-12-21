@@ -8,6 +8,11 @@
 #include <QCollator>
 #include <QDateTime>
 #include <QDrag>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingReply>
+#include <QDBusPendingCallWatcher>
+#include <QDirIterator>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -1103,11 +1108,15 @@ bool FileModel::trashSelection(const QVariantList &selection) {
 
 void FileModel::startDrag(const QVariantList &selection, QObject *sourceWindow,
                           const QColor &panel, const QColor &tint) {
-    if (dragging() || busy() || !qobject_cast<QWindow *>(sourceWindow))
+    dragFiles(selectionUrls(selection), sourceWindow, panel, tint, false);
+}
+
+void FileModel::dragFiles(const QList<QUrl> &urls, QObject *sourceWindow,
+                          const QColor &panel, const QColor &tint, bool copyOnly) {
+    if (dragging() || busy() || urls.isEmpty() || !qobject_cast<QWindow *>(sourceWindow))
         return;
-    dragUrls = selectionUrls(selection);
-    if (dragUrls.isEmpty())
-        return;
+    dragUrls = urls;
+    shelfDrag = copyOnly;
     auto *drag = new QDrag(sourceWindow);
     auto *mime = new QMimeData;
     setFileUrls(mime, dragUrls);
@@ -1135,9 +1144,10 @@ void FileModel::startDrag(const QVariantList &selection, QObject *sourceWindow,
     drag->setHotSpot(QPoint(-10, -12));
     emit draggingChanged();
     QPointer<FileModel> guard(this);
-    drag->exec(Qt::CopyAction | Qt::MoveAction, Qt::CopyAction);
+    drag->exec(copyOnly ? Qt::DropActions(Qt::CopyAction) : Qt::CopyAction | Qt::MoveAction, Qt::CopyAction);
     if (guard) {
         dragUrls.clear();
+        shelfDrag = false;
         emit draggingChanged();
     }
 }
@@ -1183,7 +1193,7 @@ bool FileModel::dropUrls(const QList<QUrl> &urls, const QString &destination, bo
     }
     // An external source is not proof of permission to remove anything. The
     // receiving file manager performs the entire operation for local drags.
-    const bool internalMove = move && urls == dragUrls;
+    const bool internalMove = move && !shelfDrag && urls == dragUrls;
     return runOperation([=] { return transfer(urls, destination, internalMove); },
                         internalMove ? "Moved successfully." : "Copied successfully.");
 }
@@ -1320,4 +1330,182 @@ void FileModel::announce(const QString &message) {
     emit messageChanged();
     if (!status.isEmpty())
         toast.start();
+}
+
+namespace {
+const auto dropService = QStringLiteral("org.luma.Drop1");
+const auto dropPath = QStringLiteral("/org/luma/Drop1");
+
+// Peek never launches file associations. Long-running work stays off the GUI thread.
+QVariantMap peekSample(const QFileInfo &file, bool textEnabled, bool hidden) {
+    if (file.isSymLink() || !file.isReadable()) return {};
+    if (file.isDir()) {
+        QStringList names;
+        auto flags = QDir::AllEntries | QDir::NoDotAndDotDot;
+        if (hidden) flags |= QDir::Hidden;
+        QDirIterator iterator(file.absoluteFilePath(), flags);
+        while (names.size() < 100 && iterator.hasNext()) {
+            iterator.next();
+            names.append(iterator.fileName());
+        }
+        return {{"text", names.isEmpty() ? QStringLiteral("Empty folder") : names.join('\n')},
+                {"truncated", iterator.hasNext()}};
+    }
+    if (!file.isFile()) return {};
+    const auto ext = file.suffix().toLower();
+    const bool pdf = ext == "pdf";
+    const bool video = QStringList{"mp4","webm","mkv","mov","avi","m4v"}.contains(ext);
+    if (!pdf && !video) return textEnabled ? readSample(file.absoluteFilePath()) : QVariantMap{};
+    // Open once, then pass the verified descriptor rather than reopening a
+    // path that could have been replaced with a symlink or blocking FIFO.
+    const int fd = ::open(QFile::encodeName(file.absoluteFilePath()).constData(),
+                          O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
+    if (fd < 0) return {};
+    const auto closeFile = qScopeGuard([fd] { ::close(fd); });
+    struct stat st {};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || (pdf && st.st_size > 128 * 1024 * 1024))
+        return {};
+    QProcess render;
+    render.setStandardInputFile(QString("/proc/self/fd/%1").arg(fd));
+    render.setStandardErrorFile(QProcess::nullDevice());
+    if (pdf) {
+        render.start("pdftoppm", {"-f","1","-l","1","-singlefile","-scale-to","1440","-png","-"});
+    } else {
+        render.start("ffmpeg", {"-v","error","-protocol_whitelist","fd,pipe","-i","fd:",
+            "-frames:v","1","-vf","scale=1280:900:force_original_aspect_ratio=decrease",
+            "-threads","1","-f","image2pipe","-vcodec","png","pipe:1"});
+    }
+    if (!render.waitForFinished(5500)) {
+        render.kill();
+        render.waitForFinished(500);
+        return {};
+    }
+    const auto image = render.readAllStandardOutput();
+    if (render.exitCode() || image.size() > 12 * 1024 * 1024 || !image.startsWith("\x89PNG")) return {};
+    return {{"source", QStringLiteral("data:image/png;base64,") + QString::fromLatin1(image.toBase64())},
+            {"note", pdf ? "Page 1" : "First frame"}};
+}
+} // namespace
+
+int FileModel::peek(int index, bool textEnabled) {
+    const int token = ++peekSerial;
+    if (index < 0 || index >= count()) return 0;
+    auto *watch = new QFutureWatcher<QVariantMap>(this);
+    connect(watch, &QFutureWatcher<QVariantMap>::finished, this, [this,watch,token] {
+        watch->deleteLater();
+        if (token == peekSerial) emit peekReady(token, watch->result());
+    });
+    QPromise<QVariantMap> result;
+    result.start();
+    watch->setFuture(result.future());
+    QThreadPool::globalInstance()->start([result = std::move(result), item = visible.at(index), textEnabled,
+                                         hidden = hidden]() mutable {
+        result.addResult(peekSample(item, textEnabled, hidden));
+        result.finish();
+    });
+    return token;
+}
+
+FileModel::~FileModel() { closeDrop(); }
+
+QVariantList FileModel::shelf() const {
+    QVariantList rows;
+    for (const auto &url : collected) {
+        const QFileInfo info(url.toLocalFile());
+        rows.append(QVariantMap{{"name", info.fileName()}, {"parent", info.absolutePath()}, {"folder", info.isDir()}});
+    }
+    return rows;
+}
+
+bool FileModel::addToDrop(const QList<QUrl> &urls) {
+    if (urls.isEmpty() || urls.size() > 256) {
+        announce("Choose up to 256 local items.");
+        return false;
+    }
+    auto next = collected;
+    for (const auto &url : urls) {
+        if (!localFile(url)) {
+            announce("Drop local files and folders only.");
+            return false;
+        }
+        const auto path = QDir::cleanPath(url.toLocalFile());
+        const QFileInfo item(path);
+        if (path == "/" || (!item.isSymLink() && !item.isFile() && !item.isDir())) {
+            announce("A source item is missing or cannot be collected.");
+            return false;
+        }
+        const auto normalized = QUrl::fromLocalFile(path);
+        if (!next.contains(normalized)) next.append(normalized);
+    }
+    if (next.size() > 256) {
+        announce("Luma Drop holds up to 256 items.");
+        return false;
+    }
+    if (collected != next) {
+        collected = next;
+        emit shelfChanged();
+    }
+    return true;
+}
+
+void FileModel::removeFromDrop(int position) {
+    if (position == -1) collected.clear();
+    else if (position >= 0 && position < collected.size()) collected.removeAt(position);
+    else return;
+    emit shelfChanged();
+}
+
+void FileModel::closeDrop() {
+    if (ownsDrop) {
+        auto bus = QDBusConnection::sessionBus();
+        bus.unregisterService(dropService);
+        bus.unregisterObject(dropPath);
+        ownsDrop = false;
+    }
+    if (!collected.isEmpty()) removeFromDrop(-1);
+}
+
+void FileModel::dragDropItems(QObject *window, const QColor &panel, const QColor &tint) {
+    dragFiles(collected, window, panel, tint, true);
+}
+void FileModel::copyDrop(const QUrl &folder) { transferTo(collected, folder, false); }
+
+bool FileModel::Collect(const QStringList &uris) {
+    if (uris.size() > 256) return false;
+    QList<QUrl> urls;
+    for (const auto &uri : uris)
+        urls.append(QUrl::fromEncoded(uri.toLatin1(), QUrl::StrictMode));
+    if (!urls.isEmpty() && !addToDrop(urls)) return false;
+    emit presentDrop();
+    return true;
+}
+
+// Each Files window is a separate process. Only the owner keeps the references
+// in memory. Other windows can add items but cannot query or delete the list.
+void FileModel::showDrop(const QList<QUrl> &urls) {
+    if (urls.size() > 256 || !std::all_of(urls.cbegin(), urls.cend(), localFile)) {
+        announce("Choose up to 256 local items.");
+        return;
+    }
+    auto bus = QDBusConnection::sessionBus();
+    if (!ownsDrop && bus.isConnected() && qEnvironmentVariable("LUMA_PRIVATE_PREVIEW") != "1") {
+        if (bus.registerObject(dropPath, this, QDBusConnection::ExportScriptableSlots)) {
+            ownsDrop = bus.registerService(dropService);
+            if (!ownsDrop) bus.unregisterObject(dropPath);
+        }
+        if (!ownsDrop) {
+            auto message = QDBusMessage::createMethodCall(dropService, dropPath, dropService, "Collect");
+            QStringList uris;
+            for (const auto &url : urls) uris.append(QString::fromLatin1(url.toEncoded()));
+            message << uris;
+            auto *call = new QDBusPendingCallWatcher(bus.asyncCall(message, 3000), this);
+            connect(call, &QDBusPendingCallWatcher::finished, this, [this,call] {
+                const QDBusPendingReply<bool> reply = *call;
+                call->deleteLater();
+                if (reply.isError() || !reply.value()) announce("Could not add items to Luma Drop.");
+            });
+            return;
+        }
+    }
+    if (urls.isEmpty() || addToDrop(urls)) emit presentDrop();
 }

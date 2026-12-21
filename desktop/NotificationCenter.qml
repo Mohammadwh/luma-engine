@@ -12,6 +12,9 @@ Rectangle {
     border.color: Theme.rim
     clip: true
     readonly property bool contextOpen: false
+    readonly property int laterCount: notifications.snoozed.length
+    property bool showingLater: false
+    onLaterCountChanged: if (!laterCount) showingLater = false
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.AllButtons
@@ -64,8 +67,27 @@ Rectangle {
             Action {
                 objectName: "notifications-clear"
                 text: "Clear all"
+                visible: !center.showingLater
                 enabled: history.count > 0
-                onClicked: notifications.clear()
+                onClicked: notifications.clear(false)
+            }
+        }
+        RowLayout {
+            visible: center.laterCount > 0
+            Layout.fillWidth: true
+            Action {
+                objectName: "notifications-inbox"
+                Layout.fillWidth: true
+                checked: !center.showingLater
+                text: "Inbox"
+                onClicked: center.showingLater = false
+            }
+            Action {
+                objectName: "notifications-snoozed"
+                Layout.fillWidth: true
+                checked: center.showingLater
+                text: "Snoozed · " + center.laterCount
+                onClicked: center.showingLater = true
             }
         }
         Rectangle {
@@ -81,7 +103,7 @@ Rectangle {
                 SmoothWheel { view: history }
                 clip: true
                 anchors.fill: parent
-                model: notifications.entries
+                model: center.showingLater ? notifications.snoozed : notifications.entries
                 focus: count > 0
                 spacing: 9
                 boundsBehavior: Flickable.StopAtBounds

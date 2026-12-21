@@ -1,4 +1,5 @@
 #include "LumaUpdate.h"
+#include "PrivacyMonitor.h"
 #include "Diagnostics.h"
 #include "Fonts.h"
 #include <QFont>
@@ -201,6 +202,11 @@ int main(int argc, char **argv) {
     context->setContextProperty("lumaFonts", &fonts);
     context->setContextProperty("appActions", &actions);
     context->setContextProperty("lumaAppearance", &appearance);
+    if (shell || mode == "--settings") {
+        auto *privacy = new PrivacyMonitor(&engine);
+        context->setContextProperty("lumaPrivacy", privacy);
+        if (native) privacy->start();
+    }
     auto *icons = new AccentIcons(QDir(assets.filePath("icons")));
     engine.addImageProvider("lumaaccent", icons);
     context->setContextProperty("lumaIconSources", icons->sources());
@@ -318,6 +324,9 @@ int main(int argc, char **argv) {
     updateHistory();
     context->setContextProperty("historyModel", history.get());
     QObject::connect(history.get(), &ClipboardHistory::activated, &desk, &Desk::pasteHistory);
+    QObject::connect(&desk, &Desk::fixLayoutRequested, history.get(), &ClipboardHistory::fixSelection);
+    QObject::connect(history.get(), &ClipboardHistory::selectionFixed, &desk, &Desk::replaceSelection);
+    QObject::connect(history.get(), &ClipboardHistory::fixFailed, &desk, &Desk::launchNotice);
     using Layer = LayerShellQt::Window;
     auto surface = [&](const QString &name, QScreen *screen) {
         auto window = std::make_unique<QQuickView>(&engine, nullptr);

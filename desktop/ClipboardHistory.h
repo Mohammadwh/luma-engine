@@ -19,6 +19,8 @@ class ClipboardHistory final : public QObject {
     bool available() const { return connected; }
     Q_INVOKABLE void setPaused(bool value);
     Q_INVOKABLE bool activate(int id);
+    Q_INVOKABLE bool activateCorrected(int id);
+    void fixSelection(quint32 token);
     Q_INVOKABLE void togglePin(int id);
     Q_INVOKABLE void remove(int id);
     Q_INVOKABLE void clear();
@@ -27,6 +29,8 @@ class ClipboardHistory final : public QObject {
   signals:
     void changed();
     void activated();
+    void selectionFixed(quint32 token);
+    void fixFailed(const QString &message);
 
   private:
     friend class ClipboardHistoryTest;
@@ -42,6 +46,8 @@ class ClipboardHistory final : public QObject {
     class Monitor;
     static QByteArray chooseFormat(const QList<QByteArray> &formats);
     static Entry decode(const QByteArray &mime, QByteArray data);
+    static Entry corrected(const Entry &source);
+    bool publish(const Entry &entry);
     void remember(Entry entry, quint64 generation);
     void cancelPending();
     qsizetype indexOf(int id) const;

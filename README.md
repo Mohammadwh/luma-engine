@@ -48,6 +48,21 @@ Open **Settings → Personalization → Desktop widgets**. The ii, iRiS, Python 
 - **Terminal** offers twelve text logos rendered by Fastfetch with full and compact variants. Custom images remain supported.
 - **Personalization → Motion & pointer** includes Lift and Focus. In **Windows & motion**, opt into application-specific controls for GTK and Firefox or request native frames for Code editors. Changes to those app profiles carry across sessions and desktops.
 
+### Files, screen text and workspaces
+
+- **Luma Peek** opens the selected item in Files with **Space**. Use the arrow keys to browse and **Esc** to close. Peek supports local images, text, folder listings, the first PDF page and a video frame. **Ctrl+Space** toggles selection.
+- **Luma Drop** opens from Files with **Ctrl+Shift+D** or **Drop**. Add up to 256 local items across folders. Drag the group to an app or choose **Copy all to…**. Closing the shelf clears its list and leaves the originals in place.
+- **Luma Lens** starts from **Win+Shift+S**, then **T**. Select a region or use **Ctrl+A**. Edit the result and press **Ctrl+Enter** to copy. Tesseract reads Persian and English offline with the `fas` and `eng` models. Lens keeps the image in memory.
+- Right-click the desktop or taskbar and open **Workspace profiles** to save a named arrangement. Restore moves matching windows and can reopen known apps. Profiles contain app IDs, desktops, display names and geometry. Reopen documents and browser tabs in the apps themselves. Fullscreen windows stay in place.
+
+### Input, privacy and notifications
+
+- **Settings → Languages → Smart Language** remembers a layout per app until sign-out. Changing the configured layouts clears that memory.
+- Select text mistyped on the Persian or US keyboard and press **Win+Ctrl+K**. The result replaces the clipboard. Automatic paste needs an app that supports primary selection and stays focused. For manual correction, copy the text and right-click it in **Win+V → Fix layout and paste**. Text containing both scripts is skipped.
+- The **privacy indicator** lists microphone and camera users detected through PipeWire and visible processes with open V4L2 devices. Click it to open **Settings → Privacy**. The indicator does not record audio or video. Direct device access may be invisible to the current user.
+- Open **Background apps → Pin**, select tray icons and choose **Done**, or drag an icon onto the taskbar. **Shift+right-click** removes a pin. Pins return when their apps start again.
+- Use the clock on a notification to **Snooze** for 5 or 15 minutes, 1 hour or 4 hours. **Snoozed → Show now** brings it back early. Pending reminders are cleared at sign-out.
+
 ## 0.11.0 essentials
 
 - **Settings → System → Luma Update** shows the version, source revision and live service restart counts. Daily checks are opt-in. Confirm an update to fetch the current stable GitHub binary, check its SHA-256 against release metadata and install it with Polkit authorization. When upgrading from a supported prior version, use Roll back to select the preceding desktop at next sign-in. Packages and personal files are retained. The session choice changes after sign-out.

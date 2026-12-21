@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <utility>
 #include <wayland-client.h>
 
 namespace {
@@ -122,6 +123,37 @@ ClipboardHistory::Entry ClipboardHistory::decode(const QByteArray &mime, QByteAr
     return entry;
 }
 
+ClipboardHistory::Entry ClipboardHistory::corrected(const Entry &source) {
+    if (source.kind != "text" || source.data.size() > 65536)
+        return {};
+    // Physical US and Iranian (ISIRI 9147) keys. Uppercase letters represent
+    // Shift, including H for آ, C for ژ and B for a zero-width non-joiner.
+    static const QString us = QStringLiteral("qwertyuiop[]asdfghjkl;'zxcvbnm,1234567890"
+                                              "QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?@#$%^&()_");
+    static const QString ir = QStringLiteral("ضصثقفغعهخحجچشسیبلاتنمکگظطزرذدپو۱۲۳۴۵۶۷۸۹۰"
+                                              "ًٌٍَُِّْ][}{ؤئيإأآة»«:؛كٓژٰ\u200cٔء><؟٬٫﷼٪×،)(ـ");
+    Q_ASSERT(us.size() == ir.size());
+    QString text = QString::fromUtf8(source.data);
+    bool latin = false, persian = false;
+    for (const QChar ch : std::as_const(text)) {
+        if (ch.isLetter() && ch.script() == QChar::Script_Latin) latin = true;
+        if (ch.isLetter() && ch.script() == QChar::Script_Arabic) persian = true;
+    }
+    // Mixed-language strings have no single unambiguous direction.
+    if (latin == persian) return {};
+    const auto &from = latin ? us : ir;
+    const auto &to = latin ? ir : us;
+    for (auto &ch : text) {
+        const auto index = from.indexOf(ch);
+        if (index >= 0) ch = to.at(index);
+    }
+    if (text.toUtf8() == source.data) return {};
+    auto result = decode(utf, text.toUtf8());
+    // This temporary selection must not reorder or change the original pin.
+    result.id = -1;
+    return result;
+}
+
 QList<QByteArray> ClipboardHistory::Entry::formats() const {
     if (kind == "files")
         return {files, uris, gnome, "application/x-kde-cutselection", utf, plain};
@@ -162,6 +194,11 @@ class ClipboardHistory::Monitor final : public QObject {
     wl_seat *seat = nullptr;
     Manager *manager = nullptr;
     Device *device = nullptr;
+    // A separate v2 device exists for one explicit correction only. The
+    // history monitor stays at v1 and never records highlighted text.
+    uint32_t primaryName = 0;
+    Device *oneShot = nullptr;
+    quint32 fixing = 0, publishingFix = 0;
     QSocketNotifier *reader = nullptr, *writer = nullptr;
     QHash<Offer *, QList<QByteArray>> formats;
     QHash<Source *, Entry> sources;
@@ -183,6 +220,20 @@ class ClipboardHistory::Monitor final : public QObject {
         }
     };
     QList<Transfer *> reads;
+    Transfer *fixReader = nullptr;
+    void closeFix() {
+        if (fixReader) endRead(fixReader);
+        if (oneShot) zwlr_data_control_device_v1_destroy(oneShot);
+        oneShot = nullptr;
+        fixing = 0;
+    }
+    void failFix() {
+        closeFix();
+        QMetaObject::invokeMethod(owner, [history = owner] {
+            history->activating = false;
+            emit history->fixFailed("Select English or Persian text, or copy it and use Win+V.");
+        });
+    }
     int writes = 0;
 
     void setAvailable(bool ready) {
@@ -211,7 +262,9 @@ class ClipboardHistory::Monitor final : public QObject {
             writer->setEnabled(result < 0);
     }
 
-    void added(wl_registry *registry, uint32_t name, const char *interface) {
+    void added(wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
+        if (version >= 2 && !strcmp(interface, zwlr_data_control_manager_v1_interface.name))
+            primaryName = name;
         // Bind v1 deliberately. PRIMARY selection (text merely highlighted) is v2 only.
         if (!manager && !strcmp(interface, zwlr_data_control_manager_v1_interface.name))
             manager = static_cast<Manager *>(
@@ -241,6 +294,7 @@ class ClipboardHistory::Monitor final : public QObject {
         zwlr_data_control_offer_v1_add_listener(offer, &listener, this);
     }
     void selected(Offer *offer) {
+        if (fixing) failFix(); // A concurrent Copy always wins.
         if (!offer)
             return;
         const auto mime = chooseFormat(formats.take(offer));
@@ -249,11 +303,12 @@ class ClipboardHistory::Monitor final : public QObject {
         zwlr_data_control_offer_v1_destroy(offer);
     }
     void endRead(Transfer *pipe) {
+        if (fixReader == pipe) fixReader = nullptr;
         reads.removeOne(pipe);
         pipe->notifier.setEnabled(false);
         pipe->deleteLater();
     }
-    void receive(Offer *offer, const QByteArray &mime) {
+    void receive(Offer *offer, const QByteArray &mime, quint32 token = 0) {
         int fds[2];
         if (::pipe2(fds, O_CLOEXEC) != 0)
             return;
@@ -263,22 +318,35 @@ class ClipboardHistory::Monitor final : public QObject {
             ::close(fds[1]);
             return;
         }
-        if (reads.size() >= 2)
+        if (!token && reads.size() >= 2)
             endRead(reads.first());
         auto *pipe = new Transfer(fds[0], QSocketNotifier::Read, this);
-        reads << pipe;
+        if (token) fixReader = pipe;
+        else reads << pipe;
         const auto order = ++sequence;
         zwlr_data_control_offer_v1_receive(offer, mime.constData(), fds[1]);
         ::close(fds[1]);
         QTimer::singleShot(6000, pipe, [this, pipe] { endRead(pipe); });
-        connect(&pipe->notifier, &QSocketNotifier::activated, pipe, [this, pipe, mime, order] {
+        connect(&pipe->notifier, &QSocketNotifier::activated, pipe, [this, pipe, mime, order, token] {
             char chunk[32768];
             for (int i = 0; i < 8; ++i) {
                 const ssize_t n = ::read(pipe->fd, chunk, sizeof(chunk));
                 if (n < 0 && (errno == EINTR || errno == EAGAIN))
                     return;
-                if (n <= 0 || pipe->data.size() + n > limit(mime.toLower())) {
+                if (n <= 0 || pipe->data.size() + n > (token ? 65536 : limit(mime.toLower()))) {
                     endRead(pipe);
+                    if (token) {
+                        if (token != fixing) return;
+                        const auto entry = n == 0 ? corrected(decode(mime, std::move(pipe->data))) : Entry{};
+                        if (entry.data.isEmpty()) {
+                            failFix();
+                            return;
+                        }
+                        closeFix();
+                        publishingFix = token;
+                        publish(entry);
+                        return;
+                    }
                     if (n != 0)
                         return;
                     auto entry = decode(mime, std::move(pipe->data));
@@ -321,8 +389,15 @@ class ClipboardHistory::Monitor final : public QObject {
         });
     }
     void confirm(int id, quint64 order = 0) {
-        QMetaObject::invokeMethod(owner, [history = owner, id, order] {
+        const auto token = publishingFix;
+        publishingFix = 0;
+        QMetaObject::invokeMethod(owner, [history = owner, id, order, token] {
             history->activating = false;
+            if (token) {
+                if (id && history->connected) emit history->selectionFixed(token);
+                else emit history->fixFailed("The selection changed. Select the text and try again.");
+                return;
+            }
             if (id == 0 || !history->connected)
                 return;
             const auto index = history->indexOf(id);
@@ -342,6 +417,7 @@ class ClipboardHistory::Monitor final : public QObject {
     ~Monitor() override {
         if (!display)
             return;
+        closeFix();
         for (auto *offer : formats.keys())
             zwlr_data_control_offer_v1_destroy(offer);
         for (auto *source : sources.keys())
@@ -380,15 +456,53 @@ class ClipboardHistory::Monitor final : public QObject {
         });
         connect(writer, &QSocketNotifier::activated, this, &Monitor::flush);
         static const wl_registry_listener listener{
-            [](void *arg, wl_registry *registry, uint32_t name, const char *interface, uint32_t) {
-                static_cast<Monitor *>(arg)->added(registry, name, interface);
+            [](void *arg, wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
+                static_cast<Monitor *>(arg)->added(registry, name, interface, version);
             },
             [](void *, wl_registry *, uint32_t) {}};
         registry = wl_display_get_registry(display);
         wl_registry_add_listener(registry, &listener, this);
         flush();
     }
+    void requestSelection(quint32 token) {
+        if (!primaryName || !device || stopped || confirmation || !token) {
+            failFix();
+            return;
+        }
+        fixing = token;
+        static const zwlr_data_control_device_v1_listener listener{
+            [](void *arg, Device *, Offer *offer) { static_cast<Monitor *>(arg)->offered(offer); },
+            [](void *arg, Device *, Offer *offer) {
+                // Ignore CLIPBOARD. There is no fallback to an old copy.
+                if (!offer) return;
+                static_cast<Monitor *>(arg)->formats.remove(offer);
+                zwlr_data_control_offer_v1_destroy(offer);
+            },
+            [](void *arg, Device *) { static_cast<Monitor *>(arg)->failFix(); },
+            [](void *arg, Device *, Offer *offer) {
+                auto *self = static_cast<Monitor *>(arg);
+                const auto mime = chooseFormat(self->formats.take(offer));
+                const auto type = mime.toLower().replace(" ", "");
+                if (!offer || self->fixReader || (type != utf && type != plain && type != "utf8_string")) {
+                    if (offer) zwlr_data_control_offer_v1_destroy(offer);
+                    self->failFix();
+                    return;
+                }
+                self->receive(offer, mime, self->fixing);
+                zwlr_data_control_offer_v1_destroy(offer);
+            }};
+        auto *primary = static_cast<Manager *>(wl_registry_bind(
+            registry, primaryName, &zwlr_data_control_manager_v1_interface, 2));
+        oneShot = zwlr_data_control_manager_v1_get_data_device(primary, seat);
+        zwlr_data_control_device_v1_add_listener(oneShot, &listener, this);
+        zwlr_data_control_manager_v1_destroy(primary);
+        QTimer::singleShot(750, this, [this, token] {
+            if (fixing == token) failFix();
+        });
+        flush();
+    }
     void reset(bool paused, quint64 stamp) {
+        if (fixing) failFix();
         suspended = paused;
         generation = stamp;
         while (!reads.empty())
@@ -521,15 +635,31 @@ void ClipboardHistory::setPaused(bool value) {
     emit changed();
 }
 
-bool ClipboardHistory::activate(int id) {
-    const auto i = indexOf(id);
-    if (i < 0 || !monitor || !connected || activating)
+bool ClipboardHistory::publish(const Entry &entry) {
+    if (entry.data.isEmpty() || !monitor || !connected || activating)
         return false;
     activating = true;
-    QMetaObject::invokeMethod(monitor, [worker = monitor, entry = history.at(i)] {
-        worker->publish(entry);
-    });
+    QMetaObject::invokeMethod(monitor, [worker = monitor, entry] { worker->publish(entry); });
     return true;
+}
+
+bool ClipboardHistory::activate(int id) {
+    const auto i = indexOf(id);
+    return i >= 0 && publish(history.at(i));
+}
+
+bool ClipboardHistory::activateCorrected(int id) {
+    const auto i = indexOf(id);
+    return i >= 0 && publish(corrected(history.at(i)));
+}
+
+void ClipboardHistory::fixSelection(quint32 token) {
+    if (!monitor || !connected || activating || !token) {
+        emit fixFailed("Clipboard is unavailable or busy.");
+        return;
+    }
+    activating = true;
+    QMetaObject::invokeMethod(monitor, [worker = monitor, token] { worker->requestSelection(token); });
 }
 
 void ClipboardHistory::togglePin(int id) {

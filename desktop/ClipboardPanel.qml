@@ -414,6 +414,15 @@ Rectangle {
             onTriggered: panel.paste(actions.entryId)
         }
         Choice {
+            objectName: "history-menu-fix"
+            text: "Fix layout and paste"
+            enabled: actions.entry?.kind === "text"
+            onTriggered: {
+                if (!historyModel.activateCorrected(actions.entryId))
+                    panel.message("Choose English or Persian text up to 64 KB.");
+            }
+        }
+        Choice {
             objectName: "history-menu-pin"
             text: actions.entry?.pinned ? "Unpin" : "Pin"
             enabled: !!actions.entry

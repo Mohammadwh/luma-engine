@@ -219,6 +219,29 @@ class ShellTest : public QObject {
         engine.rootContext()->setContextProperty("controls", service.get());
         engine.rootContext()->setContextProperty("lumaAppearance", service.get());
         engine.rootContext()->setContextProperty("notifications", service.get());
+        QQmlComponent trayMock(&engine);
+        trayMock.setData(R"(import QtQuick
+            QtObject {
+                property bool pinned: false
+                property var items: [{id:"app", title:"Mail", icon:"", menuOnly:false, status:"Active",
+                    pinnable:true, pinned:pinned}]
+                property var pinnedItems: pinned ? items : []
+                property string itemId: ""
+                property string title: ""
+                property var entries: []
+                property bool busy: false
+                property bool canGoBack: false
+                property string calls: ""
+                signal dismissed()
+                function setPinned(id, value) { pinned = value; return true }
+                function open(item, x, y) { itemId = item.id; title = item.title; calls += "R" }
+                function activate(id, x, y) { calls += "L" }
+                function secondaryActivate(id, x, y) { calls += "M" }
+            })", QUrl());
+        std::unique_ptr<QObject> notifier(trayMock.create());
+        QVERIFY2(notifier, qPrintable(trayMock.errorString()));
+        engine.rootContext()->setContextProperty("trayModel", notifier.get());
+        engine.rootContext()->setContextProperty("trayMenu", notifier.get());
         QQuickView bar(&engine, nullptr);
         bar.setResizeMode(QQuickView::SizeRootObjectToView);
         bar.resize(1280, 64);
@@ -226,6 +249,31 @@ class ShellTest : public QObject {
         QCOMPARE(bar.status(), QQuickView::Ready);
         bar.show();
         QVERIFY(QTest::qWaitForWindowExposed(&bar));
+        {
+            QQuickView grid(&engine, nullptr);
+            grid.setResizeMode(QQuickView::SizeRootObjectToView);
+            grid.resize(288, 120);
+            grid.setSource(qml("TrayPanel"));
+            QCOMPARE(grid.status(), QQuickView::Ready);
+            grid.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&grid));
+            QTRY_VERIFY(findItem(grid.contentItem(), "tray-item-0"));
+            QVERIFY(!findItem(bar.contentItem(), "bar-tray-pin-0"));
+            QVERIFY(click(&grid, "tray-edit-pins"));
+            QVERIFY(click(&grid, "tray-item-0"));
+            QTRY_VERIFY(findItem(bar.contentItem(), "bar-tray-pin-0"));
+            QVERIFY(notifier->property("calls").toString().isEmpty());
+            QVERIFY(click(&grid, "tray-edit-pins"));
+            QTest::qWait(50);
+            for (auto button : {Qt::LeftButton, Qt::MiddleButton, Qt::RightButton})
+                QVERIFY(click(&bar, "bar-tray-pin-0", button));
+            QCOMPARE(notifier->property("calls").toString(), QStringLiteral("LMR"));
+            QCOMPARE(service->property("popup").toString(), QStringLiteral("tray"));
+            QVERIFY(click(&grid, "tray-edit-pins"));
+            QTRY_VERIFY(!findItem(bar.contentItem(), "bar-tray-pin-0"));
+            service->setProperty("popup", QString());
+        }
+        QTest::qWait(40);
         QVERIFY(click(&bar, "bar-pin-photos"));
         QCOMPARE(service->property("launched").toString(), QStringLiteral("photos"));
         auto *language = findItem(bar.contentItem(), "bar-layout");

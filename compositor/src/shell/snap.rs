@@ -222,6 +222,31 @@ fn configure(top: &ToplevelSurface, size: Size<i32, Logical>, maximize: bool) {
     top.send_pending_configure();
 }
 
+// Reuse the native sizing rules without changing the active output or
+// activating each window while an entire arrangement is being restored.
+pub(crate) fn configure_profile(window: &WindowElement, frame: Rect, area: Rect, maximized: bool) -> Option<Point<i32, Logical>> {
+    let min = resizable_minimum(window)?;
+    let header = window.geometry().size.h - window.0.geometry().size.h;
+    let target = if maximized { Target::Maximize } else { Target::Restore };
+    let mut wanted = frame;
+    wanted.size.h = (wanted.size.h - header).max(1);
+    let rect = layout(area, target, header, Some(wanted), min);
+    if let Some(top) = window.0.toplevel() {
+        configure(top, rect.size, maximized);
+    }
+    #[cfg(feature = "xwayland")]
+    if let Some(x11) = window.0.x11_surface() {
+        x11.set_maximized(maximized).ok()?;
+        x11.configure(rect).ok()?;
+    }
+    restore_rect(window, None);
+    if maximized {
+        let fallback = layout(area, Target::Restore, header, None, min);
+        restore_rect(window, Some((fallback, Target::Maximize)));
+    }
+    Some(rect.loc)
+}
+
 impl<B: Backend> AnvilState<B> {
     pub(crate) fn move_to_display(&mut self, right: bool) {
         let Some(window) = self.active_window() else { return };

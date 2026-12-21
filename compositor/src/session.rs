@@ -5,6 +5,8 @@ use crate::{screenshot::cast::{Broker, Connection}, state::Backend, AnvilState};
 
 #[path = "history_paste.rs"]
 mod history_paste;
+#[path = "smart_language.rs"]
+mod smart_language;
 #[path = "tasks.rs"]
 pub(crate) mod tasks;
 #[path = "thumbnails.rs"]
@@ -45,6 +47,7 @@ pub struct Session {
     capture_status: [u8; 6],
     capture_notice: Option<Vec<u8>>,
     paste: history_paste::Paste,
+    language: smart_language::SmartLanguage,
 }
 
 fn prepend(cmd: &mut Command, key: &str, directory: &std::path::Path, fallback: &str) {
@@ -385,6 +388,7 @@ impl Session {
             capture_status: [0; 6],
             capture_notice: None,
             paste: Default::default(),
+            language: Default::default(),
             path,
             activation_theme: theme.is_some(),
             lock_notified: false,
@@ -504,6 +508,8 @@ impl Session {
     pub fn dispatch<B: Backend>(&mut self, state: &mut AnvilState<B>) {
         state.lock_tick();
         if crate::lock::active() {
+            self.paste = Default::default();
+            state.current_selection = 0;
             if !self.lock_notified {
                 self.lock_notified = self.ctl.send_to(b"!", &self.shell).is_ok();
             }
@@ -522,8 +528,16 @@ impl Session {
         // Deliver interactive requests on the next compositor tick rather than
         // waiting for the taskbar's next periodic status update.
         let shell = &self.shell;
+        self.language.tick(state);
         if let Some(action) = state.panel_action {
-            if self.ctl.send_to(&[action], shell).is_ok() {
+            let sent = if action == 0xb1 {
+                let mut request = [0xb1; 5];
+                request[1..].copy_from_slice(&self.paste.request_fix(state).to_be_bytes());
+                self.ctl.send_to(&request, shell)
+            } else {
+                self.ctl.send_to(&[action], shell)
+            };
+            if sent.is_ok() {
                 state.panel_action = None;
             }
         }
@@ -555,6 +569,12 @@ impl Session {
             };
             let is_shell = self.child.is_some() && from.as_pathname() == Some(shell.as_path());
             match &packet[..len] {
+                [b'~', data @ ..] if is_shell => {
+                    if let Some(reply) = state.workspace_profile(data) {
+                        let _ = self.ctl.send_to(&reply, shell);
+                    }
+                    continue;
+                }
                 b"status" => {
                     if is_shell {
                         // A maximized window may leave wallpaper visible. Only
@@ -619,6 +639,10 @@ impl Session {
                 [b'M', data @ ..] if is_shell => tasks::menu_action(state, data),
                 b"history-open" if is_shell => self.paste.open(state),
                 b"paste-history" if is_shell => self.paste.accept(),
+                bytes if is_shell && bytes.starts_with(b"fix-layout") && bytes.len() == 14 => {
+                    self.paste.accept_fix(u32::from_be_bytes(bytes[10..].try_into().unwrap()));
+                    continue;
+                }
                 b"health" => {
                     if let Some(p) = from.as_pathname() {
                         // No commands, account names or authentication data.
@@ -668,6 +692,11 @@ impl Session {
                 // The automated capture probe is absent from real sessions.
                 b"test-lock" if preview => state.start_locker(),
                 b"test-print" if preview => state.request_screenshot(),
+                b"test-layout-fix" if preview => state.panel_action = Some(0xb1),
+                // The nested probe never receives a real profile packet or
+                // supplies a profile name, placement or launcher.
+                b"test-profile-save" if preview => state.panel_action = Some(b'['),
+                b"test-profile-restore" if preview => state.panel_action = Some(b']'),
                 b"test-effects" if preview => {
                     if let Some(p) = from.as_pathname() {
                         let fx = state.effects;
@@ -733,6 +762,7 @@ impl Session {
                             ..crate::state::keyboard_config()
                         };
                         if valid && keyboard.set_xkb_config(state, config).is_ok() {
+                            self.language = Default::default();
                             let _ = self.ctl.send_to(&packet[..len], shell);
                         } else {
                             let _ = self.ctl.send_to(b"y", shell);

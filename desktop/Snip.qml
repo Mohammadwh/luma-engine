@@ -9,6 +9,10 @@ Item {
     // while reviewing the recording area must never start recording.
     property rect selection: Qt.rect(0, 0, 0, 0)
     property bool videoMode: false
+    property bool lensMode: false
+    property bool reviewing: false
+    property string copiedText: ""
+    readonly property var lens: typeof lumaLens === "undefined" ? null : lumaLens
     property point start: Qt.point(0, 0)
     property point end: Qt.point(0, 0)
     property bool dragging: false
@@ -25,23 +29,30 @@ Item {
     readonly property int pw: Math.round(boxRight * sx) - px
     readonly property int ph: Math.round(boxBottom * sy) - py
     readonly property bool hasArea: pw > 0 && ph > 0
-    readonly property bool canSelect: !videoMode || recorderAvailable
+    readonly property bool canSelect: !reviewing && (!videoMode || recorderAvailable)
     readonly property bool canStart: videoMode && recorderAvailable && !dragging && pw >= 2 && ph >= 2
 
     function position(x, y) {
         // The pointer can only reach the last pixel, not the outer edge.
         return Qt.point(x >= width - 1 ? width : Math.max(0, x), y >= height - 1 ? height : Math.max(0, y));
     }
-    function chooseMode(video) {
-        if (videoMode !== video) {
+    function chooseMode(video, textMode = false) {
+        if (videoMode !== video || lensMode !== textMode) {
             start = end = Qt.point(0, 0);
             videoMode = video;
+            lensMode = textMode;
         }
         forceActiveFocus();
     }
     function commit() {
         if (!hasArea || (videoMode && !canStart))
             return;
+        if (lensMode) {
+            if (!lens || reviewing) return;
+            reviewing = true;
+            lens.scan(Qt.rect(px, py, pw, ph));
+            return;
+        }
         selection = Qt.rect(px, py, pw, ph);
         Qt.quit();
     }
@@ -51,7 +62,19 @@ Item {
         if (!videoMode)
             commit();
     }
+    function repeatLens() {
+        lens.reset();
+        reviewing = false;
+        start = end = Qt.point(0, 0);
+        forceActiveFocus();
+    }
+    function copyText() {
+        if (!reviewing || !copyLens.enabled) return;
+        copiedText = editor.text;
+        Qt.quit();
+    }
     function cancel() {
+        copiedText = "";
         selection = Qt.rect(0, 0, 0, 0);
         Qt.quit();
     }
@@ -72,14 +95,26 @@ Item {
     Shortcut {
         sequence: "S"
         autoRepeat: false
-        enabled: !snip.dragging
+        enabled: !snip.dragging && !snip.reviewing
         onActivated: snip.chooseMode(false)
     }
     Shortcut {
         sequence: "R"
         autoRepeat: false
-        enabled: !snip.dragging
+        enabled: !snip.dragging && !snip.reviewing
         onActivated: snip.chooseMode(true)
+    }
+    Shortcut {
+        sequence: "T"
+        autoRepeat: false
+        enabled: !!snip.lens && !snip.dragging && !snip.reviewing
+        onActivated: snip.chooseMode(false, true)
+    }
+    Shortcut {
+        sequences: ["Ctrl+Return", "Ctrl+Enter"]
+        autoRepeat: false
+        enabled: snip.reviewing && copyLens.enabled
+        onActivated: snip.copyText()
     }
     Shortcut {
         sequences: ["Return", "Enter"]
@@ -164,6 +199,7 @@ Item {
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
+        enabled: !snip.reviewing
         cursorShape: snip.canSelect ? Qt.CrossCursor : Qt.ArrowCursor
         preventStealing: true
         onPressed: mouse => {
@@ -250,12 +286,12 @@ Item {
     }
     Rectangle {
         id: toolbar
-        readonly property bool compact: snip.width < 380
-        visible: !snip.dragging
+        readonly property bool compact: snip.width < 470
+        visible: !snip.dragging && !snip.reviewing
         anchors.horizontalCenter: parent.horizontalCenter
         y: 18
         width: Math.max(tools.implicitWidth + 16, Math.min(snip.width - 16, 320))
-        height: 55 + (snip.videoMode ? videoOptions.height : 0)
+        height: 55 + (snip.videoMode ? videoOptions.height : snip.lensMode ? lensInstructions.height + 18 : 0)
         radius: Math.min(14, Theme.radius + 4)
         color: Theme.glass
         GlassPane {}
@@ -275,7 +311,7 @@ Item {
                 objectName: "snip-photo"
                 symbol: "camera"
                 text: toolbar.compact ? "" : "Screenshot"
-                selected: !snip.videoMode
+                selected: !snip.videoMode && !snip.lensMode
                 Accessible.name: "Screenshot (S)"
                 Accessible.description: "Drag to copy a rectangle to the clipboard."
                 onClicked: snip.chooseMode(false)
@@ -289,6 +325,19 @@ Item {
                 Accessible.description: "Choose a rectangle or the full screen before starting a silent recording."
                 onClicked: snip.chooseMode(true)
             }
+            Tool {
+                objectName: "snip-lens"
+                visible: !!snip.lens
+                symbol: "search"
+                text: toolbar.compact ? "" : "Lens"
+                selected: snip.lensMode
+                Accessible.name: "Luma Lens (T)"
+                Accessible.description: "Select Persian or English text for offline recognition."
+                ToolTip.visible: hovered
+                ToolTip.text: "Extract text with Luma Lens (T)"
+                ToolTip.delay: 550
+                onClicked: snip.chooseMode(false, true)
+            }
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
@@ -298,10 +347,10 @@ Item {
             Tool {
                 objectName: "snip-full"
                 symbol: "monitor"
-                text: snip.width < 480 ? "" : "Full screen"
+                text: snip.width < 590 ? "" : "Full screen"
                 enabled: snip.canSelect
                 selected: snip.videoMode && snip.pw === framePixels.width && snip.ph === framePixels.height
-                Accessible.name: snip.videoMode ? "Select full screen (Ctrl+A)" : "Copy full screen (Ctrl+A)"
+                Accessible.name: snip.lensMode ? "Read full screen (Ctrl+A)" : snip.videoMode ? "Select full screen (Ctrl+A)" : "Copy full screen (Ctrl+A)"
                 onClicked: snip.fullScreen()
             }
             Tool {
@@ -310,6 +359,18 @@ Item {
                 Accessible.name: "Cancel capture (Esc)"
                 onClicked: snip.cancel()
             }
+        }
+        Text {
+            id: lensInstructions
+            visible: snip.lensMode
+            y: 59
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: parent.width - 30
+            text: "Drag over Persian or English text. Recognition runs offline."
+            color: Theme.muted
+            font.pixelSize: 13
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
         }
         Item {
             id: videoOptions
@@ -364,6 +425,107 @@ Item {
                 Accessible.name: "Start recording (Enter)"
                 Accessible.description: "No audio. Press Win+Shift+S to stop."
                 onClicked: snip.commit()
+            }
+        }
+    }
+    Rectangle {
+        anchors.fill: parent
+        visible: snip.reviewing
+        color: "#ad060811"
+        Rectangle {
+            id: review
+            objectName: "lens-review"
+            anchors.centerIn: parent
+            width: Math.min(670, parent.width - 20)
+            height: Math.min(414, parent.height - 20)
+            radius: 14
+            color: Theme.panel
+            border.color: Theme.line
+            Text {
+                id: title
+                x: 18; y: 14
+                text: "Luma Lens"
+                color: Theme.text
+                font.pixelSize: 18
+                font.weight: Font.DemiBold
+            }
+            QuickButton {
+                anchors.right: parent.right
+                anchors.rightMargin: 10
+                anchors.verticalCenter: title.verticalCenter
+                glyph: "x"
+                text: "Close without copying (Esc)"
+                onClicked: snip.cancel()
+            }
+            Text {
+                id: details
+                y: title.y + title.height + 7
+                x: 18; width: parent.width - 36
+                text: snip.lens?.busy ? "Recognizing text offline…"
+                    : snip.lens?.message || "Persian + English  ·  Edit before copying"
+                color: snip.lens?.message ? Theme.tint : Theme.muted
+                wrapMode: Text.WordWrap
+                font.pixelSize: 13
+            }
+            ScrollView {
+                id: scroll
+                x: 16; y: details.y + details.height + 12
+                width: parent.width - 32
+                height: Math.max(0, actions.y - y - 14)
+                clip: true
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                background: Rectangle { color: Theme.base; radius: 7; border.color: Theme.line }
+                TextArea {
+                    id: editor
+                    objectName: "lens-editor"
+                    textFormat: TextEdit.PlainText
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 16
+                    color: Theme.text
+                    padding: 12
+                    wrapMode: TextEdit.Wrap
+                    selectByMouse: true
+                    readOnly: !!snip.lens?.busy
+                    Accessible.name: "Recognized text"
+                    selectionColor: Theme.selection
+                    selectedTextColor: Theme.text
+                    background: null
+                    Connections {
+                        target: snip.lens
+                        function onChanged() {
+                            editor.text = snip.lens.text;
+                            editor.cursorPosition = 0;
+                            if (!snip.lens.busy && snip.reviewing) editor.forceActiveFocus();
+                        }
+                    }
+                }
+            }
+            BusyIndicator {
+                anchors.centerIn: scroll
+                running: !!snip.lens?.busy
+            }
+            Row {
+                id: actions
+                spacing: 8
+                anchors.right: parent.right
+                anchors.rightMargin: 16
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 14
+                QuickButton {
+                    objectName: "lens-again"
+                    text: "Reselect"
+                    framed: true
+                    onClicked: snip.repeatLens()
+                }
+                QuickButton {
+                    id: copyLens
+                    objectName: "lens-copy"
+                    text: "Copy text"
+                    hint: "Copy and close (Ctrl+Enter)"
+                    primary: true
+                    enabled: !snip.lens?.busy && editor.text.trim().length > 0
+                    onClicked: snip.copyText()
+                }
             }
         }
     }

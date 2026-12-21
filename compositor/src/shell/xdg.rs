@@ -55,7 +55,10 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         self.policy.forget(surface.wl_surface());
         if let Some(window) = self.window_for_surface(surface.wl_surface()) {
-            let was_top = self.space.elements().last() == Some(&window);
+            let was_top = matches!(
+                self.seat.get_keyboard().and_then(|k| k.current_focus()),
+                Some(crate::focus::KeyboardFocusTarget::Window(ref w)) if w == &window.0
+            ) || (self.space.elements().last() == Some(&window) && !window.is_drop_shelf());
             self.space.unmap_elem(&window);
             if was_top {
                 self.focus_top();

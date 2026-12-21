@@ -1,4 +1,5 @@
 #include "Snip.h"
+#include "SnipLens.h"
 #include "Appearance.h"
 
 #include <LayerShellQt/Window>
@@ -75,7 +76,9 @@ int runSnip(QGuiApplication &app, const QStringList &args, const QUrl &qml) {
     }
 
     Appearance appearance;
+    SnipLens lens(image);
     QQuickView view;
+    view.rootContext()->setContextProperty("lumaLens", &lens);
     view.rootContext()->setContextProperty("lumaAppearance", &appearance);
     view.engine()->addImageProvider("lumaglass", new GlassProvider);
     view.engine()->addImageProvider("snip", new FrozenScreen(std::move(image)));
@@ -112,6 +115,16 @@ int runSnip(QGuiApplication &app, const QStringList &args, const QUrl &qml) {
     const int result = app.exec();
     if (result != 0 || !view.rootObject())
         return result;
+    const auto text = view.rootObject()->property("copiedText").toString().toUtf8();
+    if (!text.isEmpty()) {
+        if (text.size() > 1024 * 1024 || text.contains('\0') || text.trimmed().isEmpty())
+            return 3;
+        if (std::fwrite("text ", 1, 5, stdout) != 5 ||
+            std::fwrite(text.constData(), 1, size_t(text.size()), stdout) != size_t(text.size()) ||
+            std::fflush(stdout) != 0)
+            return 3;
+        return 0;
+    }
     const QRect region = view.rootObject()->property("selection").toRect();
     if (region.isEmpty())
         return 0;

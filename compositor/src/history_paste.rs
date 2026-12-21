@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 pub(super) struct Paste {
     target: Option<WindowElement>,
     deadline: Option<Instant>,
+    correction: Option<(u32, Instant)>,
 }
 
 fn manual_paste(id: &str) -> bool {
@@ -55,13 +56,47 @@ impl Paste {
         }
     }
 
+    pub fn request_fix<B: Backend>(&mut self, state: &AnvilState<B>) -> u32 {
+        *self = Self::default();
+        let serial = state.current_selection;
+        if serial == 0 || state.lock_starting() || state.switcher_active() {
+            return 0;
+        }
+        let Some(kb) = state.seat.get_keyboard() else { return 0 };
+        let Some(KeyboardFocusTarget::Window(w)) = kb.current_focus() else { return 0 };
+        let target = WindowElement(w);
+        let Some(id) = app_id(&target) else { return 0 };
+        let lower = id.to_ascii_lowercase();
+        if kb.is_grabbed() || manual_paste(&lower)
+            || ["keepass", "1password", "bitwarden", "polkit", "luma-auth", "password"]
+                .iter().any(|word| lower.contains(word))
+        {
+            return 0;
+        }
+        self.target = Some(target);
+        self.correction = Some((serial, Instant::now() + Duration::from_millis(1200)));
+        serial
+    }
+
+    pub fn accept_fix(&mut self, serial: u32) {
+        if self.correction.is_some_and(|(id, until)| serial == id && Instant::now() < until) {
+            self.deadline = Some(Instant::now() + Duration::from_millis(450));
+        }
+    }
+
     pub fn accept(&mut self) {
-        if self.target.is_some() {
+        if self.target.is_some() && self.correction.is_none() {
             self.deadline = Some(Instant::now() + Duration::from_millis(450));
         }
     }
 
     pub fn dispatch<B: Backend>(&mut self, state: &mut AnvilState<B>) {
+        if self.correction.is_some_and(|(id, until)| {
+            state.current_selection != id || Instant::now() >= until || state.lock_starting()
+        }) {
+            *self = Self::default();
+            return;
+        }
         let Some(deadline) = self.deadline else {
             return;
         };

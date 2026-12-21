@@ -244,6 +244,7 @@ inline const QList<Section> &sections() {
             toggle("toastTime","Show timestamp")
         }},
         {"keys","Keyboard shortcuts","terminal","Customize Win shortcuts", {
+            toggle("smartLanguage","Remember keyboard layout per app",true),
             {"shortcutKeys","Shortcuts","bindings",QStringLiteral("EIDRAMVNB-------")}
         }},
         {"profiles","Profiles","user","Save, import and export", {}}
