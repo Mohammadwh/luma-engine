@@ -1,5 +1,7 @@
 base-devel
 acl
+pacman-contrib
+fakeroot
 git
 cmake
 ninja

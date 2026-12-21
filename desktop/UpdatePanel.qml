@@ -9,7 +9,6 @@ Rectangle {
     color: Theme.panel
     radius: Theme.radius
     border.color: Theme.line
-    property string pending: ""
     readonly property var diagnostics: typeof lumaDiagnostics !== "undefined" ? lumaDiagnostics : null
     property bool showingChecks: false
     property bool confirmingClear: false
@@ -58,34 +57,9 @@ Rectangle {
         spacing: 11
         RowLayout {
             width: parent.width
-            Copy { text: "Luma Update"; font.weight: Font.DemiBold; font.pixelSize: Theme.px(17); Layout.fillWidth: true }
+            Copy { text: "Luma services"; font.weight: Font.DemiBold; font.pixelSize: Theme.px(17); Layout.fillWidth: true }
             BusyIndicator { visible: running; running: lumaUpdate.busy; implicitHeight: 22; implicitWidth: 22 }
-            Copy { text: lumaUpdate.revision; color: Theme.tint }
-        }
-        Copy { width: parent.width; visible: !!text; text: lumaUpdate.notice }
-        Flow {
-            width: parent.width; spacing: 7
-            Action { text: "Check for updates"; onClicked: {panel.pending=""; lumaUpdate.run("check")} }
-            Action { visible: lumaUpdate.available; text: "Install " + lumaUpdate.latest; onClicked: panel.pending="install" }
-            Action { visible: lumaUpdate.canRollback; text: "Roll back"; onClicked: panel.pending="rollback" }
             Action { text: "Service status"; onClicked: lumaUpdate.run("health") }
-        }
-        CheckBox {
-            id: autoCheck
-            width: parent.width; checked: lumaUpdate.automatic
-            onToggled: lumaUpdate.automatic = checked
-            text: "Check for new releases daily"
-            contentItem: Copy { leftPadding: autoCheck.indicator.width + 10; text: autoCheck.text; verticalAlignment: Text.AlignVCenter }
-        }
-        Copy {
-            width: parent.width; visible: !!panel.pending
-            text: panel.pending === "install" ? "Download and verify the release, then install Luma and any missing Arch packages. Sign out afterwards."
-                  : "Restore the previous desktop for the next sign-in. Personal files and system packages stay in place."
-        }
-        Row {
-            visible: !!panel.pending; spacing: 8
-            Action { text: "Confirm"; onClicked: { lumaUpdate.run(panel.pending); panel.pending="" } }
-            Action { text: "Cancel"; onClicked: panel.pending="" }
         }
         Copy { width: parent.width; visible: !!text; color: Theme.muted; text: lumaUpdate.status }
         Rectangle { width: parent.width; height: 1; color: Theme.line; visible: !!panel.diagnostics }

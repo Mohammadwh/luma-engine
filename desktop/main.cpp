@@ -68,10 +68,10 @@ int main(int argc, char **argv) {
     QQuickWindow::setDefaultAlphaBuffer(true);
     QGuiApplication app(argc, argv);
     QFile release(QCoreApplication::applicationDirPath()+"/../RELEASE");
-    QString version = "0.11.0";
+    QString version = "0.12.0";
     if (release.open(QIODevice::ReadOnly)) {
         const QString stamp = QString::fromLatin1(release.read(48)).trimmed();
-        if (stamp.startsWith("v0.11.0-r") && stamp.mid(9).toUInt() > 0) version = stamp.mid(1);
+        if (stamp.startsWith("v" + version + "-r") && stamp.mid(version.size() + 3).toUInt() > 0) version = stamp.mid(1);
     }
     app.setApplicationVersion(version);
     QQuickStyle::setStyle("Basic");
@@ -300,9 +300,9 @@ int main(int argc, char **argv) {
     context->setContextProperty("notifications", alerts.get());
     if (native) {
         auto *updates = new LumaUpdate(&engine, true);
-        QObject::connect(updates, &LumaUpdate::updateReady, alerts.get(), [service = alerts.get()](const QString &tag) {
-            service->Notify("Luma Update", 0, "", tag + " is available",
-                            "Open Settings → System to review and install.", {}, {}, 9000);
+        QObject::connect(updates, &LumaUpdate::updateReady, alerts.get(), [service = alerts.get()](const QString &summary) {
+            service->Notify("Luma Update", 0, "", "Updates available",
+                            summary + "\nOpen Settings → Updates to review and install.", {}, {}, 9000);
         });
     }
     if (native) {

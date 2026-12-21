@@ -1,0 +1,539 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Column {
+    id: page
+    objectName: "updates-page"
+    spacing: 12
+    readonly property var api: lumaUpdate
+    readonly property bool busy: api.busy
+    readonly property string working: ({
+        check: "Checking Luma and Arch packages…",
+        "check-luma": "Checking Luma releases…",
+        "check-packages": "Checking Arch repositories…",
+        install: "Installing Luma…",
+        upgrade: "Upgrading Arch packages…",
+        rollback: "Restoring the previous desktop…",
+        schedule: "Saving the update schedule…",
+        pause: "Updating background activity…",
+        status: "Reading the update schedule…"
+    })[api.operation] || "Working…"
+    readonly property int inset: width < 400 ? 12 : 16
+    readonly property bool paired: width >= Theme.px(614)
+    readonly property real tileWidth: paired ? Math.floor((width - spacing) / 2) : width
+    readonly property bool canEdit: api.scheduleReady && !busy
+    property string pending: ""
+    property bool showingPackages: false
+    property int packagePage: 0
+    readonly property int perPage: 10
+    readonly property int listed: api.packages.length
+    readonly property int packagePages: Math.ceil(listed / perPage)
+
+    // Leave the saved settings intact until the user explicitly authorizes a change.
+    property var draft: null
+    readonly property bool installing: draft?.install ?? api.autoInstall
+    readonly property bool includeLuma: draft?.luma ?? api.autoLuma
+    readonly property bool includeArch: draft?.arch ?? api.autoPackages
+    readonly property int day: draft?.day ?? api.day
+    readonly property int hour: draft?.hour ?? api.hour
+    readonly property int minute: draft?.minute ?? api.minute
+    readonly property bool dirty: installing !== api.autoInstall || includeLuma !== api.autoLuma ||
+        includeArch !== api.autoPackages || day !== api.day || hour !== api.hour || minute !== api.minute
+    readonly property bool valid: !installing || includeLuma || includeArch
+    readonly property var days: ["Every day", "Mondays", "Tuesdays", "Wednesdays", "Thursdays",
+                                 "Fridays", "Saturdays", "Sundays"]
+    readonly property var pauses: [1, 4, 24, 168, 720]
+
+    function edit(key, value) {
+        const values = {install: installing, luma: includeLuma, arch: includeArch, day, hour, minute};
+        values[key] = value;
+        draft = values;
+        if (!dirty) draft = null;
+    }
+    function check(operation) {
+        pending = "";
+        if (operation !== "check-luma") {
+            showingPackages = false;
+            packagePage = 0;
+        }
+        api.run(operation);
+    }
+    function twoDigits(count) {
+        return Array.from({length: count}, (_, i) => String(i).padStart(2,"0"));
+    }
+    property bool needsStatus: false
+    Component.onCompleted: {
+        if (busy) needsStatus = true;
+        else api.run("status");
+    }
+    // Read the local timer state only. This never triggers a network check.
+    Timer {
+        interval: 60000
+        repeat: true
+        running: page.visible && page.api.paused && !page.busy && !page.dirty && !page.pending
+        onTriggered: page.api.run("status")
+    }
+    Connections {
+        target: page.api
+        function onChanged() {
+            if (page.busy) return;
+            if (page.needsStatus) {
+                page.needsStatus = false;
+                page.api.run("status");
+                return;
+            }
+            if (page.draft && !page.dirty) page.draft = null;
+            if (page.packagePage >= page.packagePages) page.packagePage = 0;
+            if (!page.listed) page.showingPackages = false;
+        }
+    }
+
+    component Card: Rectangle {
+        color: Theme.panel
+        border.color: Theme.line
+        radius: Theme.radius
+    }
+    component Detail: Text {
+        textFormat: Text.PlainText
+        color: Theme.muted
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.px(13)
+        wrapMode: Text.Wrap
+    }
+    component Heading: Detail {
+        font.weight: Font.DemiBold
+        font.pixelSize: Theme.px(16)
+        color: Theme.text
+    }
+    component Action: QuickButton {
+        enabled: !page.busy
+        framed: true
+        implicitHeight: Math.max(34, Theme.px(30))
+    }
+    component Toggle: AbstractButton {
+        id: toggle
+        required property bool value
+        property string description: ""
+        width: parent.width
+        implicitHeight: Math.max(36, labels.implicitHeight + 8)
+        hoverEnabled: true
+        opacity: enabled ? 1 : .55
+        Accessible.name: text
+        Accessible.description: description
+        Accessible.role: Accessible.CheckBox
+        Accessible.checked: value
+        contentItem: RowLayout {
+            spacing: 12
+            Column {
+                id: labels
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: 3
+                Detail {
+                    width: parent.width
+                    text: toggle.text
+                    color: Theme.text
+                    font.pixelSize: Theme.px(14)
+                    font.weight: Font.Medium
+                }
+                Detail { width: parent.width; text: toggle.description; visible: !!text }
+            }
+            Rectangle {
+                implicitWidth: 42
+                implicitHeight: 23
+                radius: 12
+                color: toggle.value ? Theme.tint : (toggle.hovered ? Theme.hover : Theme.base)
+                border.color: toggle.visualFocus ? Theme.text : toggle.value ? Theme.tint : Theme.muted
+                border.width: toggle.visualFocus ? 2 : 1
+                Rectangle {
+                    width: 15; height: 15; radius: 8
+                    x: toggle.value ? 23 : 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: toggle.value ? Theme.base : Theme.text
+                    Behavior on x { NumberAnimation { duration: Theme.ms(120) } }
+                }
+            }
+        }
+    }
+
+    Card {
+        width: parent.width
+        height: overview.implicitHeight + page.inset * 2
+        color: Qt.tint(Theme.panel, Qt.alpha(Theme.tint, .055))
+        Column {
+            id: overview
+            x: page.inset; y: page.inset; width: parent.width - 2*x
+            spacing: 9
+            GridLayout {
+                width: parent.width
+                columns: width > Theme.px(459) ? 2 : 1
+                columnSpacing: 14
+                rowSpacing: 10
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    Icon { name: "refresh-cw"; color: Theme.tint; size: 26; visible: !page.busy }
+                    BusyIndicator { running: page.busy; visible: running; implicitWidth: 26; implicitHeight: 26 }
+                    Column {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: 4
+                        Heading {
+                            width: parent.width
+                            text: page.busy ? page.working : (page.api.paused ? "Background updates paused" :
+                                page.api.autoInstall ? "Automatic updates on" : "Manual updates")
+                        }
+                        Detail {
+                            width: parent.width
+                            visible: !!text
+                            text: page.api.paused ? "Until " + page.api.pausedUntil :
+                                page.api.autoInstall && page.api.nextRun ? "Next run  ·  " + page.api.nextRun :
+                                "Check both sources or choose one below."
+                        }
+                    }
+                }
+                Action {
+                    objectName: "updates-check"
+                    text: "Check for updates"
+                    primary: true
+                    onClicked: page.check("check")
+                }
+            }
+            Detail {
+                objectName: "updates-notice"
+                width: parent.width
+                visible: !!text
+                color: Theme.text
+                text: page.api.notice
+            }
+        }
+    }
+    Grid {
+        columns: page.paired ? 2 : 1
+        spacing: page.spacing
+        Card {
+            width: page.tileWidth
+            height: (page.paired ? Math.max(lumaBody.implicitHeight, archBody.implicitHeight) : lumaBody.implicitHeight) + 2*page.inset
+            Column {
+                id: lumaBody
+                x: page.inset; y: page.inset; width: parent.width - 2*x
+                spacing: 10
+                RowLayout {
+                    width: parent.width
+                    Icon { name: "monitor"; size: 19; color: Theme.tint }
+                    Heading { Layout.fillWidth: true; text: "Luma" }
+                    Detail { text: page.api.revision; color: Theme.tint; visible: lumaBody.width > Theme.px(235) }
+                }
+                Detail { width: parent.width; visible: lumaBody.width <= Theme.px(235); text: page.api.revision }
+                Detail {
+                    width: parent.width
+                    text: page.api.lumaMessage || "Stable desktop releases from GitHub."
+                }
+                Flow {
+                    width: parent.width; spacing: 7
+                    Action { objectName: "updates-check-luma"; text: "Check Luma"; onClicked: page.check("check-luma") }
+                    Action {
+                        objectName: "updates-install"
+                        visible: page.api.available
+                        primary: true
+                        text: "Install " + page.api.latest
+                        onClicked: page.pending = "install"
+                    }
+                    Action {
+                        objectName: "updates-rollback"
+                        visible: page.api.canRollback
+                        text: "Roll back"
+                        onClicked: page.pending = "rollback"
+                    }
+                }
+            }
+        }
+        Card {
+            width: page.tileWidth
+            height: (page.paired ? Math.max(lumaBody.implicitHeight, archBody.implicitHeight) : archBody.implicitHeight) + 2*page.inset
+            Column {
+                id: archBody
+                x: page.inset; y: page.inset; width: parent.width - 2*x
+                spacing: 10
+                RowLayout {
+                    width: parent.width
+                    Icon { name: "archive"; size: 19; color: Theme.tint }
+                    Heading { Layout.fillWidth: true; text: "Arch packages" }
+                    Detail { visible: page.api.packagesChecked; text: String(page.api.packageCount); color: Theme.tint }
+                }
+                Detail {
+                    width: parent.width
+                    text: page.api.packageMessage || "System packages from configured pacman repositories."
+                }
+                Flow {
+                    width: parent.width; spacing: 7
+                    Action { objectName: "updates-check-packages"; text: "Check packages"; onClicked: page.check("check-packages") }
+                    Action {
+                        objectName: "updates-upgrade"
+                        visible: page.api.packagesChecked && page.api.packageCount > 0
+                        primary: true
+                        text: "Upgrade all"
+                        onClicked: page.pending = "upgrade"
+                    }
+                    Action {
+                        objectName: "updates-package-details"
+                        visible: page.listed > 0
+                        text: page.showingPackages ? "Hide details" : "View packages"
+                        onClicked: page.showingPackages = !page.showingPackages
+                    }
+                }
+            }
+        }
+    }
+    Card {
+        width: parent.width
+        visible: !!page.pending
+        height: confirm.implicitHeight + 2*page.inset
+        border.color: Theme.tint
+        Column {
+            id: confirm
+            x: page.inset; y: page.inset; width: parent.width - 2*x
+            spacing: 8
+            Heading {
+                width: parent.width
+                text: page.pending === "upgrade" ? "Upgrade all Arch packages?" :
+                      page.pending === "install" ? "Install Luma " + page.api.latest + "?" : "Restore the previous Luma release?"
+            }
+            Detail {
+                width: parent.width
+                text: page.pending === "upgrade"
+                    ? "This runs a full pacman -Syu. The final package list can change. Save your work and keep your computer on until the upgrade finishes."
+                    : page.pending === "install"
+                    ? "Luma will verify the download and install required dependencies. Sign out afterwards to switch desktops."
+                    : "The previous desktop will be available at sign-in. Personal files and Arch packages stay in place."
+            }
+            Flow {
+                width: parent.width; spacing: 8
+                Action {
+                    objectName: "updates-confirm"
+                    text: "Confirm"
+                    primary: true
+                    onClicked: {
+                        const op = page.pending;
+                        page.pending = "";
+                        page.api.run(op);
+                    }
+                }
+                Action { objectName: "updates-cancel"; text: "Cancel"; onClicked: page.pending = "" }
+            }
+        }
+    }
+    Card {
+        width: parent.width
+        visible: page.showingPackages && page.listed > 0
+        height: packageBody.implicitHeight + 2*page.inset
+        Column {
+            id: packageBody
+            x: page.inset; y: page.inset; width: parent.width - 2*x
+            spacing: 8
+            Heading { text: "Package versions" }
+            Detail {
+                objectName: "updates-package-list"
+                width: parent.width
+                color: Theme.text
+                lineHeight: 1.5
+                text: page.showingPackages ? page.api.packages.slice(page.packagePage * page.perPage,
+                    (page.packagePage + 1) * page.perPage).join("\n") : ""
+            }
+            Detail {
+                visible: page.api.packageCount > page.listed
+                width: parent.width
+                text: "Showing the first " + page.listed + " of " + page.api.packageCount + " packages."
+            }
+            Flow {
+                width: parent.width
+                visible: page.packagePages > 1
+                spacing: 8
+                Action { text: "Previous"; enabled: page.packagePage > 0; onClicked: page.packagePage-- }
+                Detail { height: 34; verticalAlignment: Text.AlignVCenter; text: (page.packagePage + 1) + " / " + page.packagePages }
+                Action { objectName: "updates-next"; text: "Next"; enabled: page.packagePage+1 < page.packagePages; onClicked: page.packagePage++ }
+            }
+        }
+    }
+
+    Card {
+        width: parent.width
+        height: schedule.implicitHeight + page.inset*2
+        Column {
+            id: schedule
+            x: page.inset; y: page.inset; width: parent.width - 2*x
+            spacing: 10
+            RowLayout {
+                width: parent.width
+                Icon { name: "clock"; size: 19; color: Theme.tint }
+                Heading { Layout.fillWidth: true; text: "Schedule" }
+                Action {
+                    objectName: "updates-refresh"
+                    text: "Refresh schedule"
+                    glyph: "refresh-cw"
+                    enabled: !page.busy && !page.dirty
+                    onClicked: page.api.run("status")
+                }
+            }
+            Detail {
+                width: parent.width
+                visible: !page.api.scheduleReady && !page.busy
+                text: "Schedule unavailable. Refresh to try again."
+            }
+            Toggle {
+                objectName: "updates-auto-install"
+                text: "Install updates automatically"
+                description: "Applies to this computer. Save the schedule with administrator approval."
+                enabled: page.canEdit
+                value: page.installing
+                onClicked: page.edit("install", !value)
+            }
+            Column {
+                width: parent.width
+                visible: page.installing
+                enabled: page.canEdit
+                spacing: 10
+                Flow {
+                    width: parent.width; spacing: 8
+                    Repeater {
+                        model: ["Luma", "Arch packages"]
+                        Action {
+                            required property int index
+                            required property string modelData
+                            readonly property bool selected: index === 0 ? page.includeLuma : page.includeArch
+                            objectName: index === 0 ? "updates-scope-luma" : "updates-scope-arch"
+                            text: modelData
+                            primary: selected
+                            Accessible.role: Accessible.CheckBox
+                            Accessible.checked: selected
+                            onClicked: page.edit(index === 0 ? "luma" : "arch", !selected)
+                        }
+                    }
+                }
+                Detail {
+                    width: parent.width
+                    text: !page.valid ? "Choose at least one update source." :
+                        page.includeArch ? "Arch upgrades run pacman -Syu without further confirmation." :
+                                           "Luma may also install missing dependencies."
+                    color: page.valid ? Theme.muted : "#ffc291"
+                }
+                Detail { width: parent.width; text: "Local time  ·  24-hour clock" }
+                Flow {
+                    width: parent.width
+                    spacing: 8
+                    PreferenceSelect {
+                        objectName: "updates-day"
+                        Accessible.name: "Repeat"
+                        width: Math.min(schedule.width, Theme.px(148))
+                        model: page.days
+                        currentIndex: page.day
+                        onActivated: index => page.edit("day", index)
+                    }
+                    Row {
+                        spacing: 5
+                        PreferenceSelect {
+                            objectName: "updates-hour"
+                            Accessible.name: "Hour"
+                            width: Math.min((schedule.width - 24)/2, Theme.px(74))
+                            model: page.twoDigits(24)
+                            currentIndex: page.hour
+                            onActivated: index => page.edit("hour", index)
+                        }
+                        QuickLabel { text: ":"; height: 34 }
+                        PreferenceSelect {
+                            objectName: "updates-minute"
+                            Accessible.name: "Minute"
+                            width: Math.min((schedule.width - 24)/2, Theme.px(74))
+                            model: page.twoDigits(60)
+                            currentIndex: page.minute
+                            onActivated: index => page.edit("minute", index)
+                        }
+                    }
+                }
+                Detail {
+                    width: parent.width
+                    text: "If the computer is off, missed updates can run when it comes back online."
+                }
+            }
+            Detail {
+                objectName: "updates-unsaved"
+                width: parent.width
+                color: Theme.tint
+                visible: page.dirty
+                text: page.installing ? "Schedule changes are pending." : "Save to turn automatic installation off."
+            }
+            Flow {
+                width: parent.width
+                visible: page.dirty
+                spacing: 7
+                Action {
+                    objectName: "updates-save"
+                    text: "Save schedule"
+                    enabled: page.canEdit && page.valid
+                    primary: true
+                    onClicked: page.api.saveSchedule(page.installing, page.includeLuma, page.includeArch,
+                                                     page.day, page.hour, page.minute)
+                }
+                Action { objectName: "updates-discard"; text: "Discard"; onClicked: page.draft = null }
+            }
+            Detail {
+                width: parent.width
+                visible: !!page.api.lastRun
+                text: "Last run  ·  " + page.api.lastRun
+            }
+            Rectangle { width: parent.width; height: 1; color: Theme.line }
+            Toggle {
+                objectName: "updates-notify"
+                text: "Check daily and notify me"
+                description: "Check both sources for this account without installing updates."
+                value: page.api.automatic
+                enabled: !page.busy
+                onClicked: page.api.automatic = !value
+            }
+        }
+    }
+
+    Card {
+        width: parent.width
+        height: pauseBody.implicitHeight + 2*page.inset
+        Column {
+            id: pauseBody
+            x: page.inset; y: page.inset; width: parent.width - 2*x
+            spacing: 9
+            Heading { width: parent.width; text: "Pause background updates" }
+            Detail {
+                width: parent.width
+                text: (page.api.paused ? "Paused until " + page.api.pausedUntil + ". " : "") +
+                      "Pauses automatic installations and daily checks. Manual updates stay available."
+            }
+            Flow {
+                width: parent.width; spacing: 8
+                PreferenceSelect {
+                    id: pauseDuration
+                    objectName: "updates-duration"
+                    Accessible.name: "Pause duration"
+                    width: Math.min(pauseBody.width, Theme.px(126))
+                    model: ["1 hour", "4 hours", "1 day", "1 week", "30 days"]
+                    currentIndex: 2
+                    enabled: page.canEdit
+                }
+                Action {
+                    objectName: "updates-pause"
+                    text: page.api.paused ? "Change pause" : "Pause"
+                    enabled: page.canEdit
+                    onClicked: page.api.pause(page.pauses[pauseDuration.currentIndex])
+                }
+                Action {
+                    objectName: "updates-resume"
+                    text: "Resume now"
+                    visible: page.api.paused
+                    enabled: page.canEdit
+                    primary: true
+                    onClicked: page.api.pause(0)
+                }
+            }
+        }
+    }
+}

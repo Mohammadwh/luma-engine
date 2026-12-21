@@ -8,21 +8,22 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from datetime import datetime
+from unittest.mock import patch, Mock
 
 module = runpy.run_path(str(Path(__file__).with_name("luma-update")))
 api = module["main"].__globals__
-name = "luma-0.11.0-arch-x86_64.tar.zst"
+name = "luma-0.12.0-arch-x86_64.tar.zst"
 asset = dict(name=name, state="uploaded", size=1024, digest="sha256:"+"0"*64,
-             browser_download_url=f"https://github.com/Mohammadwh/luma-engine/releases/download/v0.11.0/{name}")
+             browser_download_url=f"https://github.com/Mohammadwh/luma-engine/releases/download/v0.12.0/{name}")
 
 
 class UpdateTests(unittest.TestCase):
     def test_version_and_channel(self):
         version = api["parts"]
-        self.assertGreater(version("v0.11.0"), version("v0.10.3-r4"))
-        self.assertGreater(version("v0.11.0-r12"), version("v0.11.0-r2"))
-        meta = dict(tag_name="v0.11.0", draft=False, prerelease=False, assets=[asset])
+        self.assertGreater(version("v0.12.0"), version("v0.10.3-r4"))
+        self.assertGreater(version("v0.12.0-r12"), version("v0.12.0-r2"))
+        meta = dict(tag_name="v0.12.0", draft=False, prerelease=False, assets=[asset])
         self.assertEqual(api["select"](meta)[1], asset)
         for changes in [dict(tag_name="main"), dict(draft=True), dict(prerelease=True),
                         dict(assets=[asset,asset]), dict(assets=[dict(asset,digest="")]),
@@ -49,7 +50,7 @@ class UpdateTests(unittest.TestCase):
     def test_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            current, previous = base/"luma-0.11.0", base/"luma-0.10.3"
+            current, previous = base/"luma-0.12.0", base/"luma-0.10.3"
             current.mkdir()
             (current/"PREVIOUS").write_text(previous.name)
             service = base/"service"
@@ -63,6 +64,147 @@ class UpdateTests(unittest.TestCase):
                 self.assertFalse(api["entry"](current).exists())
                 self.assertEqual(api["entry"](previous).read_text(),"old")
                 self.assertIn(str(previous),service.read_text())
+
+
+
+class ScheduleTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.data = self.base / "data"
+        self.units = self.base / "units"
+        self.units.mkdir()
+        self.control = Mock()
+        self.clock = datetime(2026, 12, 21, 8, 10).timestamp()
+        self.system = patch.dict(api, DATA=self.data, UNITS=self.units, SYSTEMD=self.base,
+                                 PACMAN_LOCK=self.base / "lock", systemctl=self.control,
+                                 ROOT=self.base / "luma-0.12.0", SESSIONS=self.base, time=Mock())
+        self.system.start()
+        self.addCleanup(self.system.stop)
+        api["time"].time.return_value = self.clock
+
+    def test_off_by_default_and_schedule(self):
+        initial = api["main"](["status"])
+        self.assertFalse(initial["autoInstall"])
+        self.assertFalse(self.data.exists())
+        self.control.assert_not_called()
+        result = api["schedule"](["1", "1", "0", "5", "23", "17"])
+        self.assertEqual(result["nextRun"], "2026-12-25 23:17")
+        self.assertTrue(result["autoInstall"])
+        self.assertFalse(result["autoPackages"])
+        self.assertIn("OnCalendar=Fri *-*-* 23:17:00", (self.units / "luma-auto-update.timer").read_text())
+        self.assertIn("Persistent=true", (self.units / "luma-auto-update.timer").read_text())
+        self.assertIn("/luma-0.12.0/bin/luma-update scheduled", (self.units / "luma-auto-update.service").read_text())
+        self.control.assert_any_call("enable", "luma-auto-update.timer")
+        self.control.assert_any_call("restart", "luma-auto-update.timer")
+        self.assertEqual(api["schedule"](["1","1","1","0","8","09"])["nextRun"], "2026-12-22 08:09")
+        self.assertFalse(api["schedule"](["0","0","0","0","0","0"])["autoInstall"])
+        self.control.assert_any_call("disable", "--now", "luma-auto-update.timer")
+
+    def test_pause_resume_and_expiry(self):
+        api["schedule"](["1","0","1","0","9","0"])
+        for interval in ("1", "4", "24", "168", "720"):
+            s = api["pause"](interval)
+            self.assertTrue(s["paused"])
+            self.assertEqual(s["pause"] - self.clock, 3600 * int(interval))
+        self.assertFalse(api["pause"]("0")["paused"])
+        self.assertEqual(api["pause"]("24")["nextRun"], "2026-12-22 09:00")
+        api["time"].time.return_value = self.clock + 86400
+        self.assertFalse(api["status"]()["paused"])
+
+    def test_schedule_rejects_malformed_or_missing_sources(self):
+        for data in ["1 0 0 0 0 0", "1 1 0 8 12 43", "1 0 1 7 24 0",
+                     "1 1 1 0 13 60", "0 1 1 5 3", "1 1 1 -1 3 3", "true 1 0 0 3 4"]:
+            with self.assertRaises(ValueError):
+                api["schedule"](data.split())
+        for value in ["721", "-1", "invalid", "3.5"]:
+            with self.assertRaises(ValueError):
+                api["pause"](value)
+        self.control.assert_not_called()
+        self.assertFalse(self.data.exists())
+
+    def test_missed_run_before_opt_in_and_pause_skip(self):
+        run = Mock(return_value="Arch complete")
+        with patch.dict(api, upgrade=run, fetch=Mock(side_effect=AssertionError)):
+            api["scheduled"]()
+            api["schedule"](["1","0","1","0","9","0"])
+            api["scheduled"]()
+            api["pause"]("4")
+            api["time"].time.return_value = self.clock + 3600
+            api["scheduled"]()
+            run.assert_not_called()
+            api["time"].time.return_value = self.clock + 25 * 3600
+            api["scheduled"]()
+            run.assert_called_once_with()
+            self.assertIn("Arch complete", api["status"]()["lastRun"])
+
+    def test_only_luma_and_failure_history(self):
+        apply = Mock(return_value="Updated Luma")
+        with patch.dict(api, upgrade=Mock(side_effect=AssertionError), apply=apply,
+                        select=lambda _: ("v0.13.0", asset), fetch=lambda *_: b"{}"):
+            api["schedule"](["1","1","0","0","9","0"])
+            api["time"].time.return_value = self.clock + 3600
+            api["scheduled"]()
+            apply.assert_called_once_with("v0.13.0", asset)
+            self.assertIn("Updated Luma", api["status"]()["lastRun"])
+            with patch.dict(api, fetch=Mock(side_effect=ValueError("Network unavailable"))):
+                with self.assertRaises(ValueError):
+                    api["scheduled"]()
+            self.assertIn("Network unavailable", api["status"]()["lastRun"])
+
+    def test_rebind_and_preserve_custom_units(self):
+        args = ["1","1","1","0","12","00"]
+        custom = self.units / "luma-auto-update.service"
+        custom.write_text("# user supplied")
+        with self.assertRaises(ValueError):
+            api["schedule"](args)
+        self.assertEqual(custom.read_text(), "# user supplied")
+        custom.unlink()
+        api["schedule"](args)
+        with patch.dict(api, ROOT=self.base / "luma-0.13.0"):
+            api["configure"](api["read_plan"](), rebind=True)
+            self.assertIn("luma-0.13.0/bin/luma-update scheduled", custom.read_text())
+        original = custom.read_bytes()
+        self.control.side_effect = ValueError("systemd failed")
+        with self.assertRaises(ValueError):
+            api["schedule"](["0","1","0","0","2","30"])
+        self.assertTrue(api["status"]()["autoInstall"])
+        self.assertEqual(custom.read_bytes(), original)
+
+    def test_package_preview_and_full_transaction(self):
+        with patch.object(subprocess,"run") as run:
+            run.return_value = subprocess.CompletedProcess([],0,"foo 1 -> 2\nbar 3 -> 4\n","")
+            response = api["main"](["packages"])
+            self.assertEqual(response["packages"], ["foo 1 → 2","bar 3 → 4"])
+            self.assertEqual(response["count"],2)
+            self.assertEqual(run.call_args.args[0], ["/usr/bin/checkupdates"])
+            self.assertTrue(run.call_args.kwargs["env"]["CHECKUPDATES_DB"].startswith("/tmp/luma-check-"))
+            run.return_value = subprocess.CompletedProcess([],2,"","")
+            self.assertEqual(api["packages"]()["count"],0)
+            run.return_value = subprocess.CompletedProcess([],0,"","")
+            api["upgrade"]()
+            self.assertEqual(run.call_args.args[0], ["/usr/bin/pacman","-Syu","--needed","--noconfirm"])
+            (self.base / "lock").touch()
+            with self.assertRaises(ValueError):
+                api["upgrade"]()
+
+    def test_incomplete_check_warns_about_cached_source(self):
+        sync = self.base / "temp/sync"
+        sync.mkdir(parents=True)
+        (sync / "core.db").write_bytes(b"fresh")
+        cache = self.base / "cache/sync"
+        cache.mkdir(parents=True)
+        (cache / "custom.db").write_bytes(b"cached")
+        with patch.object(subprocess, "check_output", side_effect=["core\ncustom\n",str(cache.parent)]), \
+             patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([],0,"foo 2 -> 3\n","")) as query:
+            rows, warning = api["incomplete_check"](str(sync.parent))
+            self.assertIn("custom", warning)
+            self.assertIn("cached",warning)
+            self.assertEqual(rows, ["foo 2 -> 3"])
+            self.assertEqual((sync / "custom.db").read_bytes(), b"cached")
+            self.assertEqual((sync / "core.db").read_bytes(), b"fresh")
+            self.assertIn("-Qu",query.call_args.args[0])
 
 
 if __name__ == "__main__":

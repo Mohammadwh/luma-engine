@@ -4,9 +4,9 @@ set -euo pipefail
 umask 022
 root="$(cd "$(dirname "$0")/.." && pwd)"
 stage="$(realpath -e "${1:-$root/build-session/stage}")"
-dest=/usr/local/lib/luma-0.11.0
+dest=/usr/local/lib/luma-0.12.0
 sessions=/usr/share/wayland-sessions
-entry="$sessions/luma-0.11.0.desktop"
+entry="$sessions/luma-0.12.0.desktop"
 if [[ $EUID != 0 ]]; then
     echo "Install as an administrator with sudo scripts/install-session.sh '$stage'" >&2
     exit 1
@@ -50,7 +50,7 @@ test -x "$stage/bin/luma-file-chooser"
 test -x "$stage/bin/luma-auth"
 test -x "$stage/bin/luma-update"
 test -x "$stage/bin/luma-widget-service"
-for part in UpdatePanel AssistPanel WidgetActions WaterTracker WidgetInbox MusicLyrics ChatSidebar; do
+for part in UpdatePanel UpdateCenter DropShelf FilePeek WorkspaceProfiles AssistPanel WidgetActions WaterTracker WidgetInbox MusicLyrics ChatSidebar; do
     test -s "$stage/share/luma/desktop/$part.qml"
 done
 test -s "$stage/share/luma/desktop/Authorize.qml"
@@ -87,12 +87,12 @@ for part in Main.qml LoginFace.qml metadata.desktop theme.conf wallpaper.png; do
     if ! "$install_greeter"; then
         # Replace only the exact stock entry point from the previous build.
         if [[ "$part" == Main.qml && ${2:-} == --upgrade && ! -L "$greeter/$part" && -f "$greeter/$part" ]] &&
-            [[ $(sha256sum "$greeter/$part" | cut -d' ' -f1) =~ ^(7cc77cfff0df816da6e8bd8d0a9dcd869ab32e65fedb14fb53a189facffcd758|22ac4f9b3d88dc4676b79ddb744917703b0c13ed0f2cf0d1dd1caa1a93a782ce|33bad8223d86f316dad6dd28ba691dde51031e137cc7122cb9e3759056dbebf5|e9f7d803d3022c2a65c8785cf1848f91a17f76986c15faa67ef2bdb67fdd4eca)$ ]]; then
+            [[ $(sha256sum "$greeter/$part" | cut -d' ' -f1) =~ ^(bb1ad276d36c567f99b6594cc17a83cd24993d643cf053a8b5c339fa5985609f|7cc77cfff0df816da6e8bd8d0a9dcd869ab32e65fedb14fb53a189facffcd758|22ac4f9b3d88dc4676b79ddb744917703b0c13ed0f2cf0d1dd1caa1a93a782ce|33bad8223d86f316dad6dd28ba691dde51031e137cc7122cb9e3759056dbebf5|e9f7d803d3022c2a65c8785cf1848f91a17f76986c15faa67ef2bdb67fdd4eca)$ ]]; then
             refresh_main=true
             continue
         fi
         [[ ! -L "$greeter/$part" && -f "$greeter/$part" ]] && cmp -s "$stage/share/luma/login/$part" "$greeter/$part" || {
-            if "$upgrade"; then
+            if "$upgrade" || [[ -n $previous ]]; then
                 echo "Keeping customized greeter at $greeter ($part differs)." >&2
                 refresh_main=false
                 break
@@ -219,5 +219,9 @@ if [[ -n $previous ]]; then
     echo "Saved $previous as the rollback version."
 fi
 trap - EXIT
+# Only refresh an existing opt-in. A new installation never starts a timer.
+if [[ -f /var/lib/luma-update/schedule.json ]]; then
+    "$dest/bin/luma-update" rebind >/dev/null || echo "Check the automatic update schedule in Settings." >&2
+fi
 if ! rmdir "$backup" 2>/dev/null; then echo "Previous files saved in $backup"; fi
-echo 'Luma (Eclipse 0.11.0) is now available in the session chooser.'
+echo 'Luma (Eclipse 0.12.0) is now available in the session chooser.'

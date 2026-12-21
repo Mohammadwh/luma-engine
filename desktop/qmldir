@@ -16,6 +16,7 @@ DropShelf 1.0 DropShelf.qml
 WorkspaceProfiles 1.0 WorkspaceProfiles.qml
 Photos 1.0 Photos.qml
 Settings 1.0 Settings.qml
+UpdateCenter 1.0 UpdateCenter.qml
 Languages 1.0 Languages.qml
 CalendarPanel 1.0 CalendarPanel.qml
 TaskMenu 1.0 TaskMenu.qml

@@ -19,15 +19,15 @@ cd luma-engine
 bash scripts/install-arch.sh
 ```
 
-Reboot and select **Luma (Eclipse 0.11.0)** on the sign-in screen.
+Reboot and select **Luma (Eclipse 0.12.0)** on the sign-in screen.
 
 The build log is in build-session/install-*.log. Use LUMA_JOBS=1 on low-memory machines. Repeat installation backs up the matching session under /usr/local/lib/.luma-backup.*. Custom greeter files and other display managers are preserved. Use a working graphics driver with DRM/KMS and enable 3D acceleration in a VM.
 
-On a fresh system the installer selects the bundled Luma greeter for the first boot. Upgrades leave the selected theme, image and user profile unchanged. To opt in on an older installation with no local SDDM theme selection, run `sudo /usr/local/lib/luma-0.11.0/bin/luma-login-theme install-default`. This does not reset an existing profile.
+On a fresh system the installer selects the bundled Luma greeter for the first boot. Upgrades leave the selected theme, image and user profile unchanged. To opt in on an older installation with no local SDDM theme selection, run `sudo /usr/local/lib/luma-0.12.0/bin/luma-login-theme install-default`. This does not reset an existing profile.
 
 ### If the session returns to sign-in
 
-Check `~/.local/share/sddm/wayland-session.log` and `sudo journalctl -b -u sddm` before retrying. If the primary GPU has no usable renderer, Luma switches to software mode automatically. To select it manually, try **Luma (Software)** in the session selector. This runs the desktop inside Weston using software rendering and still requires a working DRM/KMS display. It is slower and lacks native display configuration, screen sharing and some system controls. Choose **Luma (Eclipse 0.11.0)** to return to the native session.
+Check `~/.local/share/sddm/wayland-session.log` and `sudo journalctl -b -u sddm` before retrying. If the primary GPU has no usable renderer, Luma switches to software mode automatically. To select it manually, try **Luma (Software)** in the session selector. This runs the desktop inside Weston using software rendering and still requires a working DRM/KMS display. It is slower and lacks native display configuration, screen sharing and some system controls. Choose **Luma (Eclipse 0.12.0)** to return to the native session.
 
 ## Desktop widgets and animated backgrounds
 
@@ -63,9 +63,18 @@ Open **Settings → Personalization → Desktop widgets**. The ii, iRiS, Python 
 - Open **Background apps → Pin**, select tray icons and choose **Done**, or drag an icon onto the taskbar. **Shift+right-click** removes a pin. Pins return when their apps start again.
 - Use the clock on a notification to **Snooze** for 5 or 15 minutes, 1 hour or 4 hours. **Snoozed → Show now** brings it back early. Pending reminders are cleared at sign-out.
 
-## 0.11.0 essentials
+## 0.12.0 essentials
 
-- **Settings → System → Luma Update** shows the version, source revision and live service restart counts. Daily checks are opt-in. Confirm an update to fetch the current stable GitHub binary, check its SHA-256 against release metadata and install it with Polkit authorization. When upgrading from a supported prior version, use Roll back to select the preceding desktop at next sign-in. Packages and personal files are retained. The session choice changes after sign-out.
+### Settings → Updates
+
+- **Check for updates** checks Luma and Arch independently. You can also check either source on its own. Arch previews use a temporary database. If a configured repository is offline, the preview identifies it and marks any cached results. **Upgrade all** runs a full `pacman -Syu --needed --noconfirm` against all configured pacman repositories after confirmation. AUR helpers are outside this workflow.
+- **Install updates automatically** is off by default. Choose Luma, Arch packages, or both. Set a local time and a daily or weekly schedule, then save with administrator approval. A persistent systemd timer runs even when Settings is closed. A missed run can start after boot. Package upgrades may require manual intervention. Luma never reboots automatically.
+- Pause background checks and installations for 1 or 4 hours, 1 day, 1 week or 30 days. Resume early at any time. Manual actions stay available. Pausing leaves an ongoing transaction alone. The separate daily check switch only controls notifications for the current user.
+- Stable Luma downloads are checked against the SHA-256 in GitHub release metadata. Sign out and back in to use a new version. **Roll back** restores the previous desktop selection and switches automatic installation off. Installed packages and personal files stay in place.
+- **Settings → System** still provides service status, diagnostics and crash history. For a failed unattended run, check the last result in Updates or `journalctl -u luma-auto-update.service`.
+
+### Desktop and system
+
 - The lock and greeter use Luma's own login face. Activating the Luma sign-in theme on a system with a Ryoku session wrapper selects the stock SDDM launcher and X11 greeter. The desktop itself stays on Wayland. Restore undoes the managed override.
 - Select a monitor before changing its wallpaper or brightness. External monitors must expose DDC/CI and a usable I²C bus. For fullscreen content, video playback and unnecessary widget updates pause on the covered output.
 - **Personalization → Profiles** can save or restore a private, unencrypted `.luma-profile` file. Keep it private. It includes local widget content and supported media up to 512 MiB. Apps, passwords and online permissions do not transfer.

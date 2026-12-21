@@ -1,16 +1,20 @@
 #pragma once
 #include <QCoreApplication>
-#include <QDir>
+#include <QEventLoop>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QTimer>
+#include <memory>
 
 class LumaUpdate final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(QString operation READ operation NOTIFY changed)
     Q_PROPERTY(QString notice READ notice NOTIFY changed)
     Q_PROPERTY(QString latest READ latest NOTIFY changed)
     Q_PROPERTY(QString status READ status NOTIFY changed)
@@ -18,27 +22,33 @@ class LumaUpdate final : public QObject {
     Q_PROPERTY(bool canRollback READ canRollback NOTIFY changed)
     Q_PROPERTY(bool automatic READ automatic WRITE setAutomatic NOTIFY changed)
     Q_PROPERTY(bool available READ available NOTIFY changed)
-    QString note, tag, report;
-    bool newer = false, working = false;
-    QSettings prefs{"Luma", "Update"};
-    QTimer daily;
-    QString helper() const { return QCoreApplication::applicationDirPath() + "/luma-update"; }
+    Q_PROPERTY(QString lumaMessage READ lumaMessage NOTIFY changed)
+    Q_PROPERTY(QString packageMessage READ packageMessage NOTIFY changed)
+    Q_PROPERTY(bool packagesChecked READ packagesChecked NOTIFY changed)
+    Q_PROPERTY(int packageCount READ packageCount NOTIFY changed)
+    Q_PROPERTY(QStringList packages READ packages NOTIFY changed)
+    Q_PROPERTY(bool scheduleReady READ scheduleReady NOTIFY changed)
+    Q_PROPERTY(bool autoInstall READ autoInstall NOTIFY changed)
+    Q_PROPERTY(bool autoLuma READ autoLuma NOTIFY changed)
+    Q_PROPERTY(bool autoPackages READ autoPackages NOTIFY changed)
+    Q_PROPERTY(int day READ day NOTIFY changed)
+    Q_PROPERTY(int hour READ hour NOTIFY changed)
+    Q_PROPERTY(int minute READ minute NOTIFY changed)
+    Q_PROPERTY(bool paused READ paused NOTIFY changed)
+    Q_PROPERTY(QString pausedUntil READ pausedUntil NOTIFY changed)
+    Q_PROPERTY(QString nextRun READ nextRun NOTIFY changed)
+    Q_PROPERTY(QString lastRun READ lastRun NOTIFY changed)
 
   public:
     explicit LumaUpdate(QObject *parent, bool background = false) : QObject(parent) {
-        connect(&daily, &QTimer::timeout, this, [this] {
-            if (automatic() && !busy())
-                run("check");
-        });
         if (background && !qEnvironmentVariableIsSet("LUMA_PRIVATE_PREVIEW")) {
+            connect(&daily, &QTimer::timeout, this, &LumaUpdate::dailyCheck);
             daily.start(24 * 60 * 60 * 1000);
-            QTimer::singleShot(40000, this, [this] {
-                if (automatic() && !busy())
-                    run("check");
-            });
+            QTimer::singleShot(40000, this, &LumaUpdate::dailyCheck);
         }
     }
-    bool busy() const { return working; }
+    bool busy() const { return !action.isEmpty(); }
+    QString operation() const { return action; }
     bool automatic() {
         prefs.sync();
         return prefs.value("automatic", false).toBool();
@@ -46,14 +56,32 @@ class LumaUpdate final : public QObject {
     void setAutomatic(bool enabled) {
         prefs.setValue("automatic", enabled);
         prefs.sync();
+        if (prefs.status() != QSettings::NoError)
+            note = "Could not save update notifications.";
         emit changed();
     }
     QString notice() const { return note; }
     QString status() const { return report; }
     QString latest() const { return tag; }
     bool available() const { return newer; }
+    QString lumaMessage() const { return releaseNote; }
+    QString packageMessage() const { return archNote; }
+    bool packagesChecked() const { return count >= 0; }
+    int packageCount() const { return qMax(0, count); }
+    QStringList packages() const { return rows; }
+    bool scheduleReady() const { return !schedule.isEmpty(); }
+    bool autoInstall() const { return schedule.value("autoInstall").toBool(); }
+    bool autoLuma() const { return schedule.value("autoLuma").toBool(true); }
+    bool autoPackages() const { return schedule.value("autoPackages").toBool(true); }
+    int day() const { return schedule.value("day").toInt(); }
+    int hour() const { return schedule.value("hour").toInt(3); }
+    int minute() const { return schedule.value("minute").toInt(); }
+    bool paused() const { return schedule.value("paused").toBool(); }
+    QString pausedUntil() const { return schedule.value("pausedUntil").toString(); }
+    QString nextRun() const { return schedule.value("nextRun").toString(); }
+    QString lastRun() const { return schedule.value("lastRun").toString(); }
     bool canRollback() const {
-        return QFile::exists(QCoreApplication::applicationDirPath() + "/../PREVIOUS");
+        return !switched && QFile::exists(QCoreApplication::applicationDirPath() + "/../PREVIOUS");
     }
     QString revision() const {
         auto value = QCoreApplication::applicationVersion();
@@ -62,59 +90,167 @@ class LumaUpdate final : public QObject {
             value += " · " + QString::fromLatin1(f.read(10)).trimmed();
         return value;
     }
+
     Q_INVOKABLE void run(const QString &op) {
-        if (working || !QStringList{"check", "install", "rollback", "health"}.contains(op))
-            return;
-        const bool admin = op == "install" || op == "rollback";
-        if ((op == "install" && !newer) || (op == "rollback" && !canRollback()))
-            return;
-        if (admin && !helper().startsWith("/usr/local/lib/luma-")) {
-            note = "Install Luma system-wide before using this action.";
+        if (busy()) return;
+        if (op == "check" || op == "check-luma")
+            start(op, {"check"});
+        else if (op == "check-packages")
+            start(op, {"packages"});
+        else if (op == "health" || op == "status")
+            start(op, {op});
+        else if (op == "install" && available())
+            start(op, {op, tag}, true);
+        else if (op == "upgrade" || (op == "rollback" && canRollback()))
+            start(op, {op}, true);
+    }
+
+    Q_INVOKABLE void saveSchedule(bool enabled, bool luma, bool arch, int weekday, int h, int m) {
+        if (busy() || !scheduleReady()) return;
+        if ((enabled && !luma && !arch) || !validTime(weekday, h, m)) {
+            note = "Select an update source and a valid local time.";
             emit changed();
             return;
         }
-        auto *p = new QProcess(this);
-        QStringList args{op};
-        if (op == "install")
-            args << tag;
-        if (admin)
-            args = QStringList{"--disable-internal-agent", helper()} + args;
-        working = true;
-        if (op != "health")
-            note = admin ? "Waiting for authorization and verification…" : "Checking GitHub releases…";
-        emit changed();
-        auto finish = [this, p, op, admin](int code) {
-            auto result = QJsonDocument::fromJson(p->readAllStandardOutput()).object();
-            QString message = result.value("message").toString();
-            if (message.isEmpty())
-                message = code == 126 ? "Authorization cancelled."
-                                      : "Unable to finish. Check network access and authorization.";
-            if (op == "health")
-                report = message;
-            else
-                note = message;
-            if (op == "check") {
-                tag = result.value("tag").toString();
-                newer = code == 0 && result.value("available").toBool();
-                if (newer)
-                    emit updateReady(tag);
-            }
-            if (admin && code == 0)
-                newer = false;
-            working = false;
-            p->deleteLater();
-            emit changed();
-        };
-        connect(p, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus s) {
-            finish(s == QProcess::NormalExit ? code : -1);
-        });
-        connect(p, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError e) {
-            if (e == QProcess::FailedToStart)
-                finish(-1);
-        });
-        p->start(admin ? "/usr/bin/pkexec" : helper(), args);
+        start("schedule", {"schedule", QString::number(enabled), QString::number(luma), QString::number(arch),
+                           QString::number(weekday), QString::number(h), QString::number(m)}, true);
     }
+
+    Q_INVOKABLE void pause(int hours) {
+        if (busy() || !scheduleReady() || hours < 0 || hours > 720) return;
+        start("pause", {"pause", QString::number(hours)}, true);
+    }
+
   signals:
     void changed();
-    void updateReady(const QString &tag);
+    void updateReady(const QString &summary);
+
+  private:
+    friend class LumaUpdateTest;
+    QString helper = QCoreApplication::applicationDirPath() + "/luma-update";
+    QString action, note, tag, report, releaseNote, archNote;
+    QStringList rows;
+    int count = -1;
+    bool newer = false, switched = false;
+    QJsonObject schedule;
+    QSettings prefs{"Luma", "Update"};
+    QTimer daily;
+    std::unique_ptr<QEventLoopLocker> transaction;
+
+    static bool validTime(int d, int h, int m) {
+        return d >= 0 && d <= 7 && h >= 0 && h <= 23 && m >= 0 && m <= 59;
+    }
+    static bool validSchedule(const QJsonObject &s) {
+        return s.value("autoInstall").isBool() && s.value("autoLuma").isBool()
+            && s.value("autoPackages").isBool() && s.value("paused").isBool()
+            && validTime(s.value("day").toInt(-1), s.value("hour").toInt(-1), s.value("minute").toInt(-1));
+    }
+    void dailyCheck() {
+        // The shell and Settings are separate processes. Re-read the system
+        // pause each time, and skip background network access on a read error.
+        if (!busy() && automatic()) start("daily", {"status"});
+    }
+    void start(const QString &op, QStringList args, bool admin = false) {
+        if (admin) {
+            static const QRegularExpression installed(
+                R"(^/usr/local/lib/luma-[0-9]+\.[0-9]+\.[0-9]+/bin/luma-update$)");
+            if (!installed.match(helper).hasMatch() || qEnvironmentVariableIsSet("LUMA_PRIVATE_PREVIEW")) {
+                note = "Open Settings from the installed Luma session to make this change.";
+                emit changed();
+                return;
+            }
+            // Closing the last Settings window must not destroy a running
+            // pkexec process halfway through a package transaction.
+            transaction = std::make_unique<QEventLoopLocker>();
+            args = QStringList{"--disable-internal-agent", helper} + args;
+            note = "Waiting for authorization and completion…";
+        } else if (op == "check" || op == "check-luma" || op == "check-packages") {
+            note = op == "check-packages" ? "Checking Arch packages…" : "Checking Luma releases…";
+        }
+        action = op;
+        emit changed();
+        launch(admin ? "/usr/bin/pkexec" : helper, args);
+    }
+    void launch(const QString &program, const QStringList &args) {
+        auto *process = new QProcess(this);
+        const auto command = transaction ? action : args.first();
+        auto finish = [this, process, command](int code) {
+            const auto result = QJsonDocument::fromJson(process->readAllStandardOutput()).object();
+            process->deleteLater();
+            complete(command, code, result);
+        };
+        connect(process, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus s) {
+            finish(s == QProcess::NormalExit ? code : -1);
+        });
+        connect(process, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError e) {
+            if (e == QProcess::FailedToStart) finish(-1);
+        });
+        process->setStandardErrorFile(QProcess::nullDevice());
+        process->start(program, args);
+    }
+    void complete(const QString &command, int code, const QJsonObject &result) {
+        QString message = result.value("message").toString();
+        const bool ok = code == 0 && !result.isEmpty();
+        if (message.isEmpty())
+            message = code == 126 ? "Authorization cancelled." : "Unable to complete the update request.";
+        const bool background = action == "daily";
+        if (command == "status" || command == "schedule" || command == "pause") {
+            if (ok && validSchedule(result)) {
+                schedule = result;
+                if (command != "status") note = message;
+                if (background && !paused() && automatic()) {
+                    launch(helper, {"check"});
+                    return;
+                }
+            } else {
+                if (command == "status") schedule = {};
+                note = ok ? "Could not read update preferences." : message;
+            }
+        } else if (command == "health") {
+            report = message;
+        } else if (command == "check") {
+            tag = ok ? result.value("tag").toString() : QString();
+            newer = !switched && !tag.isEmpty() && result.value("available").toBool();
+            releaseNote = message;
+            if (action == "check" || background) {
+                note = "Checking Arch packages…";
+                emit changed();
+                launch(helper, {"packages"});
+                return;
+            }
+            note.clear();
+        } else if (command == "packages") {
+            archNote = message;
+            count = ok ? result.value("count").toInt(-1) : -1;
+            rows.clear();
+            if (packagesChecked()) {
+                for (const auto &row : result.value("packages").toArray()) {
+                    if (row.isString()) rows.append(row.toString());
+                    if (rows.size() >= 300) break;
+                }
+            }
+            note.clear();
+            if (background && automatic()) {
+                QStringList updates;
+                if (newer) updates << "Luma " + tag;
+                if (count > 0) updates << QString("%1 Arch package%2").arg(count).arg(count == 1 ? "" : "s");
+                if (!updates.isEmpty()) emit updateReady(updates.join(" · "));
+            }
+        } else {
+            note = message;
+            if (ok && (command == "install" || command == "rollback")) {
+                switched = true;
+                newer = false;
+                releaseNote = message;
+            }
+            if (ok && command == "upgrade") {
+                count = -1;
+                rows.clear();
+                archNote = message;
+            }
+        }
+        transaction.reset();
+        action.clear();
+        emit changed();
+    }
 };

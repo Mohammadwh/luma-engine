@@ -1,10 +1,13 @@
 #!/usr/bin/python3 -I
-"""Updates only the installed Luma session. No paths or URLs accepted from the caller."""
+"""Updates the installed Luma session and Arch packages. No paths or URLs accepted from the caller."""
+import time
+from datetime import datetime, timedelta
 import fcntl
 import hashlib
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess as sp
 import sys
@@ -18,7 +21,7 @@ SESSIONS = Path("/usr/share/wayland-sessions")
 SERVICE = Path("/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.luma.service")
 REPO = "Mohammadwh/luma-engine"
 LATEST = "https://api.github.com/repos/" + REPO + "/releases/latest"
-VERSION = "0.11.0"
+VERSION = "0.12.0"
 MAX = 256 * 1024**2
 
 
@@ -160,6 +163,268 @@ def apply(tag, asset):
     return tag + " installed. Sign out and back in to switch."
 
 
+# checkupdates synchronizes its own disposable database. The live sync
+# database must only be refreshed as part of a full Arch upgrade.
+def incomplete_check(tmp):
+    # A configured third-party repository can be temporarily offline. Fill
+    # only missing databases from the last sync, and only for this preview.
+    # Installation always rechecks every configured source with pacman -Syu.
+    env = dict(os.environ, LC_ALL="C", PATH="/usr/bin")
+    sync = Path(tmp) / "sync"
+    repos = sp.check_output(["/usr/bin/pacman-conf", "--repo-list"], text=True, env=env).splitlines()
+    missing = [name for name in repos if not (sync / (name + ".db")).is_file()]
+    message = "Could not refresh Arch repositories. Check the mirrors and network."
+    require(missing and sync.is_dir() and all(re.fullmatch(r"[a-zA-Z0-9@+_.-]+", name) for name in repos),
+            message)
+    cached = Path(sp.check_output(["/usr/bin/pacman-conf", "DBPath"], text=True, env=env).strip()) / "sync"
+    pending = ", ".join(missing)[:140]
+    for name in missing:
+        for suffix in (".db", ".db.sig"):
+            src = cached / (name + suffix)
+            if suffix == ".db":
+                require(src.is_file(), f"Cannot refresh {pending}. No local database available.")
+            if src.is_file():
+                shutil.copyfile(src, sync / src.name)
+    query = sp.run(["/usr/bin/pacman", "-Qu", "--color", "never", "--dbpath", tmp],
+                   capture_output=True, text=True, errors="replace", env=env, timeout=30)
+    require(query.returncode in (0, 1) and "error:" not in query.stderr, message)
+    rows = [line for line in query.stdout.splitlines() if "[" not in line]
+    return rows, f"Could not refresh {pending}. Showing cached data for those repositories. Retry before upgrading."
+
+
+def packages():
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="luma-check-") as tmp:
+        try:
+            check = sp.run(["/usr/bin/checkupdates"], capture_output=True,
+                           env=dict(os.environ, LC_ALL="C", PATH="/usr/bin", CHECKUPDATES_DB=tmp),
+                           timeout=150, text=True, errors="replace")
+        except FileNotFoundError:
+            raise ValueError("Install pacman-contrib and fakeroot to check for Arch updates.") from None
+        except sp.TimeoutExpired:
+            raise ValueError("Arch mirrors timed out. Try again later.") from None
+        warning = ""
+        if check.returncode not in (0, 2):
+            lines, warning = incomplete_check(tmp)
+        else:
+            lines = check.stdout.splitlines() if check.returncode == 0 else []
+    rows = [line.strip().replace(" -> ", " → ")[:320] for line in lines if line.strip()]
+    n = len(rows)
+    return dict(count=n, packages=rows[:300], incomplete=bool(warning), message=warning or (
+        "Arch packages are up to date." if not n else
+        "1 package update available." if n == 1 else f"{n} package updates available."))
+
+
+PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
+
+
+def upgrade():
+    require(not PACMAN_LOCK.exists(), "Pacman is busy. Finish the other transaction first.")
+    # No package arguments, forced overwrites, partial sync or automatic reboot.
+    result = sp.run(["/usr/bin/pacman", "-Syu", "--needed", "--noconfirm"],
+                    stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.PIPE, text=True, errors="replace")
+    if result.returncode:
+        errors = [line for line in result.stderr.splitlines() if line.startswith("error:")]
+        detail = errors[-1][:220] if errors else "Review /var/log/pacman.log and run pacman -Syu in a terminal."
+        if "synchronize all databases" in detail:
+            detail = "One or more repositories are unavailable. Check the mirrors and try again."
+        raise ValueError("Arch upgrade failed. " + detail)
+    return "Arch upgrade completed. A restart may be needed."
+
+
+DATA = Path("/var/lib/luma-update")
+SYSTEMD = Path("/run/systemd/system")
+UNITS = Path("/etc/systemd/system")
+UNIT = "luma-auto-update"
+MARKER = "# Managed by Luma Update\n"
+DAYS = ("", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+DEFAULTS = dict(autoInstall=False, autoLuma=True, autoPackages=True, day=0, hour=3, minute=0, pause=0, start=0)
+
+
+def validate(p):
+    require(isinstance(p, dict) and all(type(p.get(k)) is type(v) for k, v in DEFAULTS.items())
+            and 0 <= p["day"] <= 7 and 0 <= p["hour"] <= 23 and 0 <= p["minute"] <= 59
+            and 0 <= p["pause"] < 2**36 and 0 <= p["start"] < 2**36
+            and (not p["autoInstall"] or p["autoLuma"] or p["autoPackages"]),
+            "Choose a valid time and at least one source for automatic installation.")
+    return {k: p[k] for k in DEFAULTS}
+
+
+def read_plan():
+    try:
+        return validate(json.loads((DATA / "schedule.json").read_bytes()))
+    except FileNotFoundError:
+        return DEFAULTS.copy()
+
+
+def save_data(name, data):
+    DATA.mkdir(mode=0o755, exist_ok=True)
+    stat = DATA.lstat()
+    require(DATA.is_dir() and not DATA.is_symlink() and stat.st_uid == os.geteuid()
+            and not stat.st_mode & 0o022, "Unsafe update settings directory.")
+    write_atomic(DATA / name, json.dumps(data).encode() + b"\n")
+
+
+def display_time(epoch):
+    return datetime.fromtimestamp(epoch).strftime("%Y-%m-%d %H:%M") if epoch else ""
+
+
+def next_due(plan, after):
+    # Calendar times follow the machine's local timezone, including DST.
+    start = datetime.fromtimestamp(after).date()
+    for i in range(15):
+        d = start + timedelta(days=i)
+        if plan["day"] and d.isoweekday() != plan["day"]:
+            continue
+        t = datetime(d.year, d.month, d.day, plan["hour"], plan["minute"])
+        candidate = int(t.timestamp())
+        if candidate > after and datetime.fromtimestamp(candidate) == t:
+            return candidate
+    raise ValueError("Cannot determine the next local update time.")
+
+
+def status(message=""):
+    p = read_plan()
+    now = int(time.time())
+    paused = p["pause"] > now
+    when = next_due(p, max(now, p["pause"] - 1)) if p["autoInstall"] else 0
+    try:
+        last = (DATA / "last.json").read_text()
+        last = json.loads(last)["summary"][:800]
+    except (FileNotFoundError, KeyError, ValueError, TypeError):
+        last = ""
+    return dict(p, paused=paused, pausedUntil=display_time(p["pause"]) if paused else "",
+                nextRun=display_time(when), lastRun=last, message=message)
+
+
+def units(plan):
+    day = DAYS[plan["day"]]
+    calendar = (day + " " if day else "") + f"*-*-* {plan['hour']:02}:{plan['minute']:02}:00"
+    return {
+        UNITS / (UNIT + ".service"): MARKER + f"""[Unit]
+Description=Luma scheduled updates
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists={entry(ROOT)}
+
+[Service]
+Type=oneshot
+ExecStart={ROOT}/bin/luma-update scheduled
+TimeoutStartSec=infinity
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+""",
+        UNITS / (UNIT + ".timer"): MARKER + f"""[Unit]
+Description=Luma automatic update schedule
+
+[Timer]
+OnCalendar={calendar}
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+"""}
+
+
+def systemctl(*args):
+    result = sp.run(["/usr/bin/systemctl", *args], stdin=sp.DEVNULL, capture_output=True, timeout=30)
+    require(result.returncode == 0, "Could not configure the Luma system timer. Check systemd.")
+
+
+def activate_timer(enable):
+    timer = UNIT + ".timer"
+    systemctl("daemon-reload")
+    if enable:
+        systemctl("enable", timer)
+        systemctl("restart", timer)
+        systemctl("is-active", "--quiet", timer)
+    else:
+        systemctl("disable", "--now", timer)
+
+
+def configure(p, rebind=False):
+    validate(p)
+    old = read_plan()
+    if not p["autoInstall"] and not old["autoInstall"]:
+        save_data("schedule.json", p)
+        return
+    require(SYSTEMD.is_dir() or rebind, "Systemd must be running to set an update schedule.")
+    desired = units(p)
+    original = {}
+    for path in desired:
+        require(not path.is_symlink(), "Custom update units were preserved.")
+        original[path] = path.read_bytes() if path.exists() else None
+        require(original[path] is None or original[path].startswith(MARKER.encode()),
+                "Custom update units were preserved.")
+    live = SYSTEMD.is_dir()
+    try:
+        if p["autoInstall"]:
+            for path, content in desired.items():
+                write_atomic(path, content.encode())
+        save_data("schedule.json", p)
+        if live:
+            activate_timer(p["autoInstall"])
+    except (ValueError, OSError, sp.SubprocessError):
+        save_data("schedule.json", old)
+        for path, content in original.items():
+            if content is None:
+                path.unlink(missing_ok=True)
+            else:
+                write_atomic(path, content)
+        if live:
+            try:
+                activate_timer(old["autoInstall"])
+            except (ValueError, OSError, sp.SubprocessError):
+                pass
+        raise
+
+
+def schedule(args):
+    require(len(args) == 6 and all(a in ("0", "1") for a in args[:3])
+            and all(re.fullmatch("[0-9]{1,2}", a) for a in args[3:]), "Invalid update preferences.")
+    p = dict(read_plan(), autoInstall=args[0] == "1", autoLuma=args[1] == "1", autoPackages=args[2] == "1",
+             day=int(args[3]), hour=int(args[4]), minute=int(args[5]))
+    validate(p)
+    # Never catch up on a scheduled run from before the user opted in.
+    p["start"] = next_due(p, time.time()) if p["autoInstall"] else 0
+    configure(p)
+    return status("Automatic installation schedule saved." if p["autoInstall"] else "Automatic installation is off.")
+
+
+def pause(hours):
+    require(re.fullmatch("[0-9]{1,3}", hours) and int(hours) <= 720, "Choose up to 720 hours.")
+    p = read_plan()
+    p["pause"] = int(time.time()) + int(hours) * 3600 if int(hours) else 0
+    save_data("schedule.json", p)
+    return status("Background updates paused." if p["pause"] else "Background updates resumed.")
+
+
+def scheduled():
+    p = read_plan()
+    now = int(time.time())
+    if not p["autoInstall"] or now < p["start"] or now < p["pause"]:
+        return dict(message="Automatic updates disabled, paused or not due.")
+    result = []
+    failed = False
+    try:
+        if p["autoPackages"]:
+            result.append(upgrade())
+        if p["autoLuma"]:
+            tag, asset = select(json.loads(fetch(LATEST, 2**20)))
+            if parts(tag) > parts(installed()):
+                result.append(apply(tag, asset))
+            else:
+                result.append("Luma is up to date.")
+    except (ValueError, OSError, sp.SubprocessError, KeyError, TypeError, tarfile.TarError) as error:
+        failed = True
+        result.append(str(error)[:300] if isinstance(error, ValueError) else "Update failed. Review the system journal.")
+    summary = display_time(now) + " · " + " ".join(result)
+    save_data("last.json", dict(summary=summary))
+    require(not failed, summary)
+    return dict(message=summary)
+
+
 def health():
     address = os.environ.get("LUMA_CONTROL")
     require(address, "Open Settings in a Luma desktop session.")
@@ -176,6 +441,10 @@ def health():
 
 
 def main(args):
+    if args == ["status"]:
+        return status()
+    if args == ["packages"]:
+        return packages()
     if args == ["health"]:
         return dict(message=health())
     if args == ["check"]:
@@ -187,10 +456,32 @@ def main(args):
     os.environ.update(PATH="/usr/bin", HOME="/root", LANG="C.UTF-8")
     os.chdir("/")
     os.umask(0o022)
-    with open("/run/luma-update.lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_NB | fcntl.LOCK_EX)
+    # Called by install-session during upgrades, including from an existing
+    # update operation that already holds the lock. No caller-supplied paths.
+    if args == ["rebind"]:
         active()
+        p = read_plan()
+        if p["autoInstall"]:
+            configure(p, rebind=True)
+        return dict(message="Schedule checked.")
+    with open("/run/luma-update.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_NB | fcntl.LOCK_EX)
+        except BlockingIOError:
+            raise ValueError("An update is already in progress.") from None
+        active()
+        if args[:1] == ["schedule"]:
+            return schedule(args[1:])
+        if len(args) == 2 and args[0] == "pause":
+            return pause(args[1])
+        if args == ["scheduled"]:
+            return scheduled()
+        if args == ["upgrade"]:
+            return dict(message=upgrade())
         if args == ["rollback"]:
+            plan = read_plan()
+            if plan["autoInstall"]:
+                configure(dict(plan, autoInstall=False))
             return dict(message=rollback())
         require(len(args) == 2 and args[0] == "install", "Unknown operation.")
         tag, asset = select(json.loads(fetch(LATEST, 2**20)))

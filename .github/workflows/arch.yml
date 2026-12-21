@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       draft_tag:
-        description: "Optional draft release tag (e.g. v0.11.0)"
+        description: "Optional draft release tag (e.g. v0.12.0)"
         type: string
         required: false
 permissions:
@@ -34,17 +34,19 @@ jobs:
           cd /home/builder/luma
           python scripts/test-login-theme.py
           python scripts/test-update.py
+          test -x /usr/bin/checkupdates
+          test -s build-session/stage/share/luma/desktop/UpdateCenter.qml
           python scripts/test-widget-service.py
           scripts/install-session.sh
           grep -Fxq 'Current=luma-eclipse' /etc/sddm.conf.d/zz-luma.conf
-          test -x /usr/local/lib/luma-0.11.0/bin/luma-software
-          test ! -e /usr/share/wayland-sessions/luma-software-0.11.0.desktop
-          test -x /usr/local/lib/luma-0.11.0/bin/luma-auth
-          test -x /usr/local/lib/luma-0.11.0/bin/luma-update
-          test -x /usr/local/lib/luma-0.11.0/bin/luma-widget-service
+          test -x /usr/local/lib/luma-0.12.0/bin/luma-software
+          test ! -e /usr/share/wayland-sessions/luma-software-0.12.0.desktop
+          test -x /usr/local/lib/luma-0.12.0/bin/luma-auth
+          test -x /usr/local/lib/luma-0.12.0/bin/luma-update
+          test -x /usr/local/lib/luma-0.12.0/bin/luma-widget-service
           test -x /usr/bin/whisper-cli
           test -x /usr/bin/ddcutil
-          test -s /usr/local/lib/luma-0.11.0/share/luma/desktop/Authorize.qml
+          test -s /usr/local/lib/luma-0.12.0/share/luma/desktop/Authorize.qml
           echo '[General]' > /usr/share/sddm/themes/luma-eclipse/theme.conf.user
           rm /etc/sddm.conf.d/zz-luma.conf
           scripts/install-session.sh build-session/stage --upgrade
@@ -137,13 +139,13 @@ jobs:
             if grep -q 'not found' <<<"$libs"; then echo "$libs"; exit 1; fi
           done
           grep -Fxq 'Current=luma-eclipse' /etc/sddm.conf.d/zz-luma.conf
-          test ! -e /usr/share/wayland-sessions/luma-software-0.11.0.desktop
-          test -x /usr/local/lib/luma-0.11.0/bin/luma-auth
-          test -x /usr/local/lib/luma-0.11.0/bin/luma-update
-          test -x /usr/local/lib/luma-0.11.0/bin/luma-widget-service
+          test ! -e /usr/share/wayland-sessions/luma-software-0.12.0.desktop
+          test -x /usr/local/lib/luma-0.12.0/bin/luma-auth
+          test -x /usr/local/lib/luma-0.12.0/bin/luma-update
+          test -x /usr/local/lib/luma-0.12.0/bin/luma-widget-service
           test -x /usr/bin/whisper-cli
           test -x /usr/bin/ddcutil
-          test -s /usr/local/lib/luma-0.11.0/share/luma/desktop/Authorize.qml
+          test -s /usr/local/lib/luma-0.12.0/share/luma/desktop/Authorize.qml
 
   draft:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft_tag != ''

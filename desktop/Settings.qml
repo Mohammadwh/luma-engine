@@ -34,7 +34,8 @@ DesktopWindow {
         readonly property string accountName: prefs?.anonymous ? "Account" : prefs?.displayName || info.user || "Local account"
         readonly property var sections: [
             ["Home","home","overview خانه"],
-            ["System","monitor","battery power storage device memory kernel system information about update rollback diagnostics crashes game mode performance بازی سیستم عیب‌یابی"],
+            ["System","monitor","battery power storage device memory kernel system information about diagnostics crashes game mode performance بازی سیستم عیب‌یابی"],
+            ["Updates","refresh-cw","system arch packages pacman luma update rollback automatic pause schedule آپدیت اپدیت به روزرسانی بروزرسانی به روز رسانی خودکار زمان بندی توقف موقت پکیج بسته لوما"],
             ["Bluetooth","bluetooth","devices pairing بلوتوث"],
             ["Network","globe","wi-fi wifi ethernet internet connections شبکه اینترنت وای فای"],
             ["Personalization","image","appearance themes شخصی سازی ظاهر"],
@@ -435,6 +436,12 @@ DesktopWindow {
                     active: content.sectionName === "Terminal"
                     visible: active
                     sourceComponent: TerminalLogo {}
+                }
+                Loader {
+                    width: parent.width
+                    active: content.sectionName === "Updates" && typeof lumaUpdate !== "undefined"
+                    visible: active
+                    sourceComponent: UpdateCenter {}
                 }
                 Column {
                     visible: content.sectionName === "System"
