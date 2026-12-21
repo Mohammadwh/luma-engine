@@ -138,7 +138,8 @@ Item {
     component Click: AbstractButton {
         id: button
         property bool selected: false
-        property bool roundHighlight: false
+        property bool hoverBadge: false
+        property bool roundHighlight: hoverBadge
         property string tip: text
         property string contextTarget: ""
         MouseArea {
@@ -169,18 +170,20 @@ Item {
             Rectangle {
                 objectName: button.objectName + "-highlight"
                 anchors.centerIn: parent
-                width: button.roundHighlight ? Math.min(parent.width,parent.height) : parent.width
+                width: button.hoverBadge ? Math.min(34, parent.width, parent.height)
+                     : button.roundHighlight ? Math.min(parent.width,parent.height) : parent.width
                 height: button.roundHighlight ? width : parent.height
                 radius: button.roundHighlight ? width / 2 : bar.buttonRadius
                 color: button.down ? Qt.lighter(bar.activeFill,1.15) : button.selected ? bar.activeFill :
                        button.hovered ? (bar.shape === 3 ? Qt.tint(Theme.barColor, Theme.hover) : Theme.hover) : "transparent"
-                border.color: button.visualFocus ? bar.accent : button.selected ? Theme.line : "transparent"
+                border.color: button.visualFocus ? bar.accent :
+                              (button.hoverBadge ? button.hovered : button.selected) ? Theme.line : "transparent"
                 Behavior on color { ColorAnimation { duration: Theme.ms(110) } }
             }
             Segment {
                 anchors.fill: parent
                 tile: true
-                visible: bar.shape === 3 && !(button.down || button.selected || button.hovered)
+                visible: bar.shape === 3 && !button.hoverBadge && !(button.down || button.selected || button.hovered)
             }
         }
     }
@@ -644,27 +647,26 @@ Item {
     }
 
     Timer { id: linger; interval: 550 }
-    Item {
-        z: 10
-        x: tray.x - 12; width: tray.width + 12; height: parent.height
+    Rectangle {
+        visible: !bar.trayVisible
+        objectName: "bar-tray-handle"
+        anchors.right: tray.right
+        anchors.rightMargin: bar.sideInset + 12
+        anchors.verticalCenter: parent.verticalCenter
+        width: 36; height: 4; radius: 2; color: Qt.alpha(bar.ink, .56)
+    }
+    Row {
+        id: tray
+        // Observe hover on the row so the individual controls also receive it.
         HoverHandler {
             id: trayArea
+            enabled: bar.reveal
+            margin: 12
             onHoveredChanged: {
                 if (hovered) linger.stop();
                 else if (bar.reveal) linger.restart();
             }
         }
-        Rectangle {
-            visible: !bar.trayVisible
-            objectName: "bar-tray-handle"
-            anchors.right: parent.right
-            anchors.rightMargin: bar.sideInset + 12
-            anchors.verticalCenter: parent.verticalCenter
-            width: 36; height: 4; radius: 2; color: Qt.alpha(bar.ink, .56)
-        }
-    }
-    Row {
-        id: tray
         opacity: bar.trayVisible ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.ms(150) } }
         anchors.right: parent.right
@@ -730,7 +732,8 @@ Item {
             width: [31, 25, 37][bar.trayStyle]
             text: "Show hidden icons"
             tip: "Show hidden icons" + Theme.shortcut(8, " · ")
-            selected: desk.popup === "tray"
+            // The arrow already rotates to indicate an open panel.
+            hoverBadge: true
             onClicked: desk.toggle("tray")
             contentItem: Item {
                 Icon {
@@ -745,6 +748,7 @@ Item {
         }
         Click {
             objectName: "bar-layout"
+            hoverBadge: true
             visible: Theme.options.showLanguage ?? true
             contextTarget: "layout"
             width: [43, 34, 50][bar.trayStyle]
@@ -799,7 +803,7 @@ Item {
                         objectName: "bar-network"
                         name: controls.wired ? "ethernet" : controls.ssid ? "wifi" : "globe"
                         color: controls.wired || controls.ssid ? bar.ink : bar.mutedInk
-                        size: 19
+                        size: 20
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Icon {
@@ -894,7 +898,7 @@ Item {
             readonly property int unread: typeof notifications !== "undefined" && notifications ? notifications.unread || 0 : 0
             text: unread > 0 ? "Notifications (" + unread + " unread)" : "Notifications"
             tip: text + Theme.shortcut(7, " · ")
-            selected: desk.popup === "notifications"
+            hoverBadge: true
             onClicked: desk.toggle("notifications")
             contentItem: Item {
                 Icon {

@@ -251,10 +251,24 @@ Canvas {
             path([4, 22, 4, 16, 10, 16]);
             break;
         case "ethernet":
-            box(2, 3.5, 20, 13, 2);
-            path([12, 16.5, 12, 20.5]); path([7, 20.5, 17, 20.5]);
-            path([6, 12.5, 6, 7.5, 18, 7.5, 18, 12.5]);
-            for (let i = 9; i <= 15; i += 3) path([i, 8, i, 10]);
+            // Leave a clear gap between the display and the cable at tray sizes.
+            p.moveTo(11, 16);
+            p.lineTo(4, 16);
+            p.quadraticCurveTo(1.8, 16, 1.8, 13.8);
+            p.lineTo(1.8, 5.4);
+            p.quadraticCurveTo(1.8, 3.2, 4, 3.2);
+            p.lineTo(17.6, 3.2);
+            p.quadraticCurveTo(19.8, 3.2, 19.8, 5.4);
+            p.lineTo(19.8, 7);
+            path([9, 16, 9, 20.5]); path([5, 20.5, 13, 20.5]);
+            path([16.2, 9.8, 16.2, 12.5]); path([20.4, 9.8, 20.4, 12.5]);
+            p.moveTo(14.4, 12.5);
+            p.lineTo(22.2, 12.5);
+            p.lineTo(22.2, 14.8);
+            p.quadraticCurveTo(22.2, 18, 18.3, 18);
+            p.quadraticCurveTo(14.4, 18, 14.4, 14.8);
+            p.closePath();
+            path([18.3, 18, 18.3, 21]);
             break;
         case "globe":
             ring(12,12,9.5);

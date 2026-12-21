@@ -3,6 +3,7 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickView>
@@ -232,6 +233,48 @@ class ShellTest : public QObject {
         QCOMPARE(language->property("text").toString(), QStringLiteral("فارسی"));
         QVERIFY(click(&bar, "bar-layout"));
         QCOMPARE(service->property("layoutIndex").toInt(), 0);
+        // Tray feedback belongs to the pointer, even while a flyout is open.
+        // Floating and Tiles have different idle backgrounds.
+        const auto originalOptions = service->property("options");
+        auto *network = findItem(bar.contentItem(), "bar-network");
+        QVERIFY(network);
+        service->setProperty("wired",true);
+        QCOMPARE(network->property("name").toString(), QStringLiteral("ethernet"));
+        for (int shape : {1, 3}) {
+            service->setProperty("options", QVariantMap{{"animations", false}, {"barShape", shape},
+                {"barMargin", 7}, {"barButtonRadius", 32}, {"barBattery", false},
+                {"barTrayHover", shape == 3}});
+            language->parentItem()->ensurePolished();
+            for (const auto *id : {"bar-tray", "bar-layout", "bar-notifications"}) {
+                auto *button = findItem(bar.contentItem(), id);
+                auto *halo = findItem(bar.contentItem(), QString::fromLatin1(id) + "-highlight");
+                QVERIFY(button && halo);
+                const auto fill = [&] { return halo->property("color").value<QColor>().alpha(); };
+                const auto outline = [&] { return QQmlProperty::read(halo, "border.color").value<QColor>().alpha(); };
+                QTest::mouseMove(&bar, QPoint(2, 2));
+                QTRY_VERIFY(!fill() && !outline());
+                const auto point = button->mapToScene(button->boundingRect().center()).toPoint();
+                QTest::mouseMove(&bar, point);
+                QTRY_VERIFY(bar.rootObject()->property("hoveringTray").toBool());
+                QTRY_VERIFY(fill() && outline());
+                QCOMPARE(halo->width(), halo->height());
+                QCOMPARE(halo->property("radius").toReal(), halo->width()/2);
+                QVERIFY(click(&bar, id));
+                const auto flyout = service->property("popup").toString();
+                if (button != language) QVERIFY(!flyout.isEmpty());
+                QTest::mouseMove(&bar, QPoint(2, 2));
+                QTRY_VERIFY(!fill() && !outline());
+                QCOMPARE(service->property("popup").toString(), flyout);
+                service->setProperty("popup", QString());
+            }
+        }
+        service->setProperty("options", originalOptions);
+        service->setProperty("layoutIndex", 0);
+        service->setProperty("wired", false);
+        service->setProperty("ssid", "Test");
+        QCOMPARE(network->property("name").toString(), QStringLiteral("wifi"));
+        service->setProperty("ssid", "");
+        QCOMPARE(network->property("name").toString(), QStringLiteral("globe"));
         QVERIFY(!findItem(bar.contentItem(), "bar-power"));
         QVERIFY(!findItem(bar.contentItem(), "bar-workspace-1"));
         QVERIFY(click(&bar, "bar-overview"));
