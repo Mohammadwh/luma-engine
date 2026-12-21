@@ -34,7 +34,7 @@ DesktopWindow {
         readonly property string accountName: prefs?.anonymous ? "Account" : prefs?.displayName || info.user || "Local account"
         readonly property var sections: [
             ["Home","home","overview خانه"],
-            ["System","monitor","battery power storage device memory kernel system information about update rollback diagnostics سیستم"],
+            ["System","monitor","battery power storage device memory kernel system information about update rollback diagnostics crashes game mode performance بازی سیستم عیب‌یابی"],
             ["Bluetooth","bluetooth","devices pairing بلوتوث"],
             ["Network","globe","wi-fi wifi ethernet internet connections شبکه اینترنت وای فای"],
             ["Personalization","image","appearance themes شخصی سازی ظاهر"],
@@ -45,7 +45,7 @@ DesktopWindow {
             ["Notifications","bell","banners focus do not disturb اعلان"],
             ["Privacy","lock","clipboard history حریم خصوصی"],
             ["Languages","globe","keyboard layout input Persian English زبان کیبورد فارسی"],
-            ["Terminal","terminal","fastfetch logo kitty image emblem لوگو ترمینال"]
+            ["Terminal","terminal","fastfetch logo ascii art arch distro kitty image لوگو ترمینال متنی"]
         ]
         readonly property var groups: Theme.store?.categories || []
         readonly property var aliases: ({
@@ -458,6 +458,60 @@ DesktopWindow {
                                     LabelText { text: systemLink.modelData[2]; font.pixelSize: Theme.px(12); color: Theme.muted; Layout.fillWidth: true }
                                 }
                                 Icon { name: "chevron-right"; size: 15; color: Theme.muted; Layout.rightMargin: 16 }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        width: parent.width
+                        implicitHeight: gameBody.implicitHeight + 32
+                        radius: Theme.radius
+                        border.color: Theme.line
+                        color: Theme.panel
+                        Column {
+                            id: gameBody
+                            x: 16; y: 16; width: parent.width - 32; spacing: 10
+                            readonly property int policy: Theme.options.gameMode ?? 0
+                            RowLayout {
+                                width: parent.width; spacing: 10
+                                Icon { name: "gamepad"; color: Theme.tint; size: 22 }
+                                LabelText { text: "Game Mode"; font.weight: Font.DemiBold; font.pixelSize: Theme.px(17); Layout.fillWidth: true }
+                            }
+                            Flow {
+                                width: parent.width; spacing: 6
+                                Repeater {
+                                    model: ["Off", "On fullscreen", "Always on"]
+                                    delegate: AbstractButton {
+                                        id: setting
+                                        required property int index
+                                        required property string modelData
+                                        readonly property bool selected: gameBody.policy === index
+                                        objectName: "game-mode-" + index
+                                        Accessible.name: "Game Mode " + modelData
+                                        Accessible.role: Accessible.RadioButton
+                                        Accessible.checked: selected
+                                        hoverEnabled: true
+                                        implicitWidth: Math.min(gameBody.width, label.implicitWidth + 26)
+                                        implicitHeight: Math.max(36, label.implicitHeight + 14)
+                                        onClicked: Theme.store?.apply({gameMode:index})
+                                        background: Rectangle {
+                                            radius: 6
+                                            color: setting.selected ? Theme.tint : setting.hovered ? Theme.hover : "#0dffffff"
+                                            border.color: setting.visualFocus ? Theme.text : Theme.line
+                                        }
+                                        contentItem: LabelText {
+                                            id: label
+                                            horizontalAlignment: Text.AlignHCenter
+                                            text: setting.modelData
+                                            color: setting.selected ? "#10141c" : Theme.text
+                                        }
+                                    }
+                                }
+                            }
+                            Text {
+                                width: parent.width; color: Theme.muted; font.family: Theme.fontFamily
+                                font.pixelSize: Theme.px(13); wrapMode: Text.Wrap
+                                text: (gameBody.policy === 1 ? "Activates for any fullscreen app, including video players. " : "") +
+                                    "Pauses animated backgrounds and most widgets across displays. Turns off glass, motion and ordinary banners. Critical alerts follow Do not disturb."
                             }
                         }
                     }

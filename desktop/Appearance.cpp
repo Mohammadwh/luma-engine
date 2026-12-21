@@ -18,6 +18,34 @@
 #include <cmath>
 #include <cstdint>
 
+// External preferences require an explicit click. Imported styles, a theme
+// reset or a change to the Luma button style never alter another app.
+bool Appearance::setAppCaptions(const QString &app, bool remove) {
+    if (captionsBusy || !QStringList{"firefox", "gtk3", "gtk4", "code", "oss", "codium"}.contains(app))
+        return false;
+    const QStringList styles{"windows", "compact", "lights"};
+    QStringList args{"--app", app, "--style", styles.value(current.value("captionStyle").toInt(), "windows")};
+    if (remove) args << "--remove";
+    auto *process = new QProcess(this);
+    captionsBusy = true;
+    auto done = [this, process](bool ok) {
+        captionsBusy = false;
+        const auto output = ok ? process->readAllStandardOutput() : process->readAllStandardError();
+        auto note = QString::fromUtf8(output).trimmed();
+        if (note.isEmpty()) note = tr("Unable to run the installed Luma title bar helper.");
+        process->deleteLater();
+        emit appCaptionsDone(note.left(420));
+    };
+    connect(process, &QProcess::finished, this, [done](int code, QProcess::ExitStatus status) {
+        done(status == QProcess::NormalExit && !code);
+    });
+    connect(process, &QProcess::errorOccurred, this, [done](QProcess::ProcessError err) {
+        if (err == QProcess::FailedToStart) done(false);
+    });
+    process->start(QCoreApplication::applicationDirPath() + "/luma-firefox-theme", args);
+    return true;
+}
+
 // Rebase only media shipped under a versioned Luma installation. Absolute
 // paths to user pictures, URLs, and missing files without a match are preserved.
 QString Appearance::installedMedia(const QString &path, const QString &assets) {
@@ -132,7 +160,7 @@ QVariantMap normalized(const QVariantMap &in) {
     // Quick Settings has a dedicated tile editor. Persist the order alongside
     // the other appearance options so profile switches restore it too.
     static const QStringList allowed{"wifi", "bluetooth", "airplane", "saver", "focus",
-                                      "access", "mic", "sound", "display"};
+                                      "access", "mic", "sound", "display", "game"};
     const auto order = in.value("quickTiles").toString();
     auto keys = order.left(100).split(',');
     const bool unique = keys.removeDuplicates() == 0;

@@ -26,7 +26,7 @@ Rectangle {
     readonly property int imageHeight: pixels ? (prefs.previewHeight ?? 124) : Math.round(124 * factor)
     readonly property int captureWidth: Math.ceil(imageWidth * Screen.devicePixelRatio)
     readonly property int captureHeight: Math.ceil(imageHeight * Screen.devicePixelRatio)
-    readonly property int refreshMode: prefs.previewRefresh ?? 0
+    readonly property int refreshMode: Theme.gaming ? 2 : (prefs.previewRefresh ?? 0)
     readonly property int closeStyle: prefs.previewClose ?? 0
     // One viewport per page. Keep the surface stable while paging through a
     // partially filled last row. Margins are separate from the image size.

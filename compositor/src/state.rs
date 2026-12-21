@@ -837,6 +837,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                             Ok(wm) => wm,
                             Err(err) => {
                                 data.xdisplay = None;
+                                crate::incidents::report("xwayland", crate::incidents::Incident::Spawn, 0);
                                 warn!(%err, "Failed to start X11 window manager");
                                 return;
                             }
@@ -857,6 +858,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 }
                 XWaylandEvent::Error => {
                     data.xdisplay = None;
+                    crate::incidents::report("xwayland", crate::incidents::Incident::Spawn, 0);
                     warn!("XWayland crashed on startup");
                 }
             });

@@ -41,6 +41,7 @@ class Appearance final : public QObject {
     Q_INVOKABLE bool setStartLogo(const QUrl &image);
     QString error() const { return message; }
     Q_INVOKABLE bool apply(const QVariantMap &changes);
+    Q_INVOKABLE bool setAppCaptions(const QString &app, bool remove);
     Q_INVOKABLE QVariantList cursorThemes() const;
     QVariantMap outputWallpaperUrls() const;
     Q_INVOKABLE bool setOutputWallpaper(const QString &output, const QUrl &image);
@@ -63,6 +64,7 @@ class Appearance final : public QObject {
     void historyChanged();
     void exported();
     void transferChanged();
+    void appCaptionsDone(QString message);
     void transferDone(QString message);
 
   private:
@@ -82,6 +84,7 @@ class Appearance final : public QObject {
     QVariantMap current;
     QStringList names;
     QString exportedPath;
+    bool captionsBusy = false;
     bool transferring = false;
     QUrl logoImage;
     struct Change {

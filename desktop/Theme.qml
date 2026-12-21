@@ -33,7 +33,8 @@ QtObject {
     readonly property color folder: options.folderColor || accent
     readonly property color text: contrast ? "#ffffff" : "#f4f2ff"
     readonly property color muted: contrast ? "#e1e5ee" : "#bcbfce"
-    readonly property bool liquid: !!store && !!options.liquidGlass
+    readonly property bool gaming: typeof desk !== "undefined" && !!desk && desk.gameModeActive === true
+    readonly property bool liquid: !gaming && !!store && !!options.liquidGlass
     readonly property real intensity: liquid ? (options.glassStrength ?? 65) / 100 : 0
     function opacityFor(percent) {
         if (!liquid) return percent / 100;
@@ -54,7 +55,7 @@ QtObject {
     readonly property int radius: options.radius ?? 9
     readonly property bool material: !!store && !liquid && (options.material ?? true)
     readonly property real windowOpacity: opacityFor(options.opacity ?? 98)
-    readonly property bool animations: options.animations ?? true
+    readonly property bool animations: !gaming && (options.animations ?? true)
     readonly property int barEdge: options.barEdge ?? (options.barTop ? 1 : 0)
     readonly property bool verticalBar: barEdge >= 2
     readonly property bool borderless: options.invisibleBorders ?? false

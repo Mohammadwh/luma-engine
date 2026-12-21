@@ -9,6 +9,8 @@
 #[cfg(any(feature = "udev", feature = "xwayland"))]
 pub mod cursor;
 mod cursor_fx;
+mod incidents;
+pub use incidents::install_panic_hook;
 pub mod drawing;
 pub mod focus;
 pub mod input_handler;

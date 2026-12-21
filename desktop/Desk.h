@@ -26,6 +26,7 @@ class Desk : public QObject {
     Q_PROPERTY(int battery READ battery NOTIFY batteryChanged)
     Q_PROPERTY(int recordingState READ recordingState NOTIFY recordingChanged)
     Q_PROPERTY(quint32 recordingSeconds READ recordingSeconds NOTIFY recordingChanged)
+    Q_PROPERTY(bool gameModeActive READ gameModeActive NOTIFY gameModeChanged)
     Q_PROPERTY(QStringList fullscreenOutputs READ fullscreenOutputs NOTIFY fullscreenOutputsChanged)
     Q_PROPERTY(QStringList inputLayouts READ inputLayouts NOTIFY layoutChanged)
     Q_PROPERTY(int layoutIndex READ layoutIndex NOTIFY layoutChanged)
@@ -42,6 +43,7 @@ class Desk : public QObject {
   public:
     explicit Desk(bool shell);
     ~Desk() override;
+    bool gameModeActive() const { return playing; }
     QStringList fullscreenOutputs() const { return fullscreen; }
     bool barCovered(const QString &screen) const { return covered.contains("*") || covered.contains(screen); }
     void setInputPreferences(const QVariantMap &options);
@@ -108,6 +110,7 @@ class Desk : public QObject {
 
   signals:
     void fullscreenOutputsChanged();
+    void gameModeChanged();
     void barCoverageChanged();
     void tasksChanged();
     void workspaceChanged();
@@ -143,6 +146,7 @@ class Desk : public QObject {
     int channel = -1, number = 1, charge = -1, visible = 0, group = 0;
     QByteArray cursorPacket, pendingCursor;
     QByteArray address, inputPacket, pendingInput, currentEffects, pendingEffects;
+    bool playing = false;
     QStringList fullscreen;
     QStringList covered;
     void sendInputPreferences();

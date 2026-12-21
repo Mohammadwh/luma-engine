@@ -37,6 +37,7 @@ use smithay::output::Output;
 use tracing::{debug, error, info};
 
 use crate::state::Backend;
+use crate::shell::snap::SnapChoice;
 #[cfg(feature = "udev")]
 use smithay::{
     backend::{
@@ -277,9 +278,20 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                             return FilterResult::Intercept(KeyAction::None);
                         }
                         let action = if picking {
+                            let raw = handle.raw_latin_sym_or_raw_current_sym().unwrap_or(keysym).raw();
                             match keysym {
-                                Keysym::Escape | Keysym::Return | Keysym::KP_Enter => {
-                                    snap_commit = Some(keysym != Keysym::Escape);
+                                Keysym::Escape | Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+                                    snap_commit = Some(match keysym {
+                                        Keysym::Escape => SnapChoice::Dismiss,
+                                        Keysym::space => SnapChoice::Space,
+                                        _ if modifiers.shift => SnapChoice::Fill,
+                                        _ => SnapChoice::Place,
+                                    });
+                                    Some(KeyAction::None)
+                                }
+                                _ if (xkb::KEY_0..=xkb::KEY_9).contains(&raw)
+                                    && !modifiers.ctrl && !modifiers.alt => {
+                                    data.snap_digit((raw - xkb::KEY_0) as usize);
                                     Some(KeyAction::None)
                                 }
                                 Keysym::Tab
@@ -312,7 +324,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                                         &data.input_preferences,
                                     );
                                     if !matches!(other, Some(KeyAction::Media(_, _))) {
-                                        snap_commit = Some(false);
+                                        snap_commit = Some(SnapChoice::Dismiss);
                                     }
                                     match other {
                                         Some(KeyAction::Snap("layouts")) | None => {
@@ -438,7 +450,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if wl_pointer::ButtonState::Pressed == state {
             if self.hover_snap_picker(self.pointer.current_location()) {
                 self.swallowed_button = Some(button);
-                self.finish_snap_picker(button == 0x110);
+                let shift = self.seat.get_keyboard().is_some_and(|k| k.modifier_state().shift);
+                self.finish_snap_picker(match button {
+                    0x110 if shift => SnapChoice::Fill,
+                    0x110 => SnapChoice::Place,
+                    _ => SnapChoice::Dismiss,
+                });
                 return;
             }
             if self.switcher_active() && !self.pointer.is_grabbed() {
@@ -726,6 +743,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     fn on_pointer_axis<B: InputBackend>(&mut self, evt: B::PointerAxisEvent) {
         if self.snap_picker_active() {
+            let amount = evt.amount_v120(input::Axis::Vertical).unwrap_or_else(||
+                evt.amount(input::Axis::Vertical).unwrap_or(0.0));
+            if amount != 0.0 {
+                self.step_snap_picker(amount < 0.0);
+            }
             return;
         }
         self.taps = ModifierTaps::Idle;

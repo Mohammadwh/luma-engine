@@ -22,7 +22,7 @@ Rectangle {
     implicitWidth: (tileColumns === 4 ? 489 : 404) + Math.max(0, Theme.px(200) - 200)
     readonly property int homeHeight: 174 + (selectMonitor ? 43 : 0) - 41*(2-mixerRows.length) + Math.ceil(tiles.length / tileColumns) * ((tileLabels ? 85 : 63) + Math.max(0,Theme.px(16)-16))
     // The shell clamps this to the current work area. Keep room for at least
-    // one complete mixer row and for all nine entries in the tile editor.
+    // one complete mixer row and for all entries in the tile editor.
     implicitHeight: Math.max(homeHeight, page === "edit" ? 496
         : page === "sound" ? 438 : page === "access" ? 382
         : page === "wifi" || page === "bluetooth" ? 407 : page ? 344 : 0)
@@ -39,6 +39,7 @@ Rectangle {
         bluetooth: ["Bluetooth", "bluetooth", "Bluetooth", "bluetooth"],
         airplane: ["Airplane mode", "airplane", "Network", ""],
         saver: ["Energy saver", "saver", "System", ""],
+        game: ["Game Mode", "gamepad", "System", ""],
         focus: ["Do not disturb", "moon", "Notifications", ""],
         access: ["Accessibility", "access", "Personalization", ""],
         mic: ["Microphone", "mic", "Sound", "audio"],
@@ -157,6 +158,7 @@ Rectangle {
         case "wifi": return controls.wifi;
         case "bluetooth": return controls.bluetooth;
         case "airplane": return controls.airplane;
+        case "game": return Theme.gaming;
         case "focus": return controls.focus;
         case "mic": return controls.audio.micAvailable && !controls.audio.micMuted;
         case "saver": return controls.energy.profile === "power-saver";
@@ -177,6 +179,10 @@ Rectangle {
     function activate(key, source) {
         switch (key) {
         case "sound": case "access": go(key, source); return;
+        case "game":
+            if (Theme.store?.apply({gameMode:Theme.gaming ? 0 : 2}))
+                explain(Theme.options.gameMode === 2 ? "Game Mode on" : "Game Mode off");
+            return;
         case "display": desk.openSettings("Displays"); return;
         case "mic":
             if (available(key)) controls.audio.toggleMic();
@@ -197,6 +203,8 @@ Rectangle {
     function context(anchor, x, y, key, ssid) {
         const entry = catalogue[key] || ["","","",""];
         const rows = [];
+        if (key === "game" && !page)
+            rows.push(["gamepad", "Auto on fullscreen", () => Theme.store?.apply({gameMode:1})]);
         if (key === "saver" && !page)
             rows.push(["saver", "Power mode", () => go("saver",editButton)]);
         if (ssid) rows.push(["copy", "Copy network name", () => appActions.copyText(ssid)]);

@@ -22,6 +22,7 @@ class Notifications final : public QObject, protected QDBusContext {
     ~Notifications() override;
     bool start();
     void captureResult(const QByteArray &packet);
+    void setGameMode(bool active);
     void configureBanners(int seconds, int count);
     bool available() const { return owned; }
     bool dnd() const { return quiet; }
@@ -74,5 +75,6 @@ class Notifications final : public QObject, protected QDBusContext {
     int defaultDuration = 6000, maxPopups = 3;
     uint nextId = 1;
     quint64 openAfterSave = 0;
+    bool gaming = false;
     bool quiet = false, listening = false, owned = false;
 };

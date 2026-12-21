@@ -60,6 +60,7 @@ jobs:
           cd /home/builder/luma
           prefix=$(dirname "$(dirname "$(sed -n 's/^TryExec=//p' desktop/luma.desktop)")")
           runuser -u builder -- scripts/test-session.sh "$prefix"
+          runuser -u builder -- python scripts/test-app-captions.py
           runuser -u builder -- python scripts/test-luma-store.py
           runuser -u builder -- python scripts/test-luma-backgrounds.py
 

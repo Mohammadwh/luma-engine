@@ -75,8 +75,8 @@ impl Broker {
         }
     }
 
-    pub fn exited(&mut self) -> bool {
-        self.link.child.try_wait().ok().flatten().is_some()
+    pub fn exit_status(&mut self) -> Option<std::process::ExitStatus> {
+        self.link.child.try_wait().ok().flatten()
     }
 
     pub fn tick<B: Backend>(&mut self, state: &mut AnvilState<B>) {

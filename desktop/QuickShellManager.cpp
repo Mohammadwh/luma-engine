@@ -2,6 +2,10 @@
 #include <QUrl>
 #include <QBuffer>
 #include "QuickShellManager.h"
+#include "FetchArt.h"
+#include <QFutureWatcher>
+#include <QPromise>
+#include <QThreadPool>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -264,6 +268,95 @@ bool commitPrivate(const QString &path, const QByteArray &bytes) {
     return f.open(QIODevice::WriteOnly) && f.setPermissions(QFile::ReadOwner|QFile::WriteOwner)
         && f.write(bytes)==bytes.size() && f.commit();
 }
+// Only SGR foreground colors are interpreted. Escape the actual text before
+// handing it to Qt StyledText, preserving all the leading columns.
+QVariantMap readArt(const QString &name, bool small) {
+    QProcess p;
+    p.start("/usr/bin/fastfetch", {"--config","none","--logo-type",small ? "small" : "builtin",
+        "--logo",name,"--pipe","false","--logo-padding","0","--structure","break"});
+    if (!p.waitForFinished(1400) || p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0)
+        return {};
+    const auto bytes = p.readAllStandardOutput();
+    if (bytes.size() > 32768 || !bytes.contains('\n')) return {};
+    static const QRegularExpression code(R"(\x1b\[([0-9;]*)m)");
+    static const QRegularExpression tail(R"(\s+$)");
+    static const QStringList palette = {"#7588aa","#ff8599","#99dbb5","#f4cf8c",
+                                        "#83b7ff","#c7a6fa","#7bdddf","#d6deeb"};
+    QStringList lines, styled;
+    int columns = 0;
+    for (QString line : QString::fromUtf8(bytes).split('\n')) {
+        line.remove(tail);
+        QString color, html, plain;
+        auto append = [&](QString segment) {
+            if (segment.isEmpty()) return;
+            plain += segment;
+            segment = segment.toHtmlEscaped().replace(' ',"&nbsp;");
+            html += color.isEmpty() ? segment : "<font color=\"" + color + "\">" + segment + "</font>";
+        };
+        qsizetype start = 0;
+        auto matches = code.globalMatch(line);
+        while (matches.hasNext()) {
+            const auto m = matches.next();
+            append(line.mid(start,m.capturedStart()-start));
+            start = m.capturedEnd();
+            for (const auto &part : m.captured(1).split(';')) {
+                const int n = part.toInt();
+                if (!n || n == 39) color.clear();
+                else if ((n>=30 && n<=37) || (n>=90 && n<=97)) color = palette[n%10];
+            }
+        }
+        append(line.mid(start));
+        if (plain.isEmpty()) continue;
+        columns = qMax(columns,int(plain.size()));
+        lines << plain;
+        styled << html;
+    }
+    if (lines.size() < 2 || lines.size() > 64 || columns > 120) return {};
+    return {{"text",lines.join('\n')},{"styled",styled.join("<br>")},
+            {"rows",int(lines.size())},{"columns",columns}};
+}
+}
+
+void QuickShellManager::loadTerminalArt() {
+    if (artRequested) return;
+    artRequested = true;
+    auto *watcher = new QFutureWatcher<QVariantMap>(this);
+    connect(watcher, &QFutureWatcher<QVariantMap>::finished, this, [this,watcher] {
+        art = watcher->result();
+        watcher->deleteLater();
+        emit artReady();
+    });
+    QPromise<QVariantMap> promise;
+    promise.start();
+    watcher->setFuture(promise.future());
+    QThreadPool::globalInstance()->start([work=std::move(promise)]() mutable {
+        QVariantMap previews;
+        if (QFileInfo("/usr/bin/fastfetch").isExecutable()) {
+            for (const auto &name : FetchArt::names)
+                for (bool small : {false,true}) {
+                    const auto data = readArt(name,small);
+                    if (!data.isEmpty()) previews[name + (small ? "_small" : "")] = data;
+                }
+        }
+        work.addResult(previews);
+        work.finish();
+    });
+}
+
+QVariantMap QuickShellManager::terminalOptions() const {
+    const auto logo = QJsonDocument::fromJson(readSmall(fetchConfig())).object()["logo"].toObject();
+    auto options = FetchArt::options(logo.toVariantMap());
+    options["width"] = qBound(12,logo["width"].toInt(28),48);
+    options["original"] = QFileInfo::exists(fetchConfig()+".luma-logo");
+    return options;
+}
+
+void QuickShellManager::setTerminalArt(const QString &name, bool small, const QString &tint) {
+    if (sandbox) return;
+    const auto entry = FetchArt::logo(name,small,tint);
+    if (entry.isEmpty() || !art.contains(name + (small ? "_small" : "")))
+        return report("Choose an available Fastfetch design.");
+    saveLogo({},28,false,entry);
 }
 QUrl QuickShellManager::terminalLogo() const {
     const auto logo = QJsonDocument::fromJson(readSmall(fetchConfig())).object()["logo"].toObject();
@@ -273,6 +366,10 @@ QUrl QuickShellManager::terminalLogo() const {
 }
 
 void QuickShellManager::setTerminalLogo(const QUrl &url, int width, bool reset) {
+    saveLogo(url,width,reset,{});
+}
+
+void QuickShellManager::saveLogo(const QUrl &url, int width, bool reset, const QVariantMap &artLogo) {
     if (sandbox || width < 12 || width > 48) return;
     const auto path = fetchConfig();
     const auto backup = path + ".luma-logo";
@@ -291,6 +388,11 @@ void QuickShellManager::setTerminalLogo(const QUrl &url, int width, bool reset) 
         if (!saved.contains("present")) return report("No previous logo to restore.");
         if (saved["present"].toBool()) config.insert("logo",saved.value("logo"));
         else config.remove("logo");
+    } else if (!artLogo.isEmpty()) {
+        auto logo = QJsonObject::fromVariantMap(artLogo);
+        if (previous.toObject().contains("padding"))
+            logo["padding"] = previous.toObject().value("padding");
+        config["logo"] = logo;
     } else {
         const auto source = url.toLocalFile();
         QImageReader reader(source);
@@ -309,16 +411,17 @@ void QuickShellManager::setTerminalLogo(const QUrl &url, int width, bool reset) 
             return report("Could not convert the logo.");
         const auto name = QFileInfo(path).absolutePath()+"/luma-"+QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex().left(16)+".png";
         if (!commitPrivate(name,bytes)) return report("Could not store the image.");
-        if (!QFileInfo::exists(backup) && !commitPrivate(backup,QJsonDocument(QJsonObject{
-            {"present",!previous.isUndefined()},{"logo",previous}}).toJson(QJsonDocument::Compact)))
-            return report("Could not back up the original logo.");
         auto logo = previous.toObject();
+        if (!FetchArt::options(logo.toVariantMap()).isEmpty()) logo.remove("color");
         logo["type"]="kitty-direct";
         logo["source"]=name;
         logo["width"]=width;
         logo["height"]=qBound(2,qRound(width*.5*image.height()/image.width()),36);
         config["logo"]=logo;
     }
+    if (!reset && !QFileInfo::exists(backup) && !commitPrivate(backup,QJsonDocument(QJsonObject{
+        {"present",!previous.isUndefined()},{"logo",previous}}).toJson(QJsonDocument::Compact)))
+        return report("Could not back up the original logo.");
     const auto output = QJsonDocument(config).toJson(QJsonDocument::Compact);
     if (output.size()>16384 || !commitPrivate(path,output)) return report("Could not save Fastfetch settings.");
     if (reset) QFile::remove(backup);

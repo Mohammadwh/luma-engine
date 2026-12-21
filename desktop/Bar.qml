@@ -29,7 +29,7 @@ Item {
     height: Math.max(40, vertical ? parent.width : parent.height)
     rotation: vertical ? 90 : 0
     readonly property int shape: Theme.options.barShape ?? 0
-    readonly property int finish: Theme.options.barFinish ?? 0
+    readonly property int finish: Theme.gaming ? 0 : (Theme.options.barFinish ?? 0)
     readonly property int startStyle: Theme.options.barStart ?? 0
     readonly property int stroke: Theme.options.barStroke ?? 0
     readonly property int buttonRadius: Theme.options.barButtonRadius ?? 7

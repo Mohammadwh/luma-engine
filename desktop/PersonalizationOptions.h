@@ -98,13 +98,14 @@ inline const QList<Section> &sections() {
             toggle("doubleClickMaximize", "Double-click title to maximize"),
             toggle("edgeSnap", "Snap windows at screen edges"),
             toggle("focusFollowsMouse","Focus follows pointer",false),
+            choice("gameMode","Game Mode",{"Off","On fullscreen","Always on"}),
             toggle("animations","Interface animations"),
             slider("motionSpeed", "Animation speed",100,40,220,"%")
         }},
         {"effects","Motion & pointer","sun","Cursor themes, pointer size, trails and scrolling", {
-            choice("windowOpen","Open a window",motions,2),
+            choice("windowOpen","Open a window",motions + QStringList{"Lift", "Focus"},2),
             choice("windowMinimize","Minimize and restore",motions,6),
-            choice("windowClose","Close a window",motions,2),
+            choice("windowClose","Close a window",motions + QStringList{"Lift", "Focus"},2),
             choice("windowSwitch","Switch and resize",motions,1),
             {"cursorTheme","Cursor theme","cursor",QString()},
             slider("pointerSize","Pointer size",24,16,64),

@@ -13,6 +13,7 @@ use crate::{
 use smithay::{
     backend::renderer::{
         element::{
+            solid::SolidColorRenderElement,
             surface::{WaylandSurfaceRenderElement, WaylandSurfaceTexture},
             texture::TextureRenderElement,
             utils::{Relocate, RelocateRenderElement, RescaleRenderElement},
@@ -20,7 +21,7 @@ use smithay::{
         },
         gles::{GlesTexProgram, GlesTexture},
         utils::Buffer as HeldBuffer,
-        ContextId, ImportAll, ImportMem, Renderer, Texture,
+        Color32F, ContextId, ImportAll, ImportMem, Renderer, Texture,
     },
     desktop::{
         layer_map_for_output,
@@ -90,7 +91,9 @@ pub(crate) fn prepare_shader<R: GlassRenderer>(output: &Output, renderer: &mut R
     let Some(data) = output.user_data().get::<RefCell<FrameConfig>>() else {
         return;
     };
-    if !data.borrow().cfg.glass && data.borrow().cfg.bar_finish != 3 {
+    let frame = data.borrow();
+    if frame.fullscreen || crate::lock::active() || (!frame.cfg.glass && frame.cfg.bar_finish != 3)
+    {
         return;
     }
     let context = renderer.gles().context_id();
@@ -119,8 +122,10 @@ struct Transition {
     began: Instant,
     span: Duration,
     from: Rect,
+    // Pixel geometry and alpha of the last frame seen before a reversal.
+    handoff: Option<Pose>,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Pose {
     rect: Rect,
     alpha: f32,
@@ -145,22 +150,29 @@ fn lerp(a: Rect, b: Rect, q: f64) -> Rect {
         (f(a.size.w, b.size.w).max(1), f(a.size.h, b.size.h).max(1)).into(),
     )
 }
-impl Transition {
-    fn new(event: Event, from: Rect, now: Instant, cfg: &Effects) -> Option<Self> {
-        let style = match event {
+impl Event {
+    fn style(self, cfg: &Effects) -> Option<u8> {
+        let style = match self {
             Event::Open => cfg.window_open,
             Event::Close => cfg.window_close,
             Event::Restore | Event::Minimize => cfg.window_minimize,
             Event::Switch | Event::Resize => cfg.window_switch,
         };
-        if !cfg.animations || style == 0 {
-            return None;
-        }
+        (cfg.animations && style != 0).then_some(style)
+    }
+}
+impl Transition {
+    fn new(event: Event, from: Rect, now: Instant, cfg: &Effects) -> Option<Self> {
+        let style = event.style(cfg)?;
         let ms = match event {
             Event::Switch => 140,
             Event::Resize => 210,
             _ if style == 4 => 360,
             _ if style == 6 => 270,
+            Event::Open if style == 7 => 285,
+            Event::Close if style == 7 => 205,
+            Event::Open if style == 8 => 220,
+            Event::Close if style == 8 => 175,
             Event::Close => 165,
             _ => 215,
         };
@@ -171,7 +183,12 @@ impl Transition {
             began: now,
             span,
             from,
+            handoff: None,
         })
+    }
+    fn resume(mut self, pose: Pose) -> Self {
+        self.handoff = Some(pose);
+        self
     }
     fn sample(&self, now: Instant, rect: Rect, extent: Extent, edge: u8) -> Option<Pose> {
         let t = now.saturating_duration_since(self.began).as_secs_f64() / self.span.as_secs_f64();
@@ -179,11 +196,25 @@ impl Transition {
             return None;
         }
         let exiting = matches!(self.event, Event::Close | Event::Minimize);
-        let progress = if exiting {
+        let progress = if self.style == 7 || self.style == 8 {
+            // Smooth acceleration at the start and a zero-velocity landing.
+            let f = if exiting { 1. - t } else { t };
+            f * f * (3. - 2. * f)
+        } else if exiting {
             1. - t * t
         } else {
             1. - (1. - t).powi(3)
         };
+        // A quick restore should return from the visible frame, not jump
+        // to a taskbar anchor that the minimize animation never reached.
+        if let Some(start) = self.handoff.filter(|_| !exiting) {
+            return Some(Pose {
+                rect: lerp(start.rect, rect, progress),
+                alpha: start.alpha + (1. - start.alpha) * progress as f32,
+            });
+        }
+        let origin = self.handoff.unwrap_or(Pose { rect, alpha: 1. });
+        let rect = origin.rect;
         let q = if self.style == 4 && !exiting {
             1. - (1. - t).powi(4) * (t * 9.).cos()
         } else {
@@ -194,6 +225,8 @@ impl Transition {
             0.82 + progress * 0.18
         } else if self.event == Event::Resize {
             1.
+        } else if self.style == 7 || self.style == 8 {
+            progress.max(0.01)
         } else {
             (progress * 1.4).clamp(0.01, 1.)
         };
@@ -225,27 +258,46 @@ impl Transition {
                     (ty - cy) * (d - curve * x.abs()),
                 )
             }
+            // Lift rises from beneath the target and sinks on dismissal.
+            // Scale travel with the window, capping it on tall displays.
+            (_, 7) => {
+                let travel = (rect.size.h as f64 * 0.13).clamp(20., 96.);
+                let scale = 1. - d * 0.055;
+                scaled(rect, scale, scale, 0., d * travel)
+            }
+            // Focus approaches from the viewer, the opposite of Zoom.
+            (_, 8) => {
+                let scale = 1. + d * 0.105;
+                scaled(rect, scale, scale, 0., 0.)
+            }
             _ => scaled(rect, 1. - 0.18 * d, 1. - 0.18 * d, 0., 0.),
         };
         Some(Pose {
             rect,
-            alpha: alpha as f32,
+            alpha: (alpha as f32 * origin.alpha).max(0.0001),
         })
     }
 }
 
 // Reuse already imported client textures for a closing window. Keep the
 // corresponding buffer alive through the last draw. Never copy pixels to RAM.
-struct Saved<T> {
-    rect: Rect,
-    texture: T,
-    _buffer: HeldBuffer,
-    source: Rectangle<f64, Logical>,
-    transform: Transform,
+enum Saved<T> {
+    Texture {
+        rect: Rect,
+        texture: T,
+        _buffer: HeldBuffer,
+        source: Rectangle<f64, Logical>,
+        transform: Transform,
+        alpha: f32,
+    },
+    // Compositor-drawn title bars and single-pixel Wayland surfaces have
+    // no GL texture to retain. Keep their fill geometry in stacking order.
+    Solid(Rect, Color32F),
 }
 struct Ghost<T> {
     id: u32,
     transition: Transition,
+    drawn: Pose,
     parts: Vec<(Id, Saved<T>)>,
 }
 struct Track<T> {
@@ -253,6 +305,7 @@ struct Track<T> {
     maximized: bool,
     external: bool,
     transition: Option<Transition>,
+    drawn: Pose,
     saved: Vec<Saved<T>>,
 }
 struct Scene<T: Texture + 'static> {
@@ -261,10 +314,19 @@ struct Scene<T: Texture + 'static> {
     extent: Extent,
     scale: Scale<f64>,
     tracks: HashMap<u32, Track<T>>,
+    visible: HashSet<u32>,
     hidden: HashSet<u32>,
     top: Option<u32>,
     ghosts: Vec<Ghost<T>>,
     cache: super::stack::Cache,
+}
+
+// Fullscreen and lock both bypass compose(). Drop old client buffers and
+// glass resources immediately, and never replay a hidden window on return.
+pub(super) fn discard<T: Texture + 'static>(output: &Output) {
+    if let Some(store) = output.user_data().get::<RefCell<Option<Scene<T>>>>() {
+        *store.borrow_mut() = None;
+    }
 }
 
 fn mapped_part(from: Rect, to: Rect, part: Rect) -> Rect {
@@ -358,6 +420,7 @@ where
             extent,
             scale,
             tracks: HashMap::new(),
+            visible: HashSet::new(),
             hidden: HashSet::new(),
             top: None,
             ghosts: Vec::new(),
@@ -436,8 +499,13 @@ where
     let mut visible = HashSet::new();
     let mut top = None;
     for w in space.elements().rev().filter(|w| w.is_task()) {
+        // A new toplevel can exist for several frames before attaching
+        // its first buffer. It has not yet appeared on any display.
+        let Some(bounds) = space.element_bbox(w).filter(|r| !r.is_empty()) else {
+            continue;
+        };
         let id = tasks::id(w);
-        if space.element_bbox(w).is_some_and(|r| r.overlaps(screen)) {
+        if bounds.overlaps(screen) {
             top.get_or_insert(id);
         }
         visible.insert(id);
@@ -457,23 +525,50 @@ where
             if let Some(transition) = Transition::new(event, track.rect, now, cfg) {
                 scene.ghosts.push(Ghost {
                     id,
-                    transition,
+                    transition: transition.resume(track.drawn),
+                    drawn: track.drawn,
                     parts: track.saved.drain(..).map(|s| (Id::new(), s)).collect(),
                 });
             }
         }
         false
     });
-    scene.ghosts.retain(|ghost| {
-        if !cfg.animations || visible.contains(&ghost.id) {
+    let mut returning = HashMap::new();
+    scene.ghosts.retain_mut(|ghost| {
+        if ghost.transition.event.style(cfg).is_none() {
             return false;
         }
         let from = ghost.transition.from;
         let Some(pose) = ghost.transition.sample(now, from, extent, cfg.bar_edge) else {
             return false;
         };
+        if visible.contains(&ghost.id) {
+            returning.insert(ghost.id, ghost.drawn);
+            return false;
+        }
+        ghost.drawn = pose;
         for (id, part) in &ghost.parts {
-            let rect = mapped_part(from, pose.rect, part.rect);
+            let (part_rect, texture, source, transform, alpha) = match part {
+                Saved::Solid(bounds, color) => {
+                    out.push(Out::Dim(SolidColorRenderElement::new(
+                        id.clone(),
+                        mapped_part(from, pose.rect, *bounds),
+                        0usize,
+                        *color * pose.alpha,
+                        Kind::Unspecified,
+                    )));
+                    continue;
+                }
+                Saved::Texture {
+                    rect,
+                    texture,
+                    source,
+                    transform,
+                    alpha,
+                    ..
+                } => (*rect, texture, *source, *transform, *alpha),
+            };
+            let rect = mapped_part(from, pose.rect, part_rect);
             let size = rect.size.to_f64().to_logical(scale).to_i32_round();
             if size.is_empty() {
                 continue;
@@ -482,11 +577,11 @@ where
                 id.clone(),
                 renderer.context_id(),
                 rect.loc.to_f64(),
-                part.texture.clone(),
+                texture.clone(),
                 1,
-                part.transform,
-                Some(pose.alpha),
-                Some(part.source),
+                transform,
+                Some(pose.alpha * alpha),
+                Some(source),
                 Some(size),
                 None,
                 Kind::Unspecified,
@@ -530,15 +625,23 @@ where
                 rect,
                 maximized: max,
                 external: external(window),
-                transition: if reset {
+                // The task may have just crossed from a different output.
+                // Animate only windows that were really absent last frame.
+                transition: if reset || scene.visible.contains(&id) {
                     None
                 } else {
                     Transition::new(event, rect, now, cfg)
+                        .map(|t| returning.remove(&id).map_or(t, |pose| t.resume(pose)))
                 },
+                drawn: Pose { rect, alpha: 1. },
                 saved: Vec::new(),
             }
         });
-        if !cfg.animations {
+        if !cfg.animations
+            || track
+                .transition
+                .is_some_and(|t| t.event.style(cfg).is_none())
+        {
             track.transition = None;
         } else if max != track.maximized && track.rect != rect {
             track.transition = Transition::new(Event::Resize, track.rect, now, cfg);
@@ -554,6 +657,7 @@ where
                 track.transition = None;
                 Pose { rect, alpha: 1. }
             });
+        track.drawn = pose;
         let glass = cfg.glass && shader.is_some();
         let alpha = pose.alpha;
         let elements = AsRenderElements::<R>::render_elements::<WindowRenderElement<R>>(
@@ -565,25 +669,51 @@ where
         ));
         track.saved.clear();
         let save = cfg.animations && (cfg.window_close != 0 || cfg.window_minimize != 0);
+        // Server decorations consist of small bars and glyph strokes.
+        // Their budget is separate so they cannot displace client content.
+        let mut clients = 0;
+        let mut decorations = 0;
         for el in elements {
-            if save && track.saved.len() < 32 {
-                if let WindowRenderElement::Window(e) = &el {
-                    if let WaylandSurfaceTexture::Texture(tex) = e.texture() {
-                        if let Some(UnderlyingStorage::Wayland(b)) = e.underlying_storage(renderer)
-                        {
-                            track.saved.push(Saved {
-                                rect: e.geometry(scale),
-                                texture: tex.clone(),
-                                _buffer: b.clone(),
-                                source: e.src().to_logical(
-                                    1.0,
-                                    e.transform(),
-                                    &tex.size().to_f64(),
-                                ),
-                                transform: e.transform(),
-                            });
+            if save {
+                match &el {
+                    WindowRenderElement::Decoration(e) if decorations < 256 => {
+                        decorations += 1;
+                        track
+                            .saved
+                            .push(Saved::Solid(e.geometry(scale), e.color() * alpha.recip()));
+                    }
+                    WindowRenderElement::Window(e) if clients < 32 => {
+                        clients += 1;
+                        // Remove only the animation factor, preserving the
+                        // surface's own alpha modifier during the exit.
+                        let opacity = (e.alpha() / alpha).clamp(0., 1.);
+                        match e.texture() {
+                            WaylandSurfaceTexture::SolidColor(color) => {
+                                track
+                                    .saved
+                                    .push(Saved::Solid(e.geometry(scale), *color * opacity));
+                            }
+                            WaylandSurfaceTexture::Texture(tex) => {
+                                if let Some(UnderlyingStorage::Wayland(b)) =
+                                    e.underlying_storage(renderer)
+                                {
+                                    track.saved.push(Saved::Texture {
+                                        rect: e.geometry(scale),
+                                        texture: tex.clone(),
+                                        _buffer: b.clone(),
+                                        source: e.src().to_logical(
+                                            1.0,
+                                            e.transform(),
+                                            &tex.size().to_f64(),
+                                        ),
+                                        transform: e.transform(),
+                                        alpha: opacity,
+                                    });
+                                }
+                            }
                         }
                     }
+                    _ => {}
                 }
             }
             if !glass && track.transition.is_none() {
@@ -609,6 +739,7 @@ where
             )));
         }
     }
+    scene.visible = visible;
     scene.hidden.clone_from(&frame.hidden);
     out.extend(
         lower
@@ -680,6 +811,88 @@ mod tests {
             cfg.animations = false;
             assert!(Transition::new(Event::Open, rect, now, &cfg).is_none());
         }
+    }
+
+    #[test]
+    fn lift_and_focus_have_distinct_open_and_close_paths() {
+        let (rect, extent, now) = fixture();
+        for style in [7, 8] {
+            let mut cfg = Effects {
+                window_open: style,
+                window_close: style,
+                ..Effects::default()
+            };
+            for event in [Event::Open, Event::Close] {
+                let t = Transition::new(event, rect, now, &cfg).unwrap();
+                let first = t.sample(now, rect, extent, 0).unwrap();
+                let mid = t.sample(now + t.span / 2, rect, extent, 0).unwrap();
+                let last = t
+                    .sample(now + t.span - Duration::from_millis(1), rect, extent, 0)
+                    .unwrap();
+                let (far, near) = if event == Event::Open {
+                    (first, last)
+                } else {
+                    (last, first)
+                };
+                assert_eq!(near.rect, rect);
+                assert!(far.alpha < mid.alpha && mid.alpha < near.alpha);
+                if style == 7 {
+                    assert!(far.rect.loc.y > mid.rect.loc.y && mid.rect.loc.y > rect.loc.y);
+                    assert!(far.rect.size.w < mid.rect.size.w && mid.rect.size.w < rect.size.w);
+                } else {
+                    assert!(far.rect.size.w > mid.rect.size.w && mid.rect.size.w > rect.size.w);
+                    assert!(far.rect.loc.x < mid.rect.loc.x && mid.rect.loc.x < rect.loc.x);
+                }
+                assert!(t.sample(now + t.span, rect, extent, 0).is_none());
+            }
+            cfg.animations = false;
+            assert!(Event::Close.style(&cfg).is_none());
+            assert!(Event::Open.style(&cfg).is_none());
+        }
+    }
+
+    #[test]
+    fn close_during_open_keeps_the_last_visible_frame() {
+        let (rect, extent, now) = fixture();
+        for window_open in 1..=8 {
+            for window_close in 1..=8 {
+                let cfg = Effects {
+                    window_open,
+                    window_close,
+                    ..Effects::default()
+                };
+                let open = Transition::new(Event::Open, rect, now, &cfg).unwrap();
+                let next = now + Duration::from_millis(35);
+                let initial = open.sample(next, rect, extent, 0).unwrap();
+                let close = Transition::new(Event::Close, rect, next, &cfg)
+                    .unwrap()
+                    .resume(initial);
+                assert_eq!(close.sample(next, rect, extent, 0), Some(initial));
+                let mid = close
+                    .sample(next + close.span / 2, rect, extent, 0)
+                    .unwrap();
+                assert!(mid.alpha <= initial.alpha);
+            }
+        }
+    }
+
+    #[test]
+    fn immediate_restore_does_not_teleport_to_the_dock() {
+        let (rect, extent, now) = fixture();
+        let mut cfg = Effects::default();
+        let minimize = Transition::new(Event::Minimize, rect, now, &cfg).unwrap();
+        let next = now + minimize.span / 2;
+        let initial = minimize.sample(next, rect, extent, 2).unwrap();
+        let restore = Transition::new(Event::Restore, rect, next, &cfg)
+            .unwrap()
+            .resume(initial);
+        assert_eq!(restore.sample(next, rect, extent, 2), Some(initial));
+        let mid = restore
+            .sample(next + restore.span / 2, rect, extent, 2)
+            .unwrap();
+        assert!(mid.rect.size.w > initial.rect.size.w && mid.rect.size.w < rect.size.w);
+        cfg.window_minimize = 0;
+        assert!(restore.event.style(&cfg).is_none());
     }
 
     #[test]

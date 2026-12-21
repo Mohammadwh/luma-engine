@@ -1,28 +1,75 @@
-#!/usr/bin/env python3
-"""Install or remove Luma caption buttons on one closed Firefox profile."""
+#!/usr/bin/python3 -I
+"""Opt in to Luma window controls. Without arguments, target the default Firefox profile."""
 import argparse
 import configparser
+import hashlib
+import json
 import os
 import re
+import sys
 import tempfile
 from pathlib import Path
 
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("profile", nargs="?", type=Path, help="Firefox profile directory")
-parser.add_argument("--remove", action="store_true")
-args = parser.parse_args()
-if os.geteuid() == 0:
-    parser.error("Run as the Firefox user without sudo.")
-if any(p.read_text().strip() in ("firefox", "firefox-bin") for p in
-       Path("/proc").glob("[0-9]*/comm") if p.stat().st_uid == os.getuid()):
-    parser.error("Close Firefox before changing the theme.")
+EDITORS = {"code": "Code", "oss": "Code - OSS", "codium": "VSCodium"}
+WIDTH = {"windows": 46, "compact": 36, "lights": 24}
+START = b"/* Luma window buttons v1 "
+END = b"/* End Luma window buttons */"
 
 
-def default_profile():
-    home = Path.home()
+def read(path):
+    if path.is_symlink() or (path.exists() and (not path.is_file() or
+            path.stat().st_uid != os.getuid() or path.stat().st_size > 8 * 1024**2)):
+        raise ValueError(f"Expected a regular file owned by you at {path.name}.")
+    return path.read_bytes() if path.exists() else b""
+
+
+def write(path, old, data):
+    if data == old:
+        return
+    if path.parent.is_symlink():
+        raise ValueError("Linked configuration directory left unchanged.")
+    path.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        try:
+            tmp.write(data)
+            tmp.flush()
+            if read(path) != old:
+                raise ValueError("Your settings changed. Close the app and retry.")
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+
+
+def block(data):
+    return b"\n" + START + hashlib.sha256(data).hexdigest().encode() + b" */\n" + data + b"\n" + END + b"\n"
+
+
+def strip_block(text):
+    if START not in text and END not in text:
+        return text
+    start = text.find(b"\n" + START)
+    finish = text.find(END + b"\n") + len(END) + 1
+    if start >= 0 and finish > start and text.count(START) == text.count(END) == 1:
+        chunk = text[start:finish]
+        body = chunk.partition(b" */\n")[2].removesuffix(b"\n" + END + b"\n")
+        if block(body) == chunk:
+            return text[:start] + text[finish:]
+    raise ValueError("The Luma section has been edited. Review it in the app settings first.")
+
+
+def running(names):
+    for p in Path("/proc").glob("[0-9]*/comm"):
+        try:
+            if p.stat().st_uid == os.getuid() and p.read_text(errors="replace").strip() in names:
+                return True
+        except OSError:  # process exited
+            continue
+    return False
+
+
+def default_profile(config):
     choices = set()
-    for base in (Path(os.getenv("XDG_CONFIG_HOME") or home / ".config") / "mozilla/firefox",
-                 home / ".mozilla/firefox"):
+    for base in (config / "mozilla/firefox", Path.home() / ".mozilla/firefox"):
         ini = configparser.RawConfigParser()
         ini.read(base / "profiles.ini")
         defaults = [ini[s]["Default"] for s in ini if s.startswith("Install") and "Default" in ini[s]]
@@ -31,49 +78,205 @@ def default_profile():
             if (base / path / "prefs.js").is_file():
                 choices.add((base / path).resolve())
     if len(choices) != 1:
-        parser.error("Specify a profile directory from about:profiles.")
+        raise ValueError("Choose a profile via luma-firefox-theme followed by the directory from about:profiles.")
     return choices.pop()
 
 
-def read(path):
-    if path.is_symlink() or (path.exists() and not path.is_file()):
-        parser.error(f"Refusing to replace {path}")
-    return path.read_bytes() if path.exists() else b""
+# Pure CSS keeps the glyphs working across upgrades and in apps with no access
+# to Luma's install prefix. GTK 3 and 4 both support these gradient primitives.
+def glyph(name, lights):
+    size = 8 if lights else 12
+    side = (size - 1) / 2
+    c = "#301e16" if lights else "currentColor"
+    solid = f"linear-gradient(to bottom, {c}, {c})"
+    if name == "close":
+        layers = [(f"linear-gradient({deg}deg, transparent 42%, {c} 46%, {c} 54%, transparent 58%)",
+                   size, size, 0, 0) for deg in (45, -45)]
+    elif name == "minimize":
+        layers = [(solid, size, 1, 0, 0)]
+    else:
+        offset = (2 if lights else 3) if name == "restore" else 0
+        front = size - offset
+        half = offset / 2
+        layers = [(solid, front, 1, -half, side), (solid, front, 1, -half, offset-side),
+                  (solid, 1, front, -side, half), (solid, 1, front, side-offset, half)]
+        if offset:
+            layers += [(solid, front, 1, half, -side), (solid, 1, front, side, -half),
+                       (solid, 1, offset, offset-side, half-size/2),
+                       (solid, offset, 1, size/2-half, side-offset)]
+    if lights:
+        color = {"close": "#ff665f", "minimize": "#ffbf47"}.get(name, "#40ce75")
+        layers.append((f"radial-gradient(circle closest-side, {color} 88%, transparent 100%)", 16, 16, 0, 0))
+
+    def pos(n):
+        return "center" if not n else f"calc(50% {'+' if n > 0 else '-'} {abs(n):g}px)"
+
+    return {"background-image": ", ".join(row[0] for row in layers),
+            "background-size": ", ".join(f"{w}px {h}px" for _, w, h, _, _ in layers),
+            "background-position": ", ".join(f"{pos(x)} {pos(y)}" for _, _, _, x, y in layers)}
 
 
-def write(path, data):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        tmp.write(data)
-    os.replace(tmp.name, path)
+def gtk_css(app, style):
+    base = "button.titlebutton" if app == "gtk3" else "windowcontrols button"
+    names = ("minimize", "maximize", "restore", "close")
+    def selectors(suffix):
+        return ",\n".join(f"{base}.{name}{suffix}" for name in names)
+
+    radius = 7 if style != "windows" else 0
+    css = f"""{selectors('')} {{
+  min-width: {WIDTH[style]}px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0;
+  color: inherit;
+  border: 0;
+  border-radius: {radius}px;
+  box-shadow: none;
+  background-color: transparent;
+  background-repeat: no-repeat;
+}}
+{selectors(' > image')} {{ opacity: 0; }}
+{selectors(':hover')} {{ background-color: rgba(128,128,128,.20); }}
+{selectors(':active')} {{ background-color: rgba(128,128,128,.35); }}
+{selectors(':backdrop')} {{ opacity: .72; }}
+"""
+    if style != "lights":
+        css += f"""{base}.close:hover {{ background-color: #c42b1c; color: white; }}
+{base}.close:active {{ background-color: #a2251a; color: white; }}
+"""
+    for name in names:
+        if name == "restore":
+            css += f".maximized {base}.maximize,\n"
+        css += f"{base}.{name} {{\n"
+        for key, value in glyph(name, style == "lights").items():
+            css += f"  {key}: {value};\n"
+        css += "}\n"
+    return css.encode()
 
 
-profile = args.profile or default_profile()
-chrome = profile / "chrome"
-prefs = profile / "prefs.js"
-css = chrome / "userChrome.css"
-if not prefs.is_file() or chrome.is_symlink() or profile.stat().st_uid != os.getuid():
-    parser.error("Expected your Firefox profile with prefs.js and no linked chrome directory.")
-style = Path(__file__).resolve().parents[1] / "share/luma/firefox/luma-caption.css"
-rule = ('@import url("' + style.as_uri() + '"); /* Luma Eclipse */\n').encode()
-key = b'toolkit.legacyUserProfileCustomizations.stylesheets'
-pref = b'user_pref("' + key + b'", true);'
-before = read(css)
-settings = read(prefs)
-if args.remove:
-    if rule in before:
-        write(css, before.replace(rule, b""))
-    print("Luma import removed. Existing Firefox preferences preserved.")
-else:
-    if not style.is_file():
-        parser.error("Missing installed Luma stylesheet.")
+def firefox_css(style):
+    sheet = Path(__file__).resolve().parents[1] / "share/luma/firefox/luma-caption.css"
+    css = sheet.read_text()
+    if style == "windows":
+        return css.encode()
+    prefix = ":root .titlebar-buttonbox .titlebar-button"
+    extra = [f"""{prefix}, {prefix} > .toolbarbutton-icon {{
+    min-width: {WIDTH[style]}px !important;
+    width: {WIDTH[style]}px !important;
+    border-radius: 7px !important;
+  }}"""]
+    if style == "lights":
+        for name, key in (("close", "close"), ("min", "minimize"), ("max", "maximize"), ("restore", "restore")):
+            rules = glyph(key, True)
+            extra.append(f"{prefix}.titlebar-{name} > .toolbarbutton-icon {{\n"
+                         + "".join(f"    {k}: {v} !important;\n" for k, v in rules.items()) + "  }")
+        extra.append(f"""{prefix}.titlebar-close:is(:hover, :active),
+  {prefix}.titlebar-close:is(:hover, :active) > .toolbarbutton-icon {{
+    background-color: rgba(128,128,128,.12) !important;
+  }}""")
+    return (css + '\n@-moz-document url("chrome://browser/content/browser.xhtml") {\n  '
+            + "\n  ".join(extra) + "\n}").encode()
+
+
+def firefox(config, args):
+    if running({"firefox", "firefox-bin", "firefox-esr"}):
+        raise ValueError("Close Firefox before changing the theme.")
+    profile = args.profile or default_profile(config)
+    chrome = profile / "chrome"
+    prefs = profile / "prefs.js"
+    css = chrome / "userChrome.css"
+    if not prefs.is_file() or chrome.is_symlink() or profile.stat().st_uid != os.getuid():
+        raise ValueError("Expected your Firefox profile with prefs.js and no linked chrome directory.")
+    before = read(css)
+    # Upgrade only tagged imports written by previous versions of this helper.
+    original = re.sub(br'@import url\("file:///usr/local/lib/luma-[0-9]+(?:\.[0-9]+){2}/share/luma/firefox/luma-caption\.css"\); /\* Luma Eclipse \*/\n',
+                      b"", strip_block(before))
+    if args.remove:
+        write(css, before, original)
+        return before != original
+    settings = read(prefs)
+    key = b'toolkit.legacyUserProfileCustomizations.stylesheets'
+    pref = b'user_pref("' + key + b'", true);'
     if key in read(profile / "user.js") or (key in settings and pref not in settings):
-        parser.error("Check your custom stylesheet preference in Firefox first.")
-    if pref not in settings and (before.strip() or (chrome / "userContent.css").exists()):
-        parser.error("Review existing styles and enable custom stylesheets in Firefox first.")
-    if rule not in before:
-        chrome.mkdir(exist_ok=True)
-        pos = re.match(br'(?:\xef\xbb\xbf)?(?:@charset "[^"]+";\s*)?', before).end()
-        write(css, before[:pos] + rule + before[pos:])
-    if pref not in settings:
-        write(prefs, settings + b"\n" + pref + b"\n")
-    print("Luma buttons installed. Start Firefox to see them.")
+        raise ValueError("Check your custom stylesheet preference in Firefox first.")
+    if pref not in settings and (original.strip() or (chrome / "userContent.css").exists()):
+        raise ValueError("Review existing styles and enable custom stylesheets in Firefox first.")
+    updated = original + block(firefox_css(args.style))
+    write(css, before, updated)
+    try:
+        if pref not in settings:
+            write(prefs, settings, settings + b"\n" + pref + b"\n")
+    except Exception:
+        write(css, updated, before)
+        raise
+    return True
+
+
+def editor(config, args):
+    if running({"code", "code-oss", "codium", "code-insiders", "vscodium"}):
+        raise ValueError("Close the editor before changing its title bar.")
+    path = config / EDITORS[args.app] / "User/settings.json"
+    if not path.is_file() or path.parent.is_symlink() or path.parent.parent.is_symlink():
+        raise ValueError("No default settings file found. Open the editor and save a setting first.")
+    before = read(path)
+    original = strip_block(before)
+    new = original
+    if not args.remove or before != original:
+        # VS Code accepts JSON with comments. Preserve comments, encoding and
+        # formatting byte for byte and never replace a user's explicit choice.
+        text = original.decode("utf-8-sig")
+        tokens = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\n]*|/\*.*?\*/', re.S)
+        clean = tokens.sub(lambda m: m[0] if m[0].startswith('"') else " " * len(m[0]), text)
+        valid = re.sub(r'"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])',
+                       lambda m: "" if m[0] == "," else m[0], clean)
+        data = json.loads(valid)
+        if not isinstance(data, dict):
+            raise ValueError("Expected a JSON settings object.")
+    if not args.remove:
+        if "window.titleBarStyle" in data:
+            raise ValueError("Your editor already defines window.titleBarStyle. Set it to native in the editor.")
+        pos = len(original) - len(text[clean.index("{")+1:].encode())
+        item = b'  "window.titleBarStyle": "native"' + (b"," if data else b"")
+        new = original[:pos] + block(item) + original[pos:]
+    write(path, before, new)
+    return before != original
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("profile", nargs="?", type=Path, help="Firefox profile directory")
+    parser.add_argument("--remove", action="store_true")
+    parser.add_argument("--app", choices=["firefox", "gtk3", "gtk4", *EDITORS], default="firefox")
+    parser.add_argument("--style", choices=list(WIDTH), default="windows")
+    args = parser.parse_args()
+    if os.geteuid() == 0:
+        raise ValueError("Run as your desktop user without sudo.")
+    if args.profile and args.app != "firefox":
+        parser.error("Only Firefox accepts a profile directory.")
+    config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
+    if not config.is_absolute():
+        raise ValueError("Expected an absolute config directory.")
+    if args.app == "firefox":
+        found = firefox(config, args)
+    elif args.app in EDITORS:
+        found = editor(config, args)
+    else:
+        path = config / f"gtk-{args.app[-1]}.0" / "gtk.css"
+        before = read(path)
+        original = strip_block(before)
+        found = original != before
+        write(path, before, original if args.remove else original + block(gtk_css(args.app, args.style)))
+    if args.remove and not found:
+        print("No Luma customization to remove.")
+    elif args.remove:
+        print("Luma customization removed. Reopen the app to see the change.")
+    else:
+        print("Title bar updated. Reopen the app to see the change.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, configparser.Error) as err:
+        print(str(err), file=sys.stderr)
+        sys.exit(1)

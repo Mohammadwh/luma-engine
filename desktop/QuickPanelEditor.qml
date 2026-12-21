@@ -10,7 +10,7 @@ Column {
     readonly property var names: ({
         wifi:["Wi-Fi","wifi"], bluetooth:["Bluetooth","bluetooth"], airplane:["Airplane mode","airplane"],
         saver:["Energy saver","saver"], focus:["Do not disturb","moon"], access:["Accessibility","access"],
-        mic:["Microphone","mic"], sound:["Sound output","headphones"], display:["Display","monitor"]
+        game:["Game Mode","gamepad"], mic:["Microphone","mic"], sound:["Sound output","headphones"], display:["Display","monitor"]
     })
     property string selected: "wifi"
     readonly property int index: tiles.indexOf(selected)

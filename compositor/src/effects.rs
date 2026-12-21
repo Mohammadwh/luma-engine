@@ -72,9 +72,9 @@ impl Effects {
             glass_strength: get(10, 100)? as u8,
             animations: get(0, 1)? != 0,
             motion_speed: get(40, 220)?,
-            window_open: get(0, 6)? as u8,
+            window_open: get(0, 8)? as u8,
             window_minimize: get(0, 6)? as u8,
-            window_close: get(0, 6)? as u8,
+            window_close: get(0, 8)? as u8,
             window_switch: get(0, 6)? as u8,
             bar_edge: get(0, 3)? as u8,
             cursor_mode: get(0, 3)? as u8,
@@ -131,6 +131,22 @@ mod tests {
         pkt[20] = 3;
         let updated = Effects::parse(&pkt).unwrap();
         assert!(updated.glass && updated.bar_edge == 3 && updated.cursor_mode == 3);
+    }
+
+    #[test]
+    fn lift_and_focus_apply_only_to_open_and_close() {
+        let mut pkt = legacy_packet();
+        pkt[0] = 2;
+        pkt.extend([0, 48, 0, 68, 0, 0, 0, 9]);
+        pkt[10] = 7;
+        pkt[14] = 8;
+        let effects = Effects::parse(&pkt).unwrap();
+        assert_eq!((effects.window_open, effects.window_close), (7, 8));
+        for (index, bad_style) in [(10, 9), (12, 7), (14, 9), (16, 7)] {
+            let mut invalid = pkt.clone();
+            invalid[index] = bad_style;
+            assert!(Effects::parse(&invalid).is_none());
+        }
     }
 
     #[test]

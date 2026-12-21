@@ -424,12 +424,67 @@ pub(super) fn carousel(
     })
 }
 
+// SAFETY: cr is a live Cairo context for this label. Client titles are
+// plain text (including RTL scripts), never interpreted as Pango markup.
+unsafe fn snap_text(cr: Ptr, text: &str, x: f64, y: f64, width: f64, centered: bool, small: bool) {
+    unsafe {
+        let layout = pango_cairo_create_layout(cr);
+        if layout.is_null() { return; }
+        let desc = if small {
+            c"Segoe UI,Inter,Noto Sans Arabic UI,Sans Medium 12px"
+        } else {
+            c"Segoe UI,Inter,Noto Sans Arabic UI,Sans Medium 14px"
+        };
+        let font = pango_font_description_from_string(desc.as_ptr());
+        if !font.is_null() {
+            pango_layout_set_font_description(layout, font);
+            pango_font_description_free(font);
+        }
+        pango_layout_set_single_paragraph_mode(layout, 1);
+        pango_layout_set_ellipsize(layout, 3);
+        pango_layout_set_width(layout, (width.max(1.) * 1024.) as i32);
+        pango_layout_set_alignment(layout, if centered { 1 } else { 0 });
+        pango_layout_set_text(layout, text.as_ptr(), text.len() as i32);
+        cairo_set_source_rgba(cr, 0.91, 0.95, 1., if small { 0.83 } else { 1. });
+        cairo_move_to(cr, x, y);
+        pango_cairo_show_layout(cr, layout);
+        g_object_unref(layout);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn snap_assist<'a>(
+    size: Dimensions, density: i32, accent: u32, header: i32, row: i32,
+    labels: impl Iterator<Item = &'a str>, first: usize, count: usize, selected: Option<usize>,
+) -> Option<Vec<u8>> {
+    material(size, density, |cr, w, h| unsafe {
+        rounded(cr, 0., 0., w, h, 16., 0x647188);
+        rounded(cr, 1., 1., w - 2., h - 2., 15., 0x141d2c);
+        snap_text(cr, "Snap Assist", 16., 10., w - 99., false, false);
+        let counter = format!("{} / {count}", selected.unwrap_or(first) + 1);
+        snap_text(cr, &counter, w - 80., 12., 66., true, true);
+        for (i, label) in labels.enumerate() {
+            let y = (header + i as i32 * row) as f64;
+            let active = selected == Some(first + i);
+            let bg = if active { blend(0x25334a, accent, 45) } else { 0x1f2a3c };
+            rounded(cr, 8., y + 1., w - 16., row as f64 - 3., 8., bg);
+            if active {
+                rounded(cr, 8., y + 10., 3., 21., 1.5, blend(accent, 0xffffff, 56));
+            }
+            snap_text(cr, label, 22., y + 11., w - 44., false, false);
+        }
+        snap_text(cr, "Space  Skip     ·     Esc  Finish", 6., h - 24., w - 12., true, true);
+    })
+}
+
 // Logical rectangles are relative to the rounded panel, in the same order
 // used for pointer hit tests and keyboard traversal.
 pub(crate) fn zones(
     size: Dimensions,
     density: i32,
     cells: impl Iterator<Item = super::Rect>,
+    cards: &[super::Rect],
+    keyboard: bool,
     selected: Option<usize>,
     accent: u32,
 ) -> Option<Vec<u8>> {
@@ -483,6 +538,22 @@ pub(crate) fn zones(
                 if active { highlight } else { 0x354257 },
             );
         }
+        if keyboard {
+            for (i, card) in cards.iter().enumerate() {
+                snap_text(cr, &((i + 1) % 10).to_string(), card.loc.x as f64,
+                    (card.loc.y + card.size.h) as f64, card.size.w as f64, true, true);
+            }
+        }
+        let hint = if !keyboard {
+            "Drop to place"
+        } else if w >= 530. {
+            "Click or Enter  Place      ·      Shift + click or Space  Snap Assist      ·      Esc  Cancel"
+        } else if w >= 350. {
+            "Enter  Place     ·     Space  Snap Assist     ·     Esc  Cancel"
+        } else {
+            "Enter  Place    ·    Space  Fill"
+        };
+        snap_text(cr, hint, 8., h - 23., w - 16., true, true);
         let ok = cairo_status(cr) == 0;
         cairo_destroy(cr);
         cairo_surface_destroy(surface);

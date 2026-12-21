@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 """Graphical tabs for Luma. Each terminal owns a separate PTY."""
-import os, pwd, sys, json
+import os, pwd, sys, json, re, shutil
 from pathlib import Path
 import gi
 gi.require_version("Gdk","3.0")
@@ -51,11 +51,12 @@ def button(name,icon,tip,action):
     return b
 
 class FetchLogo(Gtk.Overlay):
-    """Pin the configured local picture to the blank cells printed by Fastfetch."""
+    """Let VTE render native ASCII. Only user pictures need a GTK overlay."""
     def __init__(self,term):
         super().__init__()
         self.add(term)
         self.env=[]
+        self.native=[]
         self.term=term
         self.pending=0
         self.cache=None
@@ -68,8 +69,17 @@ class FetchLogo(Gtk.Overlay):
                 with settings.open(encoding="utf-8") as f:
                     logo=json.load(f).get("logo")
             if logo is None:
-                asset=Path(__file__).resolve().parents[1]/"share/luma/desktop/luma.svg"
-                logo={"type":"kitty-direct","source":str(asset),"width":24,"height":12}
+                logo={"type":"builtin","source":"arch"}
+            if isinstance(logo,str):
+                logo={"type":"builtin","source":logo}
+            if logo.get("type") in ("builtin","small"):
+                name=logo.get("source","")
+                if not re.fullmatch(r"[A-Za-z0-9_+-]{1,64}",name): return
+                self.native=["--logo-type",logo["type"],"--logo",name]
+                for key,tint in (logo.get("color") or {}).items():
+                    if key in tuple("123456789") and re.fullmatch(r"#[0-9a-fA-F]{6}",tint):
+                        self.native.extend(["--logo-color-"+key,tint])
+                return
             path=os.path.expanduser(logo["source"])
             if not os.path.isabs(path) or not os.path.isfile(path) or os.stat(path).st_size>32*1024*1024: return
             if logo.get("type") not in ("kitty-direct","kitty","sixel","iterm"): return
@@ -249,16 +259,29 @@ class Window(Gtk.Window):
         rc={"fish":root/"fish/config.fish","bash":Path.home()/".bashrc",
             "zsh":Path(os.getenv("ZDOTDIR") or Path.home())/".zshrc"}.get(Path(shell).name)
         try:
-            managed=bool(rc and rc.is_file() and "fastfetch" in rc.read_text(errors="ignore"))
+            init=rc.read_text(errors="ignore") if rc and rc.is_file() else ""
         except OSError:
-            managed=False
-        if overlay.env and not managed and os.getenv("LUMA_FETCH","1")!="0" and os.access("/usr/bin/fastfetch",os.X_OK):
-            # Pass all variable data as arguments, never interpolate shell text.
-            cmd='if [ -t 1 ]; then /usr/bin/fastfetch --pipe false --data-raw "$LUMA_FETCH_LOGO" "$@"; fi'
-            argv=["/bin/sh","-c",cmd+'; exec "$0"',shell]
-            if not (root/"fastfetch/config.jsonc").exists():
-                argv.extend(["--logo-padding-left","2","--logo-padding-right","4","--logo-padding-top","2",
-                    "--structure","title:separator:os:kernel:uptime:packages:shell:terminal:cpu:gpu:memory:disk:break:colors"])
+            init=""
+        init="\n".join(line for line in init.splitlines() if not line.lstrip().startswith("#"))
+        # Don't suppress the greeting if only a removed wrapper is mentioned.
+        managed=any(shutil.which(name) for name in re.findall(r"(?<![\w.-])([\w.-]*fastfetch)\b",init))
+        if os.getenv("LUMA_FETCH","1")!="0" and os.access("/usr/bin/fastfetch",os.X_OK):
+            if managed and overlay.native and "LUMA_FETCH_LOGO" in init:
+                # Older shell hooks force an image renderer. Supply the colored
+                # text they accept instead, without running that renderer or
+                # its configuration in the GTK process.
+                cmd=('LUMA_FETCH_LOGO=$(/usr/bin/fastfetch --config none --pipe false '
+                     '--logo-padding 0 --structure break "$@" | /usr/bin/sed "s/ *$//"); '
+                     'export LUMA_FETCH_LOGO; exec "$0"')
+                argv=["/bin/sh","-c",cmd,shell]+overlay.native
+            elif not managed and (overlay.env or overlay.native):
+                # Pass all variable data as arguments, never interpolate shell text.
+                cmd='if [ -t 1 ]; then /usr/bin/fastfetch --pipe false '
+                if overlay.env: cmd+='--data-raw "$LUMA_FETCH_LOGO" '
+                argv=["/bin/sh","-c",cmd+'"$@"; fi; exec "$0"',shell]+overlay.native
+                if not (root/"fastfetch/config.jsonc").exists():
+                    argv.extend(["--logo-padding-left","2","--logo-padding-right","4","--logo-padding-top","1",
+                        "--structure","title:separator:os:kernel:uptime:packages:shell:terminal:cpu:gpu:memory:disk:break:colors"])
         term.spawn_async(Vte.PtyFlags.DEFAULT,cwd,argv,["PWD="+cwd,"TERM=xterm-256color","COLORTERM=truecolor"]+overlay.env,
                          GLib.SpawnFlags.DEFAULT,None,None,-1,None,started,None)
 

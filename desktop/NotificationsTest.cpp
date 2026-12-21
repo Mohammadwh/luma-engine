@@ -127,6 +127,30 @@ class NotificationsTest : public QObject {
         QCOMPARE(server.unread(),0);
     }
 
+    void gamingBanners() {
+        Notifications shell(QDBusConnection("unused"));
+        shell.setDnd(false);
+        post(shell, 0);
+        shell.setGameMode(true);
+        QVERIFY(shell.popups().isEmpty());
+        post(shell, 0);
+        QCOMPARE(shell.entries().size(), 2);
+        QVERIFY(shell.popups().isEmpty());
+        post(shell, 0, {{"urgency", 2}});
+        QCOMPARE(shell.popups().size(), 1);
+        shell.setGameMode(false);
+        QVERIFY(!shell.dnd());
+        post(shell, 0);
+        QCOMPARE(shell.popups().size(), 2);
+        shell.setDnd(true);
+        shell.setGameMode(true);
+        post(shell, 0, {{"urgency", 2}});
+        shell.setGameMode(false);
+        QVERIFY(shell.dnd());
+        QVERIFY(shell.popups().isEmpty());
+        shell.setDnd(false);
+    }
+
     void focusAndBounds() {
         Notifications shell(QDBusConnection("unused"));
         Notifications settings(QDBusConnection("unused"));

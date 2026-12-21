@@ -1,6 +1,6 @@
 //! Shared placement rules for keyboard commands and native title bar drags.
 mod picker;
-pub(crate) use picker::render;
+pub(crate) use picker::{render, SnapChoice};
 
 use std::cell::RefCell;
 
@@ -35,6 +35,13 @@ pub(super) enum Target {
     BottomRight,
     WideLeft,
     NarrowRight,
+    NarrowLeft,
+    WideRight,
+    Top,
+    Bottom,
+    QuarterLeft,
+    WideCenter,
+    QuarterRight,
     First,
     Middle,
     Last,
@@ -56,6 +63,13 @@ impl Target {
             BottomRight => (30, 60, 1, 2),
             WideLeft => (0, 39, 0, 2),
             NarrowRight => (39, 60, 0, 2),
+            NarrowLeft => (0, 21, 0, 2),
+            WideRight => (21, 60, 0, 2),
+            Top => (0, 60, 0, 1),
+            Bottom => (0, 60, 1, 2),
+            QuarterLeft => (0, 15, 0, 2),
+            WideCenter => (15, 45, 0, 2),
+            QuarterRight => (45, 60, 0, 2),
             First => (0, 20, 0, 2),
             Middle => (20, 40, 0, 2),
             Last => (40, 60, 0, 2),
@@ -309,15 +323,15 @@ impl<B: Backend> AnvilState<B> {
         target: Target,
         area: Rect,
         original: Option<Rect>,
-    ) {
+    ) -> bool {
         let Some(loc) = self.space.element_location(window) else {
-            return;
+            return false;
         };
         if !window.alive() {
-            return;
+            return false;
         }
         let Some(min) = resizable_minimum(window) else {
-            return;
+            return false;
         };
         let maximized = window.maximized();
         let size = window.0.geometry().size;
@@ -326,7 +340,7 @@ impl<B: Backend> AnvilState<B> {
             let previous = restore_rect(window, None);
             if previous.is_none() && !maximized {
                 self.minimize(window.clone());
-                return;
+                return false;
             }
             previous
         } else {
@@ -347,11 +361,12 @@ impl<B: Backend> AnvilState<B> {
             if x11.set_maximized(target == Target::Maximize).is_err()
                 || x11.configure(rect).is_err()
             {
-                return;
+                return false;
             }
         }
         self.space.map_element(window.clone(), rect.loc, true);
         self.focus_window(Some(window.clone()));
+        true
     }
 }
 

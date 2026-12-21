@@ -1,4 +1,5 @@
 #include "Desk.h"
+#include "GameMode.h"
 #include "CursorThemes.h"
 #include <QFileSystemWatcher>
 #include <QSaveFile>
@@ -306,7 +307,13 @@ void Desk::saveCapture(quint64 stamp) {
     if (!sendMessage(packet))
         emit captureResult(QByteArrayLiteral("X"));
 }
-void Desk::setInputPreferences(const QVariantMap &options) {
+void Desk::setInputPreferences(const QVariantMap &saved) {
+    const bool enabled = GameMode::active(saved, !fullscreen.isEmpty());
+    if (playing != enabled) {
+        playing = enabled;
+        emit gameModeChanged();
+    }
+    const auto options = GameMode::effective(saved, playing);
     const auto theme=options.value("cursorTheme").toString();
     const auto size=qBound(16,options.value("pointerSize",24).toInt(),64);
     QByteArray cursor("U");

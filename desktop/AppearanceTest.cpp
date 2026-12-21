@@ -1,5 +1,6 @@
 #include "SessionPreferences.h"
 #include "Appearance.h"
+#include "GameMode.h"
 #include <QDir>
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -115,12 +116,15 @@ class AppearanceTest : public QObject {
             QVERIFY2(item,qPrintable(name));
             QVERIFY(QMetaObject::invokeMethod(item,"clicked"));
         };
-        for (auto logo : {"luma","planet","terminal","code","photos","music","cube","browser"}) {
-            const auto path=QUrl::fromLocalFile(root+"logos/"+logo+".png");
-            QVERIFY(!QImage(path.toLocalFile()).isNull());
-            click("preset-logo-"+path.toString());
-            QCOMPARE(view.rootObject()->property("chosen").toUrl(),path);
+        for (auto name : {"arch","cachyos","nixos","debian","ubuntu","fedora","manjaro","gentoo",
+                          "linuxmint","opensuse","endeavouros","freebsd"}) {
+            click("preset-logo-"+QString(name));
+            QCOMPARE(view.rootObject()->property("chosen").toString(),QString(name));
         }
+        click("art-small");
+        QVERIFY(view.rootObject()->property("compact").toBool());
+        click("art-tint-Lavender");
+        QCOMPARE(view.rootObject()->property("tint").toString(),QString("#c7a6fa"));
         view.setSource(QUrl::fromLocalFile(root+"Personalization.qml"));
         QCOMPARE(view.status(),QQuickView::Ready);
         view.rootObject()->setProperty("active","effects");
@@ -284,13 +288,36 @@ class AppearanceTest : public QObject {
         QVERIFY(!current.value("barTop").toBool());
         QCOMPARE(current.value("barEdge").toInt(), 3);
         QCOMPARE(current.value("cursorDuration").toInt(), 300);
-        QCOMPARE(current.value("windowClose").toInt(), 6);
+        QCOMPARE(current.value("windowClose").toInt(), 8);
         QCOMPARE(current.value("barHeight").toInt(), 56);
         QVERIFY(store.undo());
         QCOMPARE(store.options().value("barEdge").toInt(), 1);
         QVERIFY(store.options().value("barTop").toBool());
         QVERIFY(store.apply({{"barTop",false}}));
         QCOMPARE(store.options().value("barEdge").toInt(), 0);
+        QVERIFY(store.reset());
+    }
+
+    void gameModeIsReversible() {
+        Appearance store;
+        QVERIFY(store.reset());
+        QVERIFY(!GameMode::active(store.options(), true));
+        QVERIFY(store.apply({{"gameMode",1}, {"animations",true}, {"liquidGlass",true},
+                             {"altMotion",210}, {"cursorMode",2}, {"barFinish",3}, {"quickTiles","game,focus"}}));
+        const auto prefs = store.options();
+        QCOMPARE(prefs.value("quickTiles").toString(), QString("game,focus"));
+        QVERIFY(!GameMode::active(prefs, false));
+        QVERIFY(GameMode::active(prefs, true));
+        const auto reduced = GameMode::effective(prefs, true);
+        QVERIFY(!reduced.value("animations").toBool());
+        QVERIFY(!reduced.value("liquidGlass").toBool());
+        QCOMPARE(reduced.value("barFinish").toInt(), 0);
+        QCOMPARE(reduced.value("altMotion").toInt(), 0);
+        QCOMPARE(reduced.value("cursorMode").toInt(), 0);
+        QCOMPARE(GameMode::effective(prefs,false),prefs);
+        QCOMPARE(prefs.value("cursorMode").toInt(),2);
+        QVERIFY(store.apply({{"gameMode",2}}));
+        QVERIFY(GameMode::active(store.options(), false));
         QVERIFY(store.reset());
     }
 
@@ -448,6 +475,11 @@ class AppearanceTest : public QObject {
             QVERIFY(layouts.open(QIODevice::WriteOnly));
             layouts.write("us,ir,de");
         }
+        QVERIFY(QDir::home().mkpath("fastfetch"));
+        QFile config(QDir::home().filePath("fastfetch/config.jsonc"));
+        QVERIFY(config.open(QIODevice::WriteOnly));
+        config.write("{\"logo\":{\"type\":\"builtin\",\"source\":\"arch\",\"color\":{\"1\":\"#c7a6fa\"}}}");
+        config.close();
         QSignalSpy finished(&appearance,&Appearance::transferDone);
         appearance.transferProfile("Move",{});
         QTRY_COMPARE(finished.size(),1);
@@ -463,6 +495,7 @@ class AppearanceTest : public QObject {
         QVERIFY(!(saved.permissions() & (QFile::ReadGroup|QFile::ReadOther)));
         saved.close();
         QVERIFY(appearance.reset());
+        QVERIFY(config.remove());
         QFile::remove(root+"layouts");
         QFile::remove(root+"taskbar.ini");
         QFile corrupt(QDir::home().filePath("corrupt.luma-profile"));
@@ -478,6 +511,11 @@ class AppearanceTest : public QObject {
         QTRY_COMPARE(finished.size(),3);
         QVERIFY2(appearance.error().isEmpty(),qPrintable(appearance.error()));
         const auto restored=appearance.options();
+        QVERIFY(config.open(QIODevice::ReadOnly));
+        auto art = QJsonDocument::fromJson(config.readAll()).object()["logo"].toObject();
+        QCOMPARE(art.value("type").toString(),QString("builtin"));
+        QCOMPARE(art.value("source").toString(),QString("arch"));
+        QCOMPARE(art.value("color").toObject()["1"].toString(),QString("#c7a6fa"));
         QCOMPARE(restored.value("barHeight").toInt(),66);
         QVERIFY(appearance.wallpaperUrl()!=clip);
         QVERIFY(QFileInfo::exists(appearance.wallpaperUrl().toLocalFile()));

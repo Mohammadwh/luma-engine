@@ -1,4 +1,5 @@
 #include "LumaUpdate.h"
+#include "Diagnostics.h"
 #include "Fonts.h"
 #include <QFont>
 #include "AppActions.h"
@@ -185,6 +186,14 @@ int main(int argc, char **argv) {
         if (QGuiApplication::font() != font)
             QGuiApplication::setFont(font);
     };
+    if (shell) {
+        QObject::connect(&desk, &Desk::fullscreenOutputsChanged, &engine, [&] {
+            desk.setInputPreferences(appearance.options());
+        });
+        QObject::connect(&desk, &Desk::gameModeChanged, &engine, [&] {
+            alerts->setGameMode(desk.gameModeActive());
+        });
+    }
     QObject::connect(&appearance, &Appearance::changed, &engine, applyPreferences);
     QObject::connect(&fonts, &Fonts::changed, &engine, applyPreferences);
     applyPreferences();
@@ -226,10 +235,11 @@ int main(int argc, char **argv) {
         context->setContextProperty("widgetImages", images.get());
         context->setContextProperty("lumaFaces",nativeCatalog());
         widgets = std::make_unique<WidgetData>();
-        auto updateSampler = [&appearance, service=widgets.get()] {
-            service->setPowerSaver(appearance.options().value("widgetSaver").toBool());
+        auto updateSampler = [&appearance, &desk, service=widgets.get()] {
+            service->setPowerSaver(desk.gameModeActive() || appearance.options().value("widgetSaver").toBool());
         };
         QObject::connect(&appearance, &Appearance::changed, widgets.get(), updateSampler);
+        QObject::connect(&desk, &Desk::gameModeChanged, widgets.get(), updateSampler);
         updateSampler();
         context->setContextProperty("widgetData", widgets.get());
     }
@@ -242,6 +252,7 @@ int main(int argc, char **argv) {
         context->setContextProperty("lumaAccounts", accounts.get());
         context->setContextProperty("lumaLogin", loginSettings.get());
         context->setContextProperty("lumaUpdate", new LumaUpdate(&engine));
+        context->setContextProperty("lumaDiagnostics", new Diagnostics(&engine));
         apps = std::make_unique<SettingsApps>();
         displays = std::make_unique<DisplayControl>();
         context->setContextProperty("lumaDisplays", displays.get());

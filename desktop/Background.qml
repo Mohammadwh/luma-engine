@@ -60,7 +60,7 @@ Rectangle {
         ]);
     }
     readonly property var pausedScreens: typeof desk !== "undefined" && desk ? desk.fullscreenOutputs || [] : []
-    readonly property bool obscured: pausedScreens.includes("*") || pausedScreens.includes(Screen.name)
+    readonly property bool obscured: Theme.gaming || pausedScreens.includes("*") || pausedScreens.includes(Screen.name)
     WallpaperView { anchors.fill: parent; suspended: desktop.obscured }
     AppMenu { id: menu }
     MouseArea {

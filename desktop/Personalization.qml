@@ -689,6 +689,97 @@ Column {
             }
         }
     }
+    Section {
+        visible: page.active === "windows"
+        text: "Title bars in other apps"
+    }
+    Card {
+        visible: page.active === "windows"
+        height: captionPanel.height + 24
+        Column {
+            id: captionPanel
+            x: 12
+            y: 12
+            width: parent.width - 24
+            spacing: 9
+            readonly property string app: ["firefox", "gtk3", "gtk4", "code", "oss", "codium"][captionTarget.currentIndex] || ""
+            readonly property bool editor: captionTarget.currentIndex >= 3
+            readonly property string styleName: ["Windows", "Compact", "Traffic lights"][Theme.options.captionStyle || 0]
+            property bool busy: false
+            property string pending: ""
+            property string result: ""
+            function clear() { pending = ""; result = ""; }
+            onAppChanged: clear()
+            onStyleNameChanged: clear()
+            Connections {
+                target: Theme.store
+                function onAppCaptionsDone(message) {
+                    captionPanel.result = message
+                    captionPanel.busy = false
+                }
+            }
+            PreferenceSelect {
+                id: captionTarget
+                objectName: "caption-target"
+                Accessible.name: "Choose an application"
+                width: parent.width
+                enabled: !captionPanel.busy
+                model: ["Firefox", "GTK 3 apps", "GTK 4 and libadwaita", "Visual Studio Code", "Code - OSS", "VSCodium"]
+            }
+            Label {
+                width: parent.width
+                wrapMode: Text.Wrap
+                font.pixelSize: Theme.px(13)
+                color: Theme.muted
+                text: captionPanel.editor
+                    ? "Close the editor first. Use its native title bar setting so Luma can draw the controls. This affects your user settings across desktops."
+                    : (captionPanel.app === "firefox"
+                        ? "Close Firefox first. This enables custom stylesheets in the default profile. Removing the style keeps that preference enabled."
+                        : "Overrides only window buttons in your user GTK stylesheet. Reopen apps to see the change.")
+                      + " Applies " + captionPanel.styleName + " on all desktops. The app keeps its button positions."
+            }
+            Flow {
+                width: parent.width
+                spacing: 7
+                enabled: !captionPanel.busy && !!captionPanel.app
+                Action {
+                    objectName: "caption-apply"
+                    visible: !captionPanel.pending
+                    text: captionPanel.editor ? "Use native title bar" : "Apply button style"
+                    onClicked: { captionPanel.clear(); captionPanel.pending = "apply"; }
+                }
+                Action {
+                    visible: !captionPanel.pending
+                    objectName: "caption-remove"
+                    text: "Remove Luma style"
+                    onClicked: { captionPanel.clear(); captionPanel.pending = "remove"; }
+                }
+                Action {
+                    visible: !!captionPanel.pending
+                    selected: true
+                    text: captionPanel.pending === "remove" ? "Confirm removal" : "Confirm change"
+                    onClicked: {
+                        captionPanel.busy = Theme.store.setAppCaptions(captionPanel.app, captionPanel.pending === "remove")
+                        captionPanel.pending = ""
+                        if (!captionPanel.busy) captionPanel.result = "A change is already in progress."
+                    }
+                }
+                Action {
+                    visible: !!captionPanel.pending
+                    text: "Cancel"
+                    onClicked: captionPanel.clear()
+                }
+            }
+            Label {
+                width: parent.width
+                wrapMode: Text.Wrap
+                font.pixelSize: Theme.px(13)
+                visible: !!text
+                color: Theme.tint
+                text: captionPanel.busy ? "Updating title bars…" : captionPanel.result
+            }
+        }
+    }
     Loader {
         active: page.active === "keys" || page.active === "profiles"
         visible: active

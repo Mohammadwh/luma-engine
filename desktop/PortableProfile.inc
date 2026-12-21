@@ -1,6 +1,7 @@
 // Included in Appearance.cpp to share the same allowlist and validation as
 // normal profile edits. This private backup format never unpacks paths from
 // the archive, runs scripts or imports online permissions and account files.
+#include "FetchArt.h"
 #include <QCryptographicHash>
 #include <QFutureWatcher>
 #include <QPromise>
@@ -154,7 +155,13 @@ struct Media {
         data["library"] =
             QVariantMap{{"collections", groups}, {"selected", collection["selected"].toString()}};
         auto terminal = data.value("terminal").toMap();
-        if (!terminal.isEmpty()) {
+        if (terminal.contains("builtin")) {
+            const auto name = terminal.value("builtin").toString();
+            const auto tint = terminal.value("tint").toString();
+            if (!FetchArt::valid(name,tint)) return false;
+            data["terminal"] = QVariantMap{{"builtin",name},{"small",terminal.value("small").toBool()},
+                                           {"tint",tint}};
+        } else if (!terminal.isEmpty()) {
             QString path = terminal["image"].toString();
             if (path.isEmpty() || !map(path))
                 return false;
@@ -236,7 +243,10 @@ TransferResult pack(const QString &dir, const QString &destination, const QStrin
     if (readMap(terminalConfig(dir), terminal, 16384)) {
         const auto logo = terminal["logo"].toMap();
         const auto path = logo["source"].toString();
-        if (logo["type"] == "kitty-direct" &&
+        const auto art = FetchArt::options(logo);
+        if (!art.isEmpty())
+            data["terminal"] = art;
+        else if (logo["type"] == "kitty-direct" &&
             (QFileInfo(path).fileName().startsWith("luma-") ||
              QFileInfo(path).absolutePath().startsWith(dir + "/profile-media-")) &&
             QFileInfo(path).isFile())
@@ -484,7 +494,10 @@ TransferResult unpack(const QString &dir, const QString &source) {
                 !batch.addMap(fast + ".luma-logo",
                               {{"present", config.contains("logo")}, {"logo", config.value("logo")}}))
                 return busy;
-            config["logo"] = QVariantMap{{"type", "kitty-direct"},
+            if (terminal.contains("builtin"))
+                config["logo"] = FetchArt::logo(terminal["builtin"].toString(),
+                                                terminal["small"].toBool(),terminal["tint"].toString());
+            else config["logo"] = QVariantMap{{"type", "kitty-direct"},
                                          {"source", terminal["image"]},
                                          {"width", terminal["width"]},
                                          {"height", terminal["height"]}};

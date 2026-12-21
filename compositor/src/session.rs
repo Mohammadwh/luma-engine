@@ -1,5 +1,6 @@
 //! Per-session control channel between the compositor and its desktop.
 //! Only the shell receives application IDs and window titles. Commands are fixed.
+use crate::incidents::{report, Incident};
 use crate::{screenshot::cast::{Broker, Connection}, state::Backend, AnvilState};
 
 #[path = "history_paste.rs"]
@@ -251,6 +252,7 @@ impl PolicyAgent {
             let Ok(Some(status)) = child.try_wait() else { return };
             self.child = None;
             let delay = self.recovery.failed(now);
+            report("auth", Incident::Exit(status), self.recovery.restarts);
             warn!(?status, ?delay, program = ?self.candidates[self.current],
                 "Authorization agent exited, scheduling recovery");
             // Retry the native UI twice before advancing through alternatives.
@@ -286,6 +288,7 @@ impl PolicyAgent {
             }
         }
         let delay = self.recovery.failed(now);
+        report("auth", Incident::Spawn, self.recovery.restarts);
         warn!(?delay, "No authorization agent available, scheduling recovery");
     }
 
@@ -338,6 +341,7 @@ impl Session {
                 }
                 Err(err) => {
                     let delay = recovery.failed(Instant::now());
+                    report("cast", Incident::Spawn, recovery.restarts);
                     warn!(%err, ?delay, "Screen sharing unavailable, scheduling recovery");
                     None
                 }
@@ -355,6 +359,7 @@ impl Session {
             .arg("--shell")
             .spawn()
             .inspect_err(|_| {
+                report("shell", Incident::Spawn, 0);
                 let _ = fs::remove_file(&path);
             })?;
         if native {
@@ -399,10 +404,11 @@ impl Session {
         let Some(recovery) = &mut self.cast_recovery else { return };
         let now = Instant::now();
         if let Some(broker) = &mut self.broker {
-            if !broker.exited() {
+            let Some(status) = broker.exit_status() else {
                 broker.tick(state);
                 return;
-            }
+            };
+            report("cast", Incident::Exit(status), recovery.restarts);
             // Never resume a previously authorized capture after a crash.
             state.capture.cancel_cast();
             self.broker = None;
@@ -425,6 +431,7 @@ impl Session {
                 }
                 Err(err) => {
                     let delay = recovery.failed(now);
+                    report("cast", Incident::Spawn, recovery.restarts);
                     warn!(%err, ?delay, "Could not restart screen sharing broker");
                 }
             }
@@ -454,6 +461,7 @@ impl Session {
             self.child = None;
             let _ = fs::remove_file(&self.shell);
             let delay = self.recovery.failed(now);
+            report("shell", Incident::Exit(status), self.recovery.restarts);
             error!(?status, ?delay, "Desktop shell crashed, preserving session and restarting");
             return;
         }
@@ -487,6 +495,7 @@ impl Session {
             }
             Err(err) => {
                 let delay = self.recovery.failed(now);
+                report("shell", Incident::Spawn, self.recovery.restarts);
                 error!(%err, ?delay, "Could not restart desktop shell");
             }
         }
@@ -659,6 +668,36 @@ impl Session {
                 // The automated capture probe is absent from real sessions.
                 b"test-lock" if preview => state.start_locker(),
                 b"test-print" if preview => state.request_screenshot(),
+                b"test-effects" if preview => {
+                    if let Some(p) = from.as_pathname() {
+                        let fx = state.effects;
+                        let values = format!("{} {} {} {} {} {}", fx.animations as u8,
+                            fx.glass as u8, fx.cursor_mode, fx.bar_finish, fx.window_open, fx.window_close);
+                        let _ = self.ctl.send_to(values.as_bytes(), p);
+                    }
+                    continue;
+                }
+                b"test-snap-assist" if preview => {
+                    state.snap_window("layouts");
+                    state.snap_digit(6);
+                    state.finish_snap_picker(crate::shell::snap::SnapChoice::Space);
+                }
+                b"test-snap-fill" if preview => {
+                    state.finish_snap_picker(crate::shell::snap::SnapChoice::Place);
+                }
+                b"test-snap-frame" if preview => {
+                    use smithay::desktop::space::SpaceElement;
+                    if let Some(p) = from.as_pathname() {
+                        let mut frames = String::new();
+                        for w in state.space.elements() {
+                            if let Some(loc) = state.space.element_location(w) {
+                                frames.push_str(&format!("{}:{} ",loc.x,w.geometry().size.w));
+                            }
+                        }
+                        let _ = self.ctl.send_to(frames.as_bytes(), p);
+                    }
+                    continue;
+                }
                 b"test-tab" if preview => state.step_switcher(false),
                 b"test-reverse" if preview => state.step_switcher(true),
                 b"test-cancel" if preview => state.finish_switcher(false),

@@ -38,6 +38,14 @@ Open **Settings → Personalization → Desktop widgets**. The ii, iRiS, Python 
 - Bluetooth charge and CPU temperature require hardware reporting those values. EasyEffects presets require local presets. Click a card to use Notes, Tasks, chat, Maildir / IMAP, water reminders and music tools. Online calendars use a read-only HTTPS iCalendar subscription. See the [widget guide in Persian](docs/widget-services-fa.md).
 - The Store opens with bundled designs offline. Third-party catalogs are optional and load only when selected. Legacy widget IDs remain for profile compatibility.
 
+## Desktop controls in the current source
+
+- **Win+Z** offers ten layouts. Press a digit again to cycle through its zones. Press **Space** or **Shift+Enter** to fill the other zones with Snap Assist. **Space** then skips a zone and **Esc** ends the sequence.
+- **System → Game Mode** reduces background activity, glass, motion and ordinary notification banners. Automatic mode responds to any fullscreen application. The Quick Settings tile is optional.
+- **System → Diagnostics & crash history** runs local checks. Review the last 64 incidents and explicitly choose a folder to save a private JSON report.
+- **Terminal** offers twelve text logos rendered by Fastfetch with full and compact variants. Custom images remain supported.
+- **Personalization → Motion & pointer** includes Lift and Focus. In **Windows & motion**, opt into application-specific controls for GTK and Firefox or request native frames for Code editors. Changes to those app profiles carry across sessions and desktops.
+
 ## 0.11.0 essentials
 
 - **Settings → System → Luma Update** shows the version, source revision and live service restart counts. Daily checks are opt-in. Confirm an update to fetch the current stable GitHub binary, check its SHA-256 against release metadata and install it with Polkit authorization. When upgrading from a supported prior version, use Roll back to select the preceding desktop at next sign-in. Packages and personal files are retained. The session choice changes after sign-out.

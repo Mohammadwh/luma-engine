@@ -187,6 +187,16 @@ bool Notifications::start() {
     return owned;
 }
 
+void Notifications::setGameMode(bool active) {
+    if (gaming == active) return;
+    gaming = active;
+    if (gaming) {
+        for (auto &entry : history)
+            if (entry.data.value("urgency").toInt() != 2) hidePopup(entry);
+    }
+    emit changed();
+}
+
 void Notifications::reload() {
     const auto file = preferences();
     if (QFileInfo::exists(file) && !settings.files().contains(file))
@@ -406,8 +416,9 @@ uint Notifications::enqueue(const QString &appName, uint replacesId, const QStri
         }
     });
     const bool transient = hints.value("transient").toBool();
+    const bool banner = !quiet && (!gaming || urgency == 2);
     history.prepend({id, std::move(data), timer, -1, transient, hints.value("resident").toBool(),
-                     !quiet, true});
+                     banner, true});
     int visible = 0;
     for (auto &entry : history) {
         if (entry.popup && ++visible > maxPopups)
@@ -415,7 +426,7 @@ uint Notifications::enqueue(const QString &appName, uint replacesId, const QStri
     }
     // Zero requests persistence. Critical notifications also persist by default.
     const int duration = expireTimeout < 0 ? (urgency == 2 ? 0 : defaultDuration) : expireTimeout;
-    if (transient && quiet)
+    if (transient && !banner)
         timer->start(0);
     else if (duration > 0)
         timer->start(duration);

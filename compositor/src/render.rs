@@ -167,6 +167,7 @@ where
     R::TextureId: Clone + 'static,
 {
     if crate::lock::active() {
+        motion::discard::<R::TextureId>(output);
         use smithay::backend::renderer::element::{surface::render_elements_from_surface_tree,Kind};
         let mut elements=Vec::new();
         if let Some(l)=crate::lock::surface(output) {
@@ -187,6 +188,7 @@ where
         .get::<FullscreenSurface>()
         .and_then(|f| f.get())
     {
+        motion::discard::<R::TextureId>(output);
         let scale = output.current_scale().fractional_scale().into();
         let window_render_elements: Vec<WindowRenderElement<R>> =
             AsRenderElements::<R>::render_elements(&window, renderer, (0, 0).into(), scale, 1.0);

@@ -266,6 +266,16 @@ Canvas {
             path([3,21,4.5,15,17,2.5,21.5,7,9,19.5], true);
             path([14.5,5,19,9.5]);
             break;
+        case "gamepad":
+            p.moveTo(8, 5.5); p.lineTo(16, 5.5);
+            p.bezierCurveTo(20, 5.5, 21, 9, 22, 16);
+            p.bezierCurveTo(22.5, 20, 19.5, 21, 17.5, 18.5);
+            path([17.5, 18.5, 15, 15.5, 9, 15.5, 6.5, 18.5]);
+            p.bezierCurveTo(4.5, 21, 1.5, 20, 2, 16);
+            p.bezierCurveTo(3, 9, 4, 5.5, 8, 5.5);
+            path([6,10.5,10,10.5]); path([8,8.5,8,12.5]);
+            ring(15,11.5,0.6); ring(17.5,9,0.6);
+            break;
         case "saver":
             p.moveTo(20.5, 2.8);
             p.bezierCurveTo(20, 6, 3, 4, 3, 14);

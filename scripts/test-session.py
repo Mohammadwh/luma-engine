@@ -1,6 +1,7 @@
 """Exercise real xdg-shell clients on an isolated nested Luma display."""
 from contextlib import contextmanager
 from pathlib import Path
+import json
 import os
 import shutil
 import socket
@@ -149,6 +150,18 @@ def test():
                 expect(1, 1)
                 send("settings")
                 expect(1, 2)
+                # Use the mirrored 35/65 layout. Merely offering another
+                # window must not move it or transfer keyboard focus.
+                send("test-snap-assist")
+                assert tasks()["luma-settings"][1] & 2
+                def frames():
+                    return sorted(tuple(map(int, token.split(":"))) for token in send("test-snap-frame").split())
+                wait_for(lambda: (0, 585) in frames(), "first Snap Assist zone")
+                send("test-snap-fill")
+                wait_for(lambda: frames() == [(0, 585), (585, 1087)], "both snapped windows")
+                assert tasks()["luma-files"][1] & 2
+                print("Snap Assist · Settings and Files share the work area 35/65")
+                send("settings")
                 before = tasks()
                 assert before["luma-settings"][1] & 2
                 send("test-tab")
@@ -200,6 +213,36 @@ def test():
                         assert terminal.poll() is None
                     expect(2, 0)
                     print("Kitty · oversized launch, minimize and restore")
+                    # Exercise the real shell preference watcher and fullscreen protocol.
+                    # New motion styles must survive every temporary override.
+                    prefs = Path(os.environ["XDG_CONFIG_HOME"]) / "luma/appearance.json"
+                    previous = prefs.read_bytes() if prefs.exists() else None
+                    def game_mode(policy):
+                        prefs.with_suffix(".tmp").write_text(json.dumps(dict(
+                            gameMode=policy, animations=True, liquidGlass=True, cursorMode=2,
+                            barFinish=3, windowOpen=7, windowClose=8)))
+                        prefs.with_suffix(".tmp").replace(prefs)
+                    def normal():
+                        return send("test-effects") == "1 1 2 3 7 8"
+                    def playing():
+                        return send("test-effects") == "0 0 0 0 7 8"
+                    try:
+                        game_mode(2)
+                        wait_for(playing, "Game Mode forced on")
+                        game_mode(1)
+                        wait_for(normal, "Game Mode standby")
+                        with client("kitty", "--config", "NONE", "-o", "linux_display_server=wayland",
+                                    "--start-as=fullscreen", "/usr/bin/sleep", "30", display=display):
+                            expect(2, 1)
+                            wait_for(playing, "automatic Game Mode")
+                        expect(2, 0)
+                        wait_for(normal, "restoring desktop effects after fullscreen")
+                        print("Game Mode · manual, fullscreen, automatic restore, Lift and Focus")
+                    finally:
+                        if previous is not None:
+                            prefs.write_bytes(previous)
+                        else:
+                            prefs.unlink(missing_ok=True)
                 else:
                     print("Kitty unavailable · skipped oversized terminal check")
                 send("d1")
