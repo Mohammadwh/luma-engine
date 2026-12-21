@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -332,6 +333,40 @@ class AppearanceTest : public QObject {
             store.apply({{"quickTiles", bad}});
             QCOMPARE(store.options()["quickTiles"], store.defaults()["quickTiles"]);
         }
+    }
+
+    void trayPreferences() {
+        Appearance store;
+        QVERIFY(store.reset());
+        const QStringList original{"tray", "layout", "network", "sound", "battery", "clock", "notifications"};
+        QCOMPARE(store.options().value("barTrayStyle").toInt(), 0);
+        QCOMPARE(store.options().value("barTrayOrder").toStringList(), original);
+        auto moved = original;
+        moved.move(6, 0);
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("store", &store);
+        QQmlExpression drag(engine.rootContext(), nullptr, QStringLiteral(
+            "store.apply({barTrayOrder: ['notifications','tray','layout','network','sound','battery','clock']})"));
+        QVERIFY2(drag.evaluate().toBool(), qPrintable(drag.error().toString()));
+        QCOMPARE(store.options().value("barTrayOrder").toStringList(), moved);
+        QCOMPARE(Appearance().options(), store.options());
+        QVERIFY(store.undo());
+        QCOMPARE(store.options().value("barTrayOrder").toStringList(), original);
+
+        // Preserve valid entries, discard duplicates and fill missing slots.
+        const QVariantList partial{"notifications", "unknown", "notifications", 42, "tray"};
+        QVERIFY(store.apply({{"barTrayOrder", partial}, {"barTrayStyle", 3}, {"barBattery", false}}));
+        QCOMPARE(store.options().value("barTrayOrder").toStringList(), moved);
+        QVERIFY(store.saveProfile("Custom tray"));
+        QVERIFY(store.resetKeys({"barTrayStyle", "barTrayOrder"}));
+        QCOMPARE(store.options().value("barTrayOrder").toStringList(), original);
+        QCOMPARE(store.options().value("barTrayStyle").toInt(), 0);
+        QVERIFY(!store.options().value("barBattery").toBool());
+        QVERIFY(store.loadProfile("Custom tray"));
+        QCOMPARE(store.options().value("barTrayOrder").toStringList(), moved);
+        QCOMPARE(store.options().value("barTrayStyle").toInt(), 3);
+        QVERIFY(store.removeProfile("Custom tray"));
+        QVERIFY(store.reset());
     }
 
     void liveEditsAndUndo() {
@@ -744,12 +779,30 @@ class AppearanceTest : public QObject {
                 QTest::qWait(35);
                 realClick(item("appearance-barEdge-option-1"));
                 QTRY_VERIFY(appearance.options().value("barTop").toBool());
+                auto order = appearance.options().value("barTrayOrder").toStringList();
+                order.move(1, 0);
+                realClick(item("appearance-barTrayStyle"));
+                QTRY_VERIFY(item("appearance-barTrayStyle-option-2"));
+                QTest::qWait(35);
+                realClick(item("appearance-barTrayStyle-option-2"));
+                QTRY_COMPARE(appearance.options().value("barTrayStyle").toInt(), 2);
+                QVERIFY(appearance.apply({{"barTrayOrder", order}}));
+                QTRY_VERIFY(item("reset-barTrayOrder")->isVisible());
+                QVERIFY(click("reset-barTrayOrder"));
+                QCOMPARE(appearance.options().value("barTrayOrder"), appearance.defaults().value("barTrayOrder"));
+                QCOMPARE(appearance.options().value("barTrayStyle").toInt(), 2);
+                QVERIFY(click("appearance-undo"));
+                QTRY_COMPARE(appearance.options().value("barTrayOrder").toStringList(), order);
                 QVERIFY(click("appearance-reset"));
                 QVERIFY(appearance.options().value("barTop").toBool());
                 QVERIFY(click("appearance-reset"));
                 QTRY_VERIFY(!appearance.options().value("barTop").toBool());
+                QCOMPARE(appearance.options().value("barTrayStyle").toInt(), 0);
+                QCOMPARE(appearance.options().value("barTrayOrder"), appearance.defaults().value("barTrayOrder"));
                 QVERIFY(click("appearance-undo"));
                 QTRY_VERIFY(appearance.options().value("barTop").toBool());
+                QCOMPARE(appearance.options().value("barTrayOrder").toStringList(), order);
+                QCOMPARE(appearance.options().value("barTrayStyle").toInt(), 2);
             }
             QVERIFY(click("appearance-back"));
         }

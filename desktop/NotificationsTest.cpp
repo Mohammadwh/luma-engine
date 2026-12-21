@@ -127,6 +127,32 @@ class NotificationsTest : public QObject {
         QCOMPARE(server.unread(),0);
     }
 
+    void bannerArrival() {
+        Notifications shell(QDBusConnection("unused"));
+        shell.setDnd(false);
+        QSignalSpy arrivals(&shell, &Notifications::bannerArrived);
+        const auto id = post(shell, 0);
+        QCOMPARE(arrivals.count(), 1);
+        QCOMPARE(post(shell, 0, {}, id), id);
+        shell.markRead();
+        shell.dismiss(id);
+        QCOMPARE(arrivals.count(), 1);
+
+        shell.setDnd(true);
+        post(shell, 0, {{"urgency", 2}});
+        shell.setDnd(false);
+        shell.setGameMode(true);
+        post(shell, 0);
+        shell.setGameMode(false);
+        shell.clear();
+        QCOMPARE(arrivals.count(), 1);
+
+        // Transient banners still arrive even though the unread count stays zero.
+        post(shell, 0, {{"transient", true}});
+        QCOMPARE(shell.unread(), 0);
+        QCOMPARE(arrivals.count(), 2);
+    }
+
     void gamingBanners() {
         Notifications shell(QDBusConnection("unused"));
         shell.setDnd(false);

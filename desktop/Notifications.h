@@ -48,6 +48,7 @@ class Notifications final : public QObject, protected QDBusContext {
 
   signals:
     void changed();
+    void bannerArrived();
     void saveCapture(quint64 stamp);
     void activateApplication(const QString &desktopEntry, const QString &appName, bool hasAction);
     Q_SCRIPTABLE void NotificationClosed(uint id, uint reason);

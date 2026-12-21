@@ -122,6 +122,21 @@ bool outputId(const QString &name) {
     return safe.match(name).hasMatch() && name != "__proto__" && name != "constructor";
 }
 
+// Keep a slot for each control, even when a device is absent or its icon is
+// hidden. Older profiles may omit controls that were introduced later.
+QStringList trayOrder(const QVariant &value) {
+    QStringList remaining{"tray", "layout", "network", "sound", "battery", "clock", "notifications"};
+    QStringList order;
+    for (const auto &entry : value.toList()) {
+        const auto id = entry.toString();
+        if (remaining.removeOne(id))
+            order.append(id);
+        if (remaining.isEmpty()) break;
+    }
+    order.append(remaining);
+    return order;
+}
+
 QVariantMap normalized(const QVariantMap &in) {
     const auto flag = [&](const char *key, bool fallback) {
         const auto v = in.value(key);
@@ -167,6 +182,7 @@ QVariantMap normalized(const QVariantMap &in) {
     const bool valid = unique && order.size() <= 100 && keys.size() <= allowed.size() &&
         std::all_of(keys.cbegin(), keys.cend(), [](const auto &key) { return allowed.contains(key); });
     out.insert("quickTiles", valid ? order : allowed.mid(0, 6).join(','));
+    out.insert("barTrayOrder", trayOrder(in.value("barTrayOrder")));
     out["rotationEnabled"] = flag("rotationEnabled",false);
     out["rotationPeriod"] = number("rotationPeriod",2,0,7);
     extendOptions(out, in);

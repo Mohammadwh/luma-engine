@@ -40,7 +40,7 @@ Item {
     readonly property color accent: Theme.options.barPillColor || Theme.tint
     readonly property var currentApp: Array.from(desk.tasks).find(t => t.active) || null
     readonly property bool reveal: !!Theme.options.barTrayHover
-    readonly property bool trayVisible: !reveal || trayArea.hovered || linger.running || desk.recordingState > 0
+    readonly property bool trayVisible: !reveal || trayArea.hovered || linger.running || status.dragged !== null || desk.recordingState > 0
                                         || ["tray","quick","calendar","notifications","context"].includes(desk.popup)
     function along(item, x) {
         return Math.round(item.mapToItem(bar, x, 0).x);
@@ -53,18 +53,36 @@ Item {
     component Segment: Rectangle {
         id: segment
         property bool tile: false
+        property bool statusSurface: false
+        // Desk requests the compositor's bar-only backdrop. A light tint is
+        // enough on this layer, with no extra blur pass in the QML scene.
+        readonly property bool frosted: statusSurface && Theme.trayFrost(Theme.options)
         radius: Math.min(height / 2, tile ? bar.buttonRadius : (Theme.options.barRadius ?? 0))
         readonly property bool glassy: bar.finish === 3 || Theme.liquid
-        color: glassy ? Qt.alpha(Theme.barColor,Theme.contrast ? .95 : .27 * ((Theme.options.barOpacity ?? 98)/100)) : Theme.taskbarGlass
-        border.width: bar.stroke || (glassy ? 0 : radius || bar.inset ? 1 : 0)
-        border.color: bar.stroke ? Qt.alpha(bar.ink, bar.finish === 4 ? .52 : .27) : Theme.line
+        readonly property real tintAmount: (Theme.options.barOpacity ?? 98) / 100
+        color: glassy ? Qt.alpha(Theme.barColor, Theme.contrast ? .95 : .27 * tintAmount)
+             : frosted ? Qt.alpha(Theme.barColor, (bar.statusStyle === 3 ? .48 : .79) * tintAmount)
+             : Theme.taskbarGlass
+        border.width: bar.stroke || (frosted ? 1 : glassy ? 0 : radius || bar.inset ? 1 : 0)
+        border.color: bar.stroke ? Qt.alpha(bar.ink, bar.finish === 4 ? .52 : .27)
+                    : frosted ? Qt.alpha(bar.ink, (bar.statusStyle === 3 ? .21 : .115) * tintAmount) : Theme.line
+        Rectangle {
+            visible: segment.frosted && !segment.glassy
+            anchors.fill: parent
+            radius: parent.radius
+            opacity: segment.tintAmount
+            gradient: Gradient {
+                GradientStop { position: 0; color: bar.statusStyle === 3 ? "#24ffffff" : "#0dffffff" }
+                GradientStop { position: 1; color: "transparent" }
+            }
+        }
         GlassPane {
             forced: bar.finish === 3
             surface: Theme.barColor
             opacity: Theme.contrast ? .98 : (Theme.options.barOpacity ?? 98) / 100
         }
         Rectangle {
-            visible: !segment.glassy && bar.finish > 0
+            visible: !segment.glassy && !segment.frosted && bar.finish > 0
             anchors.fill: parent
             radius: segment.radius
             opacity: (Theme.options.barOpacity ?? 98)/100
@@ -79,6 +97,7 @@ Item {
     readonly property int surfaceStart: bar.shape === 0 || bar.shape === 4 ? bar.sideInset : Math.max(0,strip.x-5)
     Segment {
         id: barSurface
+        statusSurface: bar.shape === 0
         objectName: "bar-surface"
         visible: bar.shape <= 2
         x: bar.surfaceStart
@@ -95,7 +114,9 @@ Item {
         height: bar.innerHeight
     }
     Segment {
-        visible: (bar.shape === 1 || bar.shape === 2) && tray.width > 0 && bar.trayVisible
+        objectName: "bar-status-surface"
+        statusSurface: true
+        visible: (bar.shape === 1 || bar.shape === 2 || (bar.shape === 3 && frosted)) && tray.width > 0 && bar.trayVisible
         x: tray.x - 3
         y: bar.inset
         width: Math.max(0,parent.width - bar.sideInset - x)
@@ -112,6 +133,10 @@ Item {
     readonly property int gap: Math.max(6, (Theme.options.barSpacing ?? 21) - (compact ? 7 : width < 1440 ? 5 : 0))
     readonly property int step: Math.max(32, iconSize + (width < 520 ? Math.min(gap, 8) : gap))
     readonly property int trayStyle: compact ? 1 : (Theme.options.barTray ?? 0)
+    readonly property int statusStyle: Theme.options.barTrayStyle ?? 0
+    readonly property int statusSize: bar.compact ? 18 : 20
+    readonly property real statusStroke: (Theme.contrast ? 1.95 : 1.55) * 20 / statusSize
+    readonly property int statusWidth: [32, 26, 38][trayStyle] + [0, 2, -2, 0][statusStyle]
     readonly property bool seconds: Theme.options.clockSeconds ?? false
     readonly property bool twelveHour: Theme.options.clock12 ?? false
     readonly property string timeFormat: (twelveHour ? "h:mm" : "HH:mm") + (seconds ? ":ss" : "") + (twelveHour ? " AP" : "")
@@ -138,8 +163,8 @@ Item {
     component Click: AbstractButton {
         id: button
         property bool selected: false
-        property bool hoverBadge: false
-        property bool roundHighlight: hoverBadge
+        property bool statusControl: false
+        property bool roundHighlight: false
         property string tip: text
         property string contextTarget: ""
         MouseArea {
@@ -153,7 +178,7 @@ Item {
         padding: 0
         hoverEnabled: true
         Accessible.name: text
-        readonly property bool wantsHint: hovered && !down && tip.length > 0 && !desk.popup.length
+        readonly property bool wantsHint: hovered && !down && !status.dragged && tip.length > 0 && !desk.popup.length
         onWantsHintChanged: {
             if (!wantsHint && shellBar.hintOwner === button) shellBar.hintOwner = null;
         }
@@ -162,34 +187,43 @@ Item {
             running: button.wantsHint
             onTriggered: if (button.wantsHint) shellBar.hintOwner = button
         }
-        // A button keeps its whole hit area. Its icon highlight uses the
-        // smaller dimension, even in a spaced or vertically rotated strip.
+        // Keep the whole hit area even when the visible highlight is smaller.
         background: Item {
             anchors.fill: parent
             anchors.margins: bar.shape === 3 ? 1 : 0
             Rectangle {
                 objectName: button.objectName + "-highlight"
                 anchors.centerIn: parent
-                width: button.hoverBadge ? Math.min(34, parent.width, parent.height)
-                     : button.roundHighlight ? Math.min(parent.width,parent.height) : parent.width
-                height: button.roundHighlight ? width : parent.height
-                radius: button.roundHighlight ? width / 2 : bar.buttonRadius
-                color: button.down ? Qt.lighter(bar.activeFill,1.15) : button.selected ? bar.activeFill :
-                       button.hovered ? (bar.shape === 3 ? Qt.tint(Theme.barColor, Theme.hover) : Theme.hover) : "transparent"
+                readonly property bool hot: button.hovered && !status.dragged
+                readonly property bool minimal: button.statusControl && bar.statusStyle === 2 && !Theme.contrast
+                width: button.roundHighlight ? Math.min(parent.width, parent.height) : parent.width
+                height: button.roundHighlight ? width : button.statusControl ? Math.min(parent.height, 34) : parent.height
+                radius: button.roundHighlight ? width / 2 : button.statusControl ? [7, 6, 5, 9][bar.statusStyle] : bar.buttonRadius
+                color: button.statusControl && status.dragged === button ? Theme.panel
+                     : button.down ? Qt.lighter(bar.activeFill, 1.15) : button.selected ? bar.activeFill
+                     : !hot ? "transparent" : button.statusControl && !Theme.contrast
+                     ? Qt.alpha(bar.ink, [.10,.16,.07,.14][bar.statusStyle])
+                     : bar.shape === 3 ? Qt.tint(Theme.barColor, Theme.hover) : Theme.hover
                 border.color: button.visualFocus ? bar.accent :
-                              (button.hoverBadge ? button.hovered : button.selected) ? Theme.line : "transparent"
-                Behavior on color { ColorAnimation { duration: Theme.ms(110) } }
+                              (button.statusControl ? hot && !minimal : button.selected) ? Theme.line : "transparent"
+                Behavior on color {
+                    ColorAnimation { duration: Theme.ms(button.statusControl ? 120 : 110); easing.type: Easing.OutCubic }
+                }
+                Behavior on border.color {
+                    enabled: button.statusControl
+                    ColorAnimation { duration: Theme.ms(120); easing.type: Easing.OutCubic }
+                }
             }
             Segment {
                 anchors.fill: parent
                 tile: true
-                visible: bar.shape === 3 && !button.hoverBadge && !(button.down || button.selected || button.hovered)
+                visible: bar.shape === 3 && !button.statusControl && !(button.down || button.selected || button.hovered)
             }
         }
     }
 
     Rectangle {
-        visible: !barSurface.glassy && bar.shape === 0 && !bar.inset && !barSurface.radius && !bar.sideInset
+        visible: !barSurface.glassy && !barSurface.frosted && bar.shape === 0 && !bar.inset && !barSurface.radius && !bar.sideInset
         width: parent.width
         y: bar.atTop ? parent.height - 1 : 0
         height: 1
@@ -646,6 +680,34 @@ Item {
         }
     }
 
+    component StatusButton: Click {
+        id: cell
+        required property string key
+        statusControl: true
+        width: bar.statusWidth
+        readonly property bool moving: status.dragged === cell
+        x: moving ? Math.max(0, Math.min(status.width - width, status.point.x - status.offset))
+                  : status.preview[key] ?? 0
+        z: moving ? 2 : 0
+        opacity: moving ? .88 : 1
+        Behavior on x {
+            enabled: !!status.dragged && !cell.moving
+            NumberAnimation { duration: Theme.ms(110); easing.type: Easing.OutCubic }
+        }
+        onVisibleChanged: if (!visible && moving) status.dragged = null
+    }
+    component StatusIcon: Icon {
+        rotation: -bar.rotation
+        color: bar.ink
+        size: bar.statusSize
+        stroke: bar.statusStroke
+        anchors.centerIn: parent
+    }
+    component QuickStatus: StatusButton {
+        contextTarget: key
+        onClicked: desk.toggle("quick")
+    }
+
     Timer { id: linger; interval: 550 }
     Rectangle {
         visible: !bar.trayVisible
@@ -725,199 +787,307 @@ Item {
                 }
             }
         }
-        Click {
-            objectName: "bar-tray"
-            visible: Theme.options.showTray ?? true
-            contextTarget: "taskbar"
-            width: [31, 25, 37][bar.trayStyle]
-            text: "Show hidden icons"
-            tip: "Show hidden icons" + Theme.shortcut(8, " · ")
-            // The arrow already rotates to indicate an open panel.
-            hoverBadge: true
-            onClicked: desk.toggle("tray")
-            contentItem: Item {
-                Icon {
-                    anchors.centerIn: parent
-                    name: "chevron-up"
-                    color: bar.ink
-                    size: 17
-                    rotation: (desk.popup === "tray") !== bar.atTop ? 180 : 0
-                    Behavior on rotation { NumberAnimation { duration: Theme.ms(120) } }
+        // Fixed controls stay at the ends. Position the other controls by key
+        // so a drag never destroys a button holding a grab or keyboard focus.
+        Item {
+            id: status
+            objectName: "bar-status"
+            height: parent.height
+            width: layout.total
+            readonly property var cells: ({tray: arrow, layout: languageBadge, network: networkButton,
+                                           sound: soundButton, battery: powerButton, clock: clock, notifications: bell})
+            readonly property var order: Array.from(Theme.options.barTrayOrder || Object.keys(cells))
+            readonly property int gap: [2, 1, 4][bar.trayStyle]
+            readonly property bool quick: Theme.options.showQuick ?? true
+            property Item dragged: null
+            property point point
+            property real offset
+            readonly property var layout: place(order)
+            readonly property var proposed: dragged ? destination() : order
+            readonly property var preview: dragged ? place(proposed) : layout
+            function place(keys) {
+                const result = {total: 0};
+                for (const key of keys) {
+                    const cell = cells[key];
+                    if (!cell.visible) continue;
+                    if (result.total) result.total += gap;
+                    result[key] = result.total;
+                    result.total += cell.width;
+                }
+                return result;
+            }
+            function destination() {
+                if (point.y < 0 || point.y > height || point.x < 0 || point.x > width) return order;
+                // Keep disabled or temporarily absent devices in their saved slots.
+                const shown = order.filter(k => cells[k].visible);
+                const from = shown.indexOf(dragged.key);
+                const to = shown.findIndex(k => point.x < layout[k] + cells[k].width + gap / 2);
+                if (from < 0 || to < 0 || from === to) return order;
+                shown.splice(from, 1);
+                shown.splice(to, 0, dragged.key);
+                let index = 0;
+                return order.map(k => cells[k].visible ? shown[index++] : k);
+            }
+            // Take the grab from the row, so the original AbstractButton
+            // cancels its click and releases the pressed state on drag.
+            DragHandler {
+                target: null
+                acceptedButtons: Qt.LeftButton
+                dragThreshold: 7
+                cursorShape: Qt.ClosedHandCursor
+                grabPermissions: PointerHandler.CanTakeOverFromAnything | PointerHandler.ApprovesCancellation
+                onGrabChanged: (transition, point) => status.grab(transition, point)
+                onCentroidChanged: if (active) status.point = status.mapFromItem(null, centroid.scenePosition)
+            }
+            function grab(transition, event) {
+                if (transition === PointerDevice.GrabExclusive && !dragged) {
+                    const origin = mapFromItem(null, event.scenePressPosition);
+                    const key = order.find(k => cells[k].visible && cells[k].contains(cells[k].mapFromItem(status, origin)));
+                    if (!key) return;
+                    point = mapFromItem(null, event.scenePosition);
+                    offset = origin.x - cells[key].x;
+                    dragged = cells[key];
+                } else if (dragged) {
+                    if (transition === PointerDevice.CancelGrabExclusive) dragged = null;
+                    if (transition !== PointerDevice.UngrabExclusive) return;
+                    point = mapFromItem(null, event.scenePosition);
+                    const next = destination();
+                    dragged = null;
+                    if (next !== order && Theme.store && Theme.store.apply({barTrayOrder: next}) === false)
+                        console.warn("Could not save the tray order");
                 }
             }
-        }
-        Click {
-            objectName: "bar-layout"
-            hoverBadge: true
-            visible: Theme.options.showLanguage ?? true
-            contextTarget: "layout"
-            width: [43, 34, 50][bar.trayStyle]
-            id: languageBadge
-            readonly property string code: (desk.inputLayouts ?? ["us","ir"])[desk.layoutIndex] || "us"
-            text: code === "ir" ? "فارسی" : code === "us" ? "English" : code.toUpperCase()
-            tip: text + " · Alt+Shift / Super+Space"
-            onClicked: desk.switchLayout()
-            contentItem: Caption {
-                rotation: -bar.rotation
-                text: languageBadge.code === "ir" ? "فا" : languageBadge.code === "us" ? "ENG" : languageBadge.code.toUpperCase()
-                font.pixelSize: languageBadge.code === "ir" ? 17 : 12
-                fontSizeMode: Text.Fit
-                minimumPixelSize: 8
+            Rectangle {
+                visible: !!status.dragged
+                x: status.dragged ? status.preview[status.dragged.key] ?? 0 : 0
+                width: status.dragged?.width ?? 0
+                height: Math.min(bar.buttonHeight, 34)
+                anchors.verticalCenter: parent.verticalCenter
+                radius: 7
+                color: Theme.hover
+                border.color: Theme.tint
             }
-        }
-        Click {
-            id: quick
-            objectName: "bar-quick"
-            readonly property bool network: Theme.options.barNetwork ?? true
-            readonly property bool sound: Theme.options.barSound ?? true
-            readonly property bool battery: desk.battery >= 0 && (Theme.options.barBattery ?? true)
-            visible: (Theme.options.showQuick ?? true) && (network || sound || battery)
-            text: "Quick settings"
-            tip: [network ? (controls.wired ? "Ethernet" : controls.ssid || (controls.wifi ? "Wi-Fi" : "Offline")) : "",
-                  sound ? (controls.muted ? "Muted" : controls.volume >= 0 ? controls.volume + "%" : "") : "",
-                  battery ? "Battery " + desk.battery + "%" : "",
-                  Theme.shortcut(4)].filter(x => x).join(" · ")
-            selected: desk.popup === "quick"
-            width: status.width + [22, 12, 28][bar.trayStyle]
-            onClicked: desk.toggle("quick")
-            contentItem: Item {
-                MouseArea {
-                    anchors.fill: parent
-                    acceptedButtons: Qt.RightButton
-                    onClicked: mouse => {
-                        const x = mapToItem(status, mouse.x, mouse.y).x;
-                        const area = quick.network && ((!quick.sound && !quick.battery) || x < wifiIcon.x + wifiIcon.width + status.spacing / 2)
-                            ? "network" : quick.sound && (!quick.battery || x < soundIcon.x + soundIcon.width + status.spacing / 2)
-                            ? "sound" : "battery";
-                        desk.contextMenu(area, mapToItem(shellBar, mouse.x, mouse.y));
+            StatusButton {
+                id: arrow
+                key: "tray"
+                objectName: "bar-tray"
+                visible: Theme.options.showTray ?? true
+                contextTarget: "taskbar"
+                text: "Show hidden icons"
+                tip: text + Theme.shortcut(8, " · ")
+                onClicked: desk.toggle("tray")
+                contentItem: Item {
+                    StatusIcon {
+                        name: "chevron-up"
+                        rotation: (desk.popup === "tray") !== bar.atTop ? 180 : 0
+                        Behavior on rotation { NumberAnimation { duration: Theme.ms(120) } }
                     }
                 }
-                Row {
-                    id: status
-                    anchors.centerIn: parent
-                    spacing: [12, 9, 16][bar.trayStyle]
-                    Icon {
-                        id: wifiIcon
-                        rotation: -bar.rotation
-                        visible: quick.network
+            }
+            StatusButton {
+                id: languageBadge
+                key: "layout"
+                objectName: "bar-layout"
+                visible: Theme.options.showLanguage ?? true
+                contextTarget: "layout"
+                readonly property string code: (desk.inputLayouts ?? ["us","ir"])[desk.layoutIndex] || "us"
+                text: code === "ir" ? "فارسی" : code === "us" ? "English" : code.toUpperCase()
+                tip: text + " · Alt+Shift / Super+Space"
+                onClicked: desk.switchLayout()
+                contentItem: Caption {
+                    objectName: "bar-language-label"
+                    rotation: -bar.rotation
+                    text: languageBadge.code === "ir" ? "FA" : languageBadge.code === "us" ? "EN" : languageBadge.code.toUpperCase()
+                    font.pixelSize: bar.compact ? 10 : 11
+                    font.weight: Font.Medium
+                    fontSizeMode: Text.Fit
+                    minimumPixelSize: 8
+                }
+            }
+            QuickStatus {
+                id: networkButton
+                key: "network"
+                objectName: "bar-network-button"
+                visible: status.quick && (Theme.options.barNetwork ?? true)
+                text: controls.wired ? "Ethernet" : controls.ssid || (controls.wifi ? "Wi-Fi" : "Offline")
+                tip: text + Theme.shortcut(4, " · ")
+                contentItem: Item {
+                    StatusIcon {
                         objectName: "bar-network"
                         name: controls.wired ? "ethernet" : controls.ssid ? "wifi" : "globe"
                         color: controls.wired || controls.ssid ? bar.ink : bar.mutedInk
-                        size: 20
-                        anchors.verticalCenter: parent.verticalCenter
                     }
-                    Icon {
-                        id: soundIcon
-                        rotation: -bar.rotation
-                        visible: quick.sound
+                }
+            }
+            QuickStatus {
+                id: soundButton
+                key: "sound"
+                objectName: "bar-sound-button"
+                visible: status.quick && (Theme.options.barSound ?? true)
+                text: controls.muted ? "Muted" : controls.volume >= 0 ? "Volume " + controls.volume + "%" : "No audio output"
+                tip: text + Theme.shortcut(4, " · ")
+                contentItem: Item {
+                    StatusIcon {
                         objectName: "bar-volume"
-                        name: controls.muted || controls.volume <= 0 ? "volume-x" : "volume-2"
-                        size: 19
+                        name: controls.muted || controls.volume < 0 ? "volume-x"
+                            : "volume-" + Math.min(3, Math.ceil(controls.volume * 3 / 100))
                         color: controls.volume < 0 ? bar.mutedInk : bar.ink
-                        anchors.verticalCenter: parent.verticalCenter
                     }
-                    Item {
-                        objectName: "bar-battery"
-                        rotation: -bar.rotation
-                        visible: quick.battery
-                        width: 23
-                        height: 13
-                        anchors.verticalCenter: parent.verticalCenter
-                        Accessible.name: "Battery " + desk.battery + "%"
-                        Rectangle {
-                            width: 20
-                            height: 13
-                            radius: 3
-                            color: "transparent"
-                            border.color: bar.ink
-                            border.width: 1.5
+                }
+            }
+            QuickStatus {
+                id: powerButton
+                key: "battery"
+                objectName: "bar-battery-button"
+                visible: status.quick && desk.battery >= 0 && (Theme.options.barBattery ?? true)
+                readonly property bool percent: !!Theme.options.barPercent && bar.width >= 680
+                width: bar.statusWidth + (percent ? 35 : 0)
+                text: "Battery " + desk.battery + "%"
+                tip: text + Theme.shortcut(4, " · ")
+                contentItem: Item {
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 5
+                        Item {
+                            objectName: "bar-battery"
+                            rotation: -bar.rotation
+                            width: 22
+                            height: 12
+                            anchors.verticalCenter: parent.verticalCenter
                             Rectangle {
-                                x: 3
-                                y: 3
-                                width: Math.round(Math.min(100, Math.max(0, desk.battery)) * 0.14)
-                                height: 7
+                                width: 19
+                                height: 12
+                                radius: 3
+                                color: "transparent"
+                                border.color: bar.ink
+                                border.width: 1
+                                Rectangle {
+                                    x: 3
+                                    y: 3
+                                    width: Math.round(Math.min(100, Math.max(0, desk.battery)) * .13)
+                                    height: 6
+                                    radius: 1
+                                    color: desk.battery < 15 ? "#ff756b" : bar.ink
+                                }
+                            }
+                            Rectangle {
+                                x: 20
+                                y: 4
+                                width: 2
+                                height: 4
                                 radius: 1
-                                color: desk.battery < 15 ? "#ff756b" : bar.ink
+                                color: bar.ink
                             }
                         }
-                        Rectangle {
-                            x: 21
-                            y: 4
-                            width: 2
-                            height: 5
-                            radius: 1
-                            color: bar.ink
+                        Caption {
+                            objectName: "bar-battery-label"
+                            rotation: -bar.rotation
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: powerButton.percent
+                            text: desk.battery + "%"
+                            font.pixelSize: 11
                         }
                     }
-                    Caption {
-                        objectName: "bar-battery-label"
+                }
+            }
+            StatusButton {
+                id: clock
+                key: "clock"
+                objectName: "bar-clock"
+                readonly property bool dateEnabled: Theme.options.showDate ?? true
+                readonly property bool inlineDate: !bar.vertical && Theme.options.barClock === 1 && dateEnabled && bar.width >= 720
+                readonly property int timeWidth: (bar.seconds ? 66 : 46) + (bar.twelveHour ? 25 : 0)
+                readonly property int dateWidth: Theme.options.clockDateFormat === 3 ? 94 : 74
+                contextTarget: "clock"
+                visible: (Theme.options.showClock ?? true) && bar.width >= 440
+                width: bar.vertical ? (dateEnabled ? 48 : 36)
+                     : inlineDate ? timeWidth + dateWidth + 18
+                     : Math.max(timeWidth, dateEnabled ? dateWidth : 0) + (bar.compact ? 4 : 10)
+                text: Qt.formatDate(bar.now, "dddd, d MMMM yyyy")
+                Accessible.name: timeLabel.text + ", " + text
+                onClicked: desk.toggle("calendar")
+                contentItem: Item {
+                    Item {
                         rotation: -bar.rotation
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: quick.battery && !!Theme.options.barPercent && bar.width >= 680
-                        text: desk.battery + "%"
-                        font.pixelSize: 12
+                        anchors.centerIn: parent
+                        width: bar.vertical ? bar.height - 4 : parent.width - 4
+                        height: bar.vertical ? parent.width : parent.height
+                        Caption {
+                            id: timeLabel
+                            objectName: "bar-clock-label"
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.verticalCenterOffset: clock.dateEnabled && !clock.inlineDate ? -7 : 0
+                            width: clock.inlineDate ? clock.timeWidth + 6 : parent.width
+                            font.pixelSize: bar.compact ? 12 : 13
+                            font.weight: Font.DemiBold
+                            minimumPixelSize: 9
+                            fontSizeMode: Text.Fit
+                            text: Qt.formatTime(bar.now, bar.vertical && bar.height < 72 ?
+                                (bar.twelveHour ? "h:mm" : "HH:mm") : bar.timeFormat)
+                        }
+                        Caption {
+                            objectName: "bar-date-label"
+                            visible: clock.dateEnabled
+                            x: clock.inlineDate ? timeLabel.width + 4 : 0
+                            width: parent.width - x
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.verticalCenterOffset: clock.inlineDate ? 0 : 8
+                            color: Theme.contrast ? bar.ink : Qt.alpha(bar.ink, .76)
+                            font.pixelSize: bar.compact ? 10 : 11
+                            minimumPixelSize: 9
+                            fontSizeMode: Text.Fit
+                            text: Qt.formatDate(bar.now, bar.vertical ? "dd/MM" : bar.dateFormat)
+                        }
                     }
                 }
             }
-        }
-        Click {
-            id: clock
-            objectName: "bar-clock"
-            readonly property bool inlineDate: !bar.vertical && Theme.options.barClock === 1 && (Theme.options.showDate ?? true) && bar.width >= 720
-            contextTarget: "clock"
-            visible: (Theme.options.showClock ?? true) && bar.width >= 440
-            width: bar.vertical ? ((Theme.options.showDate ?? true) ? 51 : 37) : inlineDate ? (bar.seconds ? 188 : 164) + (bar.twelveHour ? 25 : 0) : Math.max(bar.compact ? 74 : 92, bar.seconds && bar.twelveHour ? 108 : 0,
-                            Theme.options.clockDateFormat === 3 && (Theme.options.showDate ?? true) ? 102 : 0)
-            text: Qt.formatDate(bar.now, "dddd, d MMMM yyyy")
-            selected: desk.popup === "calendar"
-            onClicked: desk.toggle("calendar")
-            contentItem: Item {
-                Caption {
-                    objectName: "bar-clock-label"
-                    rotation: -bar.rotation
-                    anchors.centerIn: parent
-                    width: bar.vertical ? bar.height - 4 : parent.width
-                    height: bar.vertical ? parent.width : parent.height
-                    font.pixelSize: bar.compact ? 12 : 13
-                    minimumPixelSize: 10
-                    fontSizeMode: Text.Fit
-                    text: Qt.formatTime(bar.now, bar.vertical && bar.height < 72 ? (bar.twelveHour ? "h:mm" : "HH:mm") : bar.timeFormat)
-                        + ((Theme.options.showDate ?? true) ? (clock.inlineDate ? "  ·  " : "\n") + Qt.formatDate(bar.now, bar.vertical ? "dd/MM" : bar.dateFormat) : "")
-                    horizontalAlignment: bar.vertical ? Text.AlignHCenter : Text.AlignRight
-                    rightPadding: bar.vertical ? 0 : 8
-                    lineHeight: 1.15
+            StatusButton {
+                id: bell
+                key: "notifications"
+                objectName: "bar-notifications"
+                visible: Theme.options.showBell ?? true
+                contextTarget: "clock"
+                readonly property var source: typeof notifications !== "undefined" ? notifications : null
+                readonly property int unread: source?.unread ?? 0
+                readonly property bool canRing: visible && bar.trayVisible && Theme.animations && !source?.dnd
+                readonly property bool ringing: swing.running
+                property real angle: 0
+                text: unread > 0 ? "Notifications (" + unread + " unread)" : "Notifications"
+                tip: text + Theme.shortcut(7, " · ")
+                onClicked: desk.toggle("notifications")
+                onCanRingChanged: if (!canRing) { swing.stop(); angle = 0; }
+                Connections {
+                    target: bell.source
+                    function onBannerArrived() {
+                        if (bell.canRing && !swing.running) swing.start();
+                    }
                 }
-            }
-        }
-        Click {
-            id: bell
-            objectName: "bar-notifications"
-            visible: Theme.options.showBell ?? true
-            contextTarget: "clock"
-            width: bar.compact ? 26 : 32
-            readonly property int unread: typeof notifications !== "undefined" && notifications ? notifications.unread || 0 : 0
-            text: unread > 0 ? "Notifications (" + unread + " unread)" : "Notifications"
-            tip: text + Theme.shortcut(7, " · ")
-            hoverBadge: true
-            onClicked: desk.toggle("notifications")
-            contentItem: Item {
-                Icon {
-                    id: glyph
-                    rotation: -bar.rotation
-                    anchors.centerIn: parent
-                    name: "bell"
-                    color: bar.ink
-                    size: 18
+                SequentialAnimation {
+                    id: swing
+                    NumberAnimation { target: bell; property: "angle"; to: 10; duration: Theme.ms(80); easing.type: Easing.OutSine }
+                    NumberAnimation { target: bell; property: "angle"; to: -8; duration: Theme.ms(115); easing.type: Easing.InOutSine }
+                    NumberAnimation { target: bell; property: "angle"; to: 4; duration: Theme.ms(100); easing.type: Easing.InOutSine }
+                    NumberAnimation { target: bell; property: "angle"; to: 0; duration: Theme.ms(90); easing.type: Easing.OutSine }
                 }
-                Rectangle {
-                    visible: bell.unread > 0
-                    x: glyph.x + glyph.width - 7
-                    y: glyph.y - 1
-                    width: 9
-                    height: width
-                    radius: width / 2
-                    color: Theme.tint
-                    border.color: Theme.base
+                contentItem: Item {
+                    rotation: -bar.rotation
+                    StatusIcon {
+                        id: glyph
+                        transformOrigin: Item.Top
+                        rotation: bell.angle
+                        name: "bell"
+                    }
+                    Rectangle {
+                        objectName: "bar-unread-dot"
+                        visible: bell.unread > 0
+                        x: glyph.x + glyph.width - 7
+                        y: glyph.y
+                        width: 8
+                        height: width
+                        radius: width / 2
+                        color: Theme.tint
+                        border.color: Theme.base
+                    }
                 }
             }
         }

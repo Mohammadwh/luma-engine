@@ -40,6 +40,8 @@ Open **Settings → Personalization → Desktop widgets**. The ii, iRiS, Python 
 
 ## Desktop controls in the current source
 
+- **Settings → Personalization → Taskbar → Tray style** offers Fluent + Minimal (default), Fluent, Minimal and Glass. Drag the arrow, language, network, speaker, battery, clock or bell along any screen edge. Release outside the status area to cancel. Hidden devices keep their place. **Reset tray order** restores only the sequence.
+- Quick Settings opens from network, sound or battery. Right-click each for its own menu. New notification banners briefly tilt the bell, respecting Do Not Disturb, Game Mode and disabled animations.
 - **Win+Z** offers ten layouts. Press a digit again to cycle through its zones. Press **Space** or **Shift+Enter** to fill the other zones with Snap Assist. **Space** then skips a zone and **Esc** ends the sequence.
 - **System → Game Mode** reduces background activity, glass, motion and ordinary notification banners. Automatic mode responds to any fullscreen application. The Quick Settings tile is optional.
 - **System → Diagnostics & crash history** runs local checks. Review the last 64 incidents and explicitly choose a folder to save a private JSON report.

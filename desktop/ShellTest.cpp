@@ -142,6 +142,11 @@ class ShellTest : public QObject {
         mock.setData(R"(import QtQuick
             QtObject {
                 property var options: ({material:false})
+                property int unread: 0
+                property bool dnd: false
+                property bool gameModeActive: false
+                signal bannerArrived()
+                property int writes: 0
                 property string userName: "Tester"
                 property var apps: [{id:"files",name:"Files"},{id:"place:music",name:"Music"}]
                 property int workspace: 1
@@ -177,7 +182,7 @@ class ShellTest : public QObject {
                 function pinFiles() { tasks = [Object.assign({}, tasks[0], {pinned:true}), tasks[1]] }
                 property real selectedWindow: 0
                 property real closedWindow: 0
-                function apply(patch) { options = Object.assign({}, options, patch) }
+                function apply(patch) { writes++; options = Object.assign({}, options, patch); return true }
                 function addWindows() {
                     const more = [ {key: 38, title: "Images", active: false, minimized:true},
                                    {key: 39, title: "Downloads", active: false} ]
@@ -213,6 +218,7 @@ class ShellTest : public QObject {
         engine.rootContext()->setContextProperty("desk", service.get());
         engine.rootContext()->setContextProperty("controls", service.get());
         engine.rootContext()->setContextProperty("lumaAppearance", service.get());
+        engine.rootContext()->setContextProperty("notifications", service.get());
         QQuickView bar(&engine, nullptr);
         bar.setResizeMode(QQuickView::SizeRootObjectToView);
         bar.resize(1280, 64);
@@ -224,6 +230,9 @@ class ShellTest : public QObject {
         QCOMPARE(service->property("launched").toString(), QStringLiteral("photos"));
         auto *language = findItem(bar.contentItem(), "bar-layout");
         QVERIFY(language);
+        auto *badge = findItem(bar.contentItem(), "bar-language-label");
+        QVERIFY(badge);
+        QCOMPARE(badge->property("text").toString(), QStringLiteral("EN"));
         QCOMPARE(language->property("text").toString(), QStringLiteral("English"));
         service->setProperty("inputLayouts", QStringList{"de","ir"});
         QCOMPARE(language->property("text").toString(), QStringLiteral("DE"));
@@ -231,6 +240,7 @@ class ShellTest : public QObject {
         QVERIFY(click(&bar, "bar-layout"));
         QCOMPARE(service->property("layoutIndex").toInt(), 1);
         QCOMPARE(language->property("text").toString(), QStringLiteral("فارسی"));
+        QCOMPARE(badge->property("text").toString(), QStringLiteral("FA"));
         QVERIFY(click(&bar, "bar-layout"));
         QCOMPARE(service->property("layoutIndex").toInt(), 0);
         // Tray feedback belongs to the pointer, even while a flyout is open.
@@ -257,8 +267,9 @@ class ShellTest : public QObject {
                 QTest::mouseMove(&bar, point);
                 QTRY_VERIFY(bar.rootObject()->property("hoveringTray").toBool());
                 QTRY_VERIFY(fill() && outline());
-                QCOMPARE(halo->width(), halo->height());
-                QCOMPARE(halo->property("radius").toReal(), halo->width()/2);
+                QCOMPARE(halo->property("radius").toReal(), 7.);
+                QVERIFY(halo->width() > 2 * halo->property("radius").toReal());
+                QVERIFY(halo->height() > 2 * halo->property("radius").toReal());
                 QVERIFY(click(&bar, id));
                 const auto flyout = service->property("popup").toString();
                 if (button != language) QVERIFY(!flyout.isEmpty());
@@ -275,6 +286,85 @@ class ShellTest : public QObject {
         QCOMPARE(network->property("name").toString(), QStringLiteral("wifi"));
         service->setProperty("ssid", "");
         QCOMPARE(network->property("name").toString(), QStringLiteral("globe"));
+        auto *speaker = findItem(bar.contentItem(), "bar-volume");
+        QVERIFY(speaker);
+        for (int n : {-1, 0, 1, 33, 34, 66, 67, 100, 150}) {
+            service->setProperty("volume", n);
+            const QString expected = n < 0 ? "volume-x" : n == 0 ? "volume-0" :
+                n <= 33 ? "volume-1" : n <= 66 ? "volume-2" : "volume-3";
+            QCOMPARE(speaker->property("name").toString(), expected);
+        }
+        service->setProperty("volume", 65);
+        service->setProperty("muted", true);
+        QCOMPARE(speaker->property("name").toString(), QStringLiteral("volume-x"));
+        service->setProperty("muted", false);
+        auto *bell = findItem(bar.contentItem(), "bar-notifications");
+        auto *dot = findItem(bar.contentItem(), "bar-unread-dot");
+        QVERIFY(bell && dot);
+        service->setProperty("unread", 1);
+        QVERIFY(dot->isVisible() && !bell->property("ringing").toBool());
+        QVERIFY(QMetaObject::invokeMethod(service.get(), "bannerArrived"));
+        QTRY_VERIFY(bell->property("angle").toReal() > 0);
+        QTRY_VERIFY(!bell->property("ringing").toBool());
+        QCOMPARE(bell->property("angle").toReal(), 0.);
+        for (auto *flag : {"dnd", "gameModeActive"}) {
+            service->setProperty(flag, true);
+            QVERIFY(QMetaObject::invokeMethod(service.get(), "bannerArrived"));
+            QVERIFY(!bell->property("ringing").toBool());
+            service->setProperty(flag, false);
+        }
+        service->setProperty("unread", 0);
+        QVERIFY(!dot->isVisible());
+
+        // Drive real pointer grabs over unequal widths, including a rotated
+        // rail. A hidden battery keeps its slot. There is just one write per drop.
+        auto *traySurface = findItem(bar.contentItem(), "bar-status-surface");
+        QVERIFY(traySurface);
+        auto *status = findItem(bar.contentItem(), "bar-status");
+        QVERIFY(status);
+        for (int side : {0, 1, 2, 3}) {
+            const bool vertical = side >= 2;
+            const QVariantMap prefs{{"animations", false}, {"barShape", 1}, {"barEdge", side},
+                {"barTrayStyle", side}, {"barBattery", false}, {"barMargin", 7}};
+            service->setProperty("options", prefs);
+            bar.resize(vertical ? QSize(58,1024) : QSize(1280,58));
+            QTest::qWait(40);
+            QCOMPARE(traySurface->property("frosted").toBool(), side == 0 || side == 3);
+            QVERIFY(QMetaObject::invokeMethod(service.get(), "bannerArrived"));
+            QVERIFY(!bell->property("ringing").toBool());
+            const auto center = [](QQuickItem *item) {
+                return item->mapToScene(item->boundingRect().center()).toPoint();
+            };
+            const auto src = center(speaker), dst = center(bell);
+            const int writes = service->property("writes").toInt();
+            QTest::mousePress(&bar, Qt::LeftButton, Qt::NoModifier, src);
+            for (int i=1; i<=6; ++i) QTest::mouseMove(&bar, src + (dst-src)*i/6, 8);
+            QVERIFY(status->property("dragged").value<QObject *>());
+            QCOMPARE(service->property("writes").toInt(), writes);
+            QTest::mouseRelease(&bar, Qt::LeftButton, Qt::NoModifier, dst);
+            QTRY_COMPARE(service->property("writes").toInt(), writes+1);
+            auto *soundButton = findItem(bar.contentItem(), "bar-sound-button");
+            QVERIFY(soundButton && !soundButton->property("pressed").toBool() && !soundButton->property("down").toBool());
+            QCOMPARE(service->property("options").toMap()["barTrayOrder"].toStringList(),
+                QStringList({"tray","layout","network","clock","battery","notifications","sound"}));
+            QVERIFY(service->property("popup").toString().isEmpty());
+            QVERIFY(vertical ? center(speaker).y() > center(bell).y() : center(speaker).x() > center(bell).x());
+            QVERIFY(click(&bar, "bar-volume"));
+            QCOMPARE(service->property("popup").toString(), QStringLiteral("quick"));
+            service->setProperty("popup", QString());
+            // An out-of-bounds release cancels without firing an action.
+            const auto end = center(speaker);
+            QTest::mousePress(&bar, Qt::LeftButton, Qt::NoModifier, end);
+            QTest::mouseMove(&bar, center(bell), 12);
+            QTest::mouseMove(&bar, {5,5}, 12);
+            QTest::mouseRelease(&bar, Qt::LeftButton, Qt::NoModifier, {5,5});
+            QCOMPARE(service->property("writes").toInt(), writes+1);
+            QVERIFY(!soundButton->property("pressed").toBool() && !soundButton->property("down").toBool());
+            QVERIFY(service->property("popup").toString().isEmpty());
+        }
+        service->setProperty("options", originalOptions);
+        bar.resize(1280,64);
+        QTest::qWait(50);
         QVERIFY(!findItem(bar.contentItem(), "bar-power"));
         QVERIFY(!findItem(bar.contentItem(), "bar-workspace-1"));
         QVERIFY(click(&bar, "bar-overview"));
@@ -427,7 +517,7 @@ class ShellTest : public QObject {
         QTRY_COMPARE(qRound(bar.rootObject()->implicitHeight()), 44);
         QTRY_COMPARE(bar.rootObject()->property("iconSize").toInt(), 28);
         QVERIFY(!bar.rootObject()->property("previews").toBool());
-        for (const auto *name : {"bar-search", "bar-overview", "bar-tray", "bar-layout", "bar-quick",
+        for (const auto *name : {"bar-search", "bar-overview", "bar-tray", "bar-layout", "bar-sound-button",
                                  "bar-notifications", "bar-show-desktop", "bar-indicator-files"}) {
             auto *item = findItem(bar.contentItem(), name);
             QVERIFY2(item && !item->isVisible(), name);
@@ -435,7 +525,8 @@ class ShellTest : public QObject {
         auto *clock = findItem(bar.contentItem(), "bar-clock-label");
         QVERIFY(clock && clock->isVisible());
         QCOMPARE(bar.rootObject()->property("timeFormat").toString(), QStringLiteral("h:mm:ss AP"));
-        QVERIFY(!clock->property("text").toString().contains('\n'));
+        auto *date = findItem(bar.contentItem(), "bar-date-label");
+        QVERIFY(date && !date->isVisible());
         QVERIFY(click(&bar, "bar-launcher"));
         QTRY_VERIFY(findItem(menu.contentItem(), "start-menu"));
         auto *start = findItem(menu.contentItem(), "start-menu");
@@ -464,7 +555,9 @@ class ShellTest : public QObject {
         QTRY_VERIFY(record->isVisible() && record->mapToScene(QPointF()).x() >=
                     launch->mapToScene(QPointF(launch->width(), 0)).x() &&
                     record->mapToScene(QPointF(record->width(), 0)).x() <= bar.width());
-        QVERIFY(clock->property("text").toString().contains('\n'));
+        QVERIFY(date->isVisible() && date->y() > clock->y());
+        QVERIFY(date->property("font").value<QFont>().pixelSize() < clock->property("font").value<QFont>().pixelSize());
+        QVERIFY(date->property("font").value<QFont>().weight() < clock->property("font").value<QFont>().weight());
         QVERIFY(click(&bar, "bar-recording"));
         QCOMPARE(service->property("stopRequests").toInt(), 4);
 
@@ -491,7 +584,7 @@ class ShellTest : public QObject {
         QVERIFY(!findItem(bar.contentItem(), "bar-network")->isVisible());
         QVERIFY(findItem(bar.contentItem(), "bar-battery-label")->isVisible());
         QCOMPARE(qRound(findItem(bar.contentItem(), "bar-surface")->y()), 8);
-        QVERIFY(!clock->property("text").toString().contains('\n'));
+        QVERIFY(date->isVisible() && date->x() >= clock->width());
         QVERIFY(click(&bar, "bar-window-38"));
         QCOMPARE(service->property("activated").toInt(), 38);
         QVERIFY(click(&bar, "bar-window-38", Qt::RightButton));
@@ -635,7 +728,7 @@ class ShellTest : public QObject {
                 {"barElastic",true},{"barPillWidth",23},{"barPillHeight",4},{"hoverPreviews",false}});
             QTRY_VERIFY(bar.rootObject()->property("vertical").toBool());
             QTest::qWait(110);
-            for (const auto *id : {"bar-layout","bar-pin-files","bar-pin-photos","bar-quick",
+            for (const auto *id : {"bar-layout","bar-pin-files","bar-pin-photos","bar-sound-button",
                                   "bar-clock","bar-tray","bar-notifications","bar-show-desktop"}) {
                 auto *item = findItem(bar.contentItem(), id);
                 QVERIFY2(item && item->isVisible(),id);

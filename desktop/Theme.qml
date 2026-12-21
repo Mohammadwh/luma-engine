@@ -35,6 +35,11 @@ QtObject {
     readonly property color muted: contrast ? "#e1e5ee" : "#bcbfce"
     readonly property bool gaming: typeof desk !== "undefined" && !!desk && desk.gameModeActive === true
     readonly property bool liquid: !gaming && !!store && !!options.liquidGlass
+    function trayFrost(values) {
+        const style = values.barTrayStyle ?? 0;
+        return !gaming && !contrast && values.barShape !== 4 &&
+               (style === 3 || (style === 0 && !values.barFinish));
+    }
     readonly property real intensity: liquid ? (options.glassStrength ?? 65) / 100 : 0
     function opacityFor(percent) {
         if (!liquid) return percent / 100;

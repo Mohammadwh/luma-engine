@@ -251,24 +251,17 @@ Canvas {
             path([4, 22, 4, 16, 10, 16]);
             break;
         case "ethernet":
-            // Leave a clear gap between the display and the cable at tray sizes.
-            p.moveTo(11, 16);
-            p.lineTo(4, 16);
-            p.quadraticCurveTo(1.8, 16, 1.8, 13.8);
+            // The lower-right corner opens around the stepped RJ45 socket.
+            path([9.6, 16.2, 4.2, 16.2]);
+            p.quadraticCurveTo(1.8, 16.2, 1.8, 13.8);
             p.lineTo(1.8, 5.4);
-            p.quadraticCurveTo(1.8, 3.2, 4, 3.2);
-            p.lineTo(17.6, 3.2);
-            p.quadraticCurveTo(19.8, 3.2, 19.8, 5.4);
-            p.lineTo(19.8, 7);
-            path([9, 16, 9, 20.5]); path([5, 20.5, 13, 20.5]);
-            path([16.2, 9.8, 16.2, 12.5]); path([20.4, 9.8, 20.4, 12.5]);
-            p.moveTo(14.4, 12.5);
-            p.lineTo(22.2, 12.5);
-            p.lineTo(22.2, 14.8);
-            p.quadraticCurveTo(22.2, 18, 18.3, 18);
-            p.quadraticCurveTo(14.4, 18, 14.4, 14.8);
-            p.closePath();
-            path([18.3, 18, 18.3, 21]);
+            p.quadraticCurveTo(1.8, 3, 4.2, 3);
+            p.lineTo(17.4, 3);
+            p.quadraticCurveTo(19.8, 3, 19.8, 5.4);
+            p.lineTo(19.8, 7.2);
+            path([7.2, 16.2, 7.2, 21]); path([4.2, 21, 9.6, 21]);
+            path([12.6, 13.8, 15, 13.8, 15, 10.8, 19.8, 10.8,
+                  19.8, 13.8, 22.2, 13.8, 22.2, 21, 12.6, 21], true);
             break;
         case "globe":
             ring(12,12,9.5);
@@ -344,15 +337,24 @@ Canvas {
             path([12, 17.5, 12, 21]);
             path([7, 21, 17, 21]);
             break;
+        case "volume-0":
+        case "volume-1":
         case "volume-2":
+        case "volume-3":
         case "volume-x":
-            path([2, 8, 6, 8, 11, 4, 11, 20, 6, 16, 2, 16], true);
-            if (name === "volume-2") {
-                ring(11, 12, 5.8, -0.75, 0.75);
-                ring(11, 12, 10.5, -0.81, 0.81);
+            // Keep the cone fixed when the volume crosses a wave threshold.
+            path([3, 8.4, 5.4, 8.4, 10.2, 4.2, 10.2, 19.8, 5.4, 15.6, 3, 15.6]);
+            p.quadraticCurveTo(1.8, 15.6, 1.8, 14.4);
+            p.lineTo(1.8, 9.6);
+            p.quadraticCurveTo(1.8, 8.4, 3, 8.4);
+            p.closePath();
+            if (name === "volume-x") {
+                path([15, 9, 21, 15]);
+                path([15, 15, 21, 9]);
             } else {
-                path([16, 9, 22, 15]);
-                path([16, 15, 22, 9]);
+                const waves = Number(name.slice(-1));
+                for (let i = 0; i < waves; ++i)
+                    ring(10.2, 12, 4.2 + i * 3.9, -0.68, 0.68);
             }
             break;
         case "bell":

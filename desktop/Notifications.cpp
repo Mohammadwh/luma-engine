@@ -363,8 +363,9 @@ uint Notifications::enqueue(const QString &appName, uint replacesId, const QStri
                             const QString &summary, const QString &body, const QStringList &actions,
                             const QVariantMap &hints, int expireTimeout, const QVariantMap &local) {
     const int old = indexOf(replacesId);
+    const bool replacing = old >= 0 && history.at(old).timer && !history.at(old).data.contains("capture");
     uint id = replacesId;
-    if (old >= 0 && history.at(old).timer && !history.at(old).data.contains("capture")) {
+    if (replacing) {
         delete history.takeAt(old).timer;
     } else {
         do {
@@ -431,6 +432,9 @@ uint Notifications::enqueue(const QString &appName, uint replacesId, const QStri
     else if (duration > 0)
         timer->start(duration);
     emit changed();
+    // Progress updates may replace a banner repeatedly without a new alert.
+    if (banner && !replacing)
+        emit bannerArrived();
     return id;
 }
 

@@ -313,7 +313,14 @@ void Desk::setInputPreferences(const QVariantMap &saved) {
         playing = enabled;
         emit gameModeChanged();
     }
-    const auto options = GameMode::effective(saved, playing);
+    auto options = GameMode::effective(saved, playing);
+    // The existing compositor can frost just the bar layer. Keep this a
+    // display-time choice, without changing the user's saved finish or
+    // enabling the more expensive glass effect for all application windows.
+    const int trayStyle = options.value("barTrayStyle", 0).toInt();
+    if (!playing && !options.value("highContrast").toBool() && options.value("barShape").toInt() != 4 &&
+        (trayStyle == 3 || (trayStyle == 0 && options.value("barFinish").toInt() == 0)))
+        options["barFinish"] = 3;
     const auto theme=options.value("cursorTheme").toString();
     const auto size=qBound(16,options.value("pointerSize",24).toInt(),64);
     QByteArray cursor("U");

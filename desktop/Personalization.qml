@@ -35,7 +35,7 @@ Column {
     readonly property var notes: ({
         "color": "Glass refracts visible windows underneath. Adjust the blur with Frost. Turn it off for color-sensitive work.",
         "windows": "Press Win + Z for snap layouts or drag a title bar to the top edge. Caption settings apply to Luma windows.",
-        "taskbar": "Drag pinned apps to reorder them. Choose a screen edge after selecting your layout.",
+        "taskbar": "Drag pinned apps or status icons on the taskbar to reorder them. Choose a screen edge after selecting your layout.",
         "effects": Theme.animations ? "Try your settings by opening Files or minimizing a window. The desktop file list and pointer effects are optional."
                                     : "Interface animations are off. Enable them in Windows & motion to see motion effects.",
         "switcher": "Hold Alt and press Tab to switch windows. Try Shift + Tab to cycle back.",
@@ -101,6 +101,7 @@ Column {
         if (current) {
             const keys = current.rows.map(f => f.key).filter(k => k)
             if (current.key === "background") keys.push("outputWallpapers")
+            if (current.key === "taskbar") keys.push("barTrayOrder")
             Theme.store.resetKeys(keys)
         }
         else Theme.store.reset();
@@ -656,7 +657,8 @@ Column {
                     case "wallpaperFit": return Theme.options.wallpaperMode === 0;
                     case "loginAccent": case "loginSurface": return !Theme.options.loginFollow;
                     case "loginClock12": return Theme.options.loginClock;
-                    case "glassFrost": case "glassRim": case "glassStrength": return Theme.liquid || Theme.options.barFinish === 3;
+                    case "glassFrost": case "glassRim": case "glassStrength":
+                        return Theme.liquid || Theme.options.barFinish === 3 || Theme.trayFrost(Theme.options);
                     case "barHideDelay": case "barRevealDelay": return !!Theme.options.barAutoHide;
                     case "barPillWidth": case "barPillHeight": case "barPillDuration":
                         return !!Theme.options.barElastic && Theme.options.barIndicator !== 2;

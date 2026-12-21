@@ -15,6 +15,9 @@ Column {
     readonly property bool sizing: sizeControl.pressed || sizeControl.dirty
     readonly property var sample: sizing ? Object.assign({},prefs,dimensions(sizeControl.value)) : prefs
     readonly property var finishes: ["Flat","Soft glow","Gloss","Liquid glass","High relief"]
+    readonly property var defaultOrder: Theme.store?.defaults?.barTrayOrder ??
+                                        ["tray","layout","network","sound","battery","clock","notifications"]
+    readonly property var trayOrder: Array.from(prefs.barTrayOrder ?? defaultOrder)
     TaskbarStyles { id: library }
 
     // One drag, one undo. The individual icon size remains adjustable below.
@@ -29,21 +32,37 @@ Column {
     // The full preview follows the current desktop. The six thumbnails
     // use a common scale so the distinction between layouts stays legible.
     component Piece: Rectangle {
+        id: piece
         required property var sample
+        property bool statusSurface: false
+        readonly property bool frosted: statusSurface && !sample.tiny && Theme.trayFrost(sample.values)
+        readonly property real tintAmount: (sample.values.barOpacity ?? 98)/100
         height: sample.thickness-2*sample.pad
         anchors.verticalCenter: parent.verticalCenter
         radius: Math.min(height/2,(sample.values.barRadius || 0)*(sample.tiny ? .45 : .64))
-        color: sample.lens ? Qt.alpha(Theme.barColor,.28) : Qt.alpha(Theme.barColor,sample.tiny ? .91 : (sample.values.barOpacity ?? 98)/100)
-        border.color: sample.lens ? "transparent" : Theme.line
+        color: sample.lens ? Qt.alpha(Theme.barColor,.28)
+             : frosted ? Qt.alpha(Theme.barColor,(sample.trayStyle === 3 ? .48 : .79)*tintAmount)
+             : Qt.alpha(Theme.barColor,sample.tiny ? .91 : tintAmount)
+        border.color: frosted ? Qt.alpha(sample.ink,(sample.trayStyle === 3 ? .21 : .115)*tintAmount)
+                    : sample.lens ? "transparent" : Theme.line
         GlassPane {
             previewBackdrop: true
             visible: sample.lens
             forced: sample.lens
             surface: Theme.barColor
-            opacity: (sample.values.barOpacity ?? 98)/100
+            opacity: piece.tintAmount
         }
         Rectangle {
-            visible: !sample.tiny && !sample.lens && !!sample.values.barFinish
+            visible: piece.frosted && !sample.lens
+            anchors.fill: parent; radius: parent.radius
+            opacity: piece.tintAmount
+            gradient: Gradient {
+                GradientStop { position:0; color:sample.trayStyle === 3 ? "#24ffffff" : "#0dffffff" }
+                GradientStop { position:1; color:"transparent" }
+            }
+        }
+        Rectangle {
+            visible: !sample.tiny && !sample.lens && !piece.frosted && !!sample.values.barFinish
             anchors.fill: parent; radius: parent.radius
             gradient: Gradient {
                 GradientStop { position:0; color:sample.values.barFinish === 1 ? "#35ffffff" : "#7affffff" }
@@ -63,6 +82,7 @@ Column {
         readonly property bool labels: !!values.barLabels && !side
         readonly property bool finder: !!values.barFinder && !side
         readonly property bool lens: !tiny && (Theme.liquid || values.barFinish === 3)
+        readonly property int trayStyle: values.barTrayStyle ?? 0
         readonly property int thickness: tiny ? 24 : Math.round((values.barHeight ?? 48)*.64)
         readonly property int pad: tiny ? 0 : Math.min(Math.round((values.barMargin ?? 0)*.64),Math.max(0,(thickness-26)/2))
         readonly property int size: Math.max(6,Math.min(tiny ? 13 : Math.round((values.barIconSize ?? 24)*.64),thickness-2*pad-5,Math.floor(rail.width/(tiny ? 11 : 9))))
@@ -80,14 +100,21 @@ Column {
             anchors.horizontalCenterOffset: mini.side ? (mini.far ? 1 : -1)*(parent.width-height)/2 : 0
             Piece { sample: mini;
                 visible: mini.geometry < 3
+                statusSurface: mini.geometry === 0
                 x: mini.geometry === 0 ? 0 : group.x-5
-                width: mini.geometry === 0 ? rail.width : mini.geometry === 2 ? apps.x-2 : group.width+10
+                width: mini.geometry === 0 ? rail.width : mini.geometry === 2 ? apps.x*group.scale-2 : group.width*group.scale+10
             }
-            Piece { sample: mini; visible: mini.geometry === 2; x:group.x+apps.x-3; width:apps.width+8 }
-            Piece { sample: mini; visible: mini.geometry === 1 || mini.geometry === 2; x:status.x-5; width:status.width+10 }
+            Piece { sample: mini; visible: mini.geometry === 2; x:group.x+apps.x*group.scale-3; width:apps.width*group.scale+8 }
+            Piece {
+                sample: mini; statusSurface: true
+                visible: (mini.geometry === 1 || mini.geometry === 2 || (mini.geometry === 3 && frosted)) && status.width > 0
+                x:status.x-5; width:status.width+10
+            }
             Row {
                 id: group
                 anchors.verticalCenter: parent.verticalCenter
+                transformOrigin: Item.Left
+                scale: Math.max(0,Math.min(1,(status.x-21)/Math.max(1,width)))
                 x: mini.values.taskbarLeft || mini.finder ? 8 : Math.max(8,Math.min((parent.width-width)/2,status.x-width-13))
                 spacing: mini.geometry === 2 ? Math.max(11,mini.gap) : mini.gap
                 Item {
@@ -160,14 +187,67 @@ Column {
                     }
                 }
             }
-            Row {
+            Item {
                 id: status
                 anchors.verticalCenter: parent.verticalCenter
-                x: rail.width-width-8; spacing: 6
+                x: rail.width-width-8
+                width: Math.min(statusRow.width,rail.width*.54)
+                height: rail.height
                 opacity: mini.values.barTrayHover ? .4 : 1
-                Icon { name:"wifi"; size:mini.tiny ? 9 : 12; color:mini.ink; rotation: -rail.rotation; visible: (mini.values.showQuick ?? true) && (mini.values.barNetwork ?? true) }
-                Icon { name:"volume-2"; size:12; color:mini.ink; visible: !mini.tiny && !mini.side && (mini.values.showQuick ?? true) && (mini.values.barSound ?? true) }
-                QuickLabel { visible: !mini.tiny && !mini.side && (mini.values.showClock ?? true); color:mini.ink; text:"10:28"; font.pixelSize:10 }
+                readonly property var glyphs: ({tray:"chevron-up",network:mini.tiny ? "wifi" : "ethernet",
+                                                sound:"volume-2",battery:"battery",notifications:"bell"})
+                readonly property bool quick: mini.values.showQuick ?? true
+                readonly property var shown: ({
+                    tray:mini.values.showTray ?? true, layout:mini.values.showLanguage ?? true,
+                    network:quick && (mini.values.barNetwork ?? true), sound:quick && (mini.values.barSound ?? true),
+                    battery:quick && (mini.values.barBattery ?? true), clock:mini.values.showClock ?? true,
+                    notifications:mini.values.showBell ?? true
+                })
+                Row {
+                    id: statusRow
+                    anchors.verticalCenter: parent.verticalCenter
+                    transformOrigin: Item.Left
+                    scale: Math.min(1,status.width/Math.max(1,width))
+                    spacing: mini.side ? 3 : [8,5,11][mini.values.barTray ?? 0] + [0,1,-1,0][mini.trayStyle]
+                    Repeater {
+                        model: (mini.tiny ? ["network"] : card.trayOrder).filter(key => status.shown[key])
+                        Item {
+                            id: badge
+                            required property string modelData
+                            readonly property bool clock: modelData === "clock"
+                            readonly property bool date: clock && (mini.values.showDate ?? true)
+                            readonly property bool inlineDate: date && !mini.side && mini.values.barClock === 1
+                            readonly property int size: mini.tiny ? 9 : mini.side ? 10 : 13
+                            width: clock ? (inlineDate ? 80 : mini.side ? 23 : date ? 46 : 30) : size
+                            height: mini.tiny ? 10 : 22
+                            rotation: -rail.rotation
+                            Icon {
+                                anchors.centerIn: parent
+                                name: status.glyphs[badge.modelData] || ""
+                                visible: !!name
+                                size: badge.size; stroke: Theme.contrast ? 1.95 : 1.55; color: mini.ink
+                            }
+                            QuickLabel {
+                                visible: badge.clock || badge.modelData === "layout"
+                                anchors.centerIn: parent
+                                anchors.verticalCenterOffset: badge.date && !badge.inlineDate ? -5 : 0
+                                anchors.horizontalCenterOffset: badge.inlineDate ? -24 : 0
+                                text: badge.clock ? "10:28" : "EN"
+                                font.pixelSize: badge.clock && !mini.side ? 10 : 8
+                                font.weight: badge.clock ? Font.DemiBold : Font.Medium
+                                color: mini.ink
+                            }
+                            QuickLabel {
+                                visible: badge.date
+                                anchors.centerIn: parent
+                                anchors.horizontalCenterOffset: badge.inlineDate ? 16 : 0
+                                anchors.verticalCenterOffset: badge.inlineDate ? 0 : 5
+                                text: mini.side ? "12/08" : "12/08/2026"
+                                font.pixelSize: 8; color: Qt.alpha(mini.ink,.72)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -265,6 +345,21 @@ Column {
                     onActivated: index => Theme.store.apply({barFinish:index})
                 }
             }
+        }
+    }
+    RowLayout {
+        visible: card.trayOrder.join() !== Array.from(card.defaultOrder).join()
+        width: card.width
+        QuickLabel {
+            Layout.fillWidth: true
+            text: "Reset tray order"
+            font.pixelSize: Theme.px(13); color: Theme.muted
+        }
+        QuickButton {
+            objectName: "reset-barTrayOrder"
+            text: "Reset tray order"; glyph: "refresh-cw"; iconSize: 14
+            Layout.preferredWidth: 28; Layout.preferredHeight: 28
+            onClicked: Theme.store.resetKeys(["barTrayOrder"])
         }
     }
 }

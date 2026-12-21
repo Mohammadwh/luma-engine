@@ -166,6 +166,7 @@ inline const QList<Section> &sections() {
             toggle("showTaskView","Task view"),
             toggle("showDesktopEdge","Show desktop corner"),
             choice("barClock","Date and time layout",{"Stacked","Side by side"}),
+            choice("barTrayStyle","Tray style",{"Fluent + Minimal","Fluent","Minimal","Glass"}),
             choice("barTray","Tray spacing",{"Standard","Compact","Wide"}),
             toggle("barNetwork","Network icon"),
             toggle("barSound","Volume icon"),
