@@ -50,7 +50,8 @@ DesktopWindow {
         ]
         readonly property var groups: Theme.store?.categories || []
         readonly property var aliases: ({
-            background:"wallpaper wallpaper collection slideshow online پس زمینه تصویر زمینه",
+            background:"wallpaper collection slideshow لایو والپیپر پس زمینه تصویر زمینه",
+            icons:"icon pack fluent original custom svg png آیکون نماد بسته آیکون",
             quickshell:"quick shell qs کوییک شل", taskbar:"bar dock تسکبار نوار وظیفه",
             widgets:"desktop widgets ویجت ابزارک", login:"sddm login ورود", store:"store فروشگاه",
             color:"liquid glass رنگ تم", keys:"shortcuts کلید میانبر"

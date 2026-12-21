@@ -1,5 +1,7 @@
 singleton Theme 1.0 Theme.qml
 Icon 1.0 Icon.qml
+LumaGlyph 1.0 LumaGlyph.qml
+IconPackPanel 1.0 IconPackPanel.qml
 DesktopWindow 1.0 DesktopWindow.qml
 Bar 1.0 Bar.qml
 BarHint 1.0 BarHint.qml
@@ -38,6 +40,8 @@ NotificationCenter 1.0 NotificationCenter.qml
 PreferenceSelect 1.0 PreferenceSelect.qml
 PreferenceRow 1.0 PreferenceRow.qml
 WallpaperView 1.0 WallpaperView.qml
+InteractiveSurface 1.0 InteractiveSurface.qml
+WorkshopBrowser 1.0 WorkshopBrowser.qml
 ThemePreview 1.0 ThemePreview.qml
 ProfileManager 1.0 ProfileManager.qml
 ShortcutEditor 1.0 ShortcutEditor.qml
@@ -84,3 +88,7 @@ NativeCard 1.0 NativeCard.qml
 Timepiece 1.0 Timepiece.qml
 DesignShelf 1.0 DesignShelf.qml
 CursorPicker 1.0 CursorPicker.qml
+WallpaperApp 1.0 WallpaperApp.qml
+WallpaperPreview 1.0 WallpaperPreview.qml
+WallpaperSaveSheet 1.0 WallpaperSaveSheet.qml
+WallpaperMark 1.0 WallpaperMark.qml

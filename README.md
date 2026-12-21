@@ -19,15 +19,33 @@ cd luma-engine
 bash scripts/install-arch.sh
 ```
 
-Reboot and select **Luma (Eclipse 0.12.0)** on the sign-in screen.
+Reboot and select **Luma (Eclipse 0.13.0)** on the sign-in screen.
 
 The build log is in build-session/install-*.log. Use LUMA_JOBS=1 on low-memory machines. Repeat installation backs up the matching session under /usr/local/lib/.luma-backup.*. Custom greeter files and other display managers are preserved. Use a working graphics driver with DRM/KMS and enable 3D acceleration in a VM.
 
-On a fresh system the installer selects the bundled Luma greeter for the first boot. Upgrades leave the selected theme, image and user profile unchanged. To opt in on an older installation with no local SDDM theme selection, run `sudo /usr/local/lib/luma-0.12.0/bin/luma-login-theme install-default`. This does not reset an existing profile.
+On a fresh system the installer selects the bundled Luma greeter for the first boot. Upgrades leave the selected theme, image and user profile unchanged. To opt in on an older installation with no local SDDM theme selection, run `sudo /usr/local/lib/luma-0.13.0/bin/luma-login-theme install-default`. This does not reset an existing profile.
 
 ### If the session returns to sign-in
 
-Check `~/.local/share/sddm/wayland-session.log` and `sudo journalctl -b -u sddm` before retrying. If the primary GPU has no usable renderer, Luma switches to software mode automatically. To select it manually, try **Luma (Software)** in the session selector. This runs the desktop inside Weston using software rendering and still requires a working DRM/KMS display. It is slower and lacks native display configuration, screen sharing and some system controls. Choose **Luma (Eclipse 0.12.0)** to return to the native session.
+Check `~/.local/share/sddm/wayland-session.log` and `sudo journalctl -b -u sddm` before retrying. If the primary GPU has no usable renderer, Luma switches to software mode automatically. To select it manually, try **Luma (Software)** in the session selector. This runs the desktop inside Weston using software rendering and still requires a working DRM/KMS display. It is slower and lacks native display configuration, screen sharing and some system controls. Choose **Luma (Eclipse 0.13.0)** to return to the native session.
+
+## Luma Wallpaper
+
+Open **Luma Wallpaper** in the launcher, choose **Open Luma Wallpaper** under **Settings → Personalization → Background**, or run `luma-desktop --wallpaper`.
+
+- **Live Wallpaper → LivelyWallpaper.app** searches the [independent wallpaper library](https://livelywallpaper.app/live-wallpapers/). Click a cover for a muted preview. **Download** saves the full MP4 in **Saved**, with an HD fallback. No Steam account or client is needed.
+- **Live Wallpaper → Steam Workshop → Browse Workshop** opens the [public Wallpaper Engine gallery](https://steamcommunity.com/workshop/browse/?appid=431960) inside Luma. Choose an item or paste its public URL or ID. **Download original** checks Valve's public metadata for a direct original from a Steam CDN. Standalone MP4, WebM, PKG and HTML files are supported. The limit is 160 MiB, or 16 MiB for HTML. A public listing often has no direct file URL. Those items still need Steam's subscription and installation process. Luma never uses a preview as an original, asks for Steam credentials, or runs executables.
+  - Installed Wallpaper Engine libraries on Linux, including Flatpak installations and extra library paths, are detected automatically. For a mounted drive, use **Choose folder…** and select a Steam library, `steamapps/workshop/content/431960` or a project folder. **Refresh** rescans it. **Auto-detect** clears a manual choice.
+  - The local filter matches titles, authors and item IDs. Keep the library or project folder available. **Save** and **Set wallpaper** reference the installed files in place.
+- **Live Wallpaper → Web & Scene** includes Tidal Glass, Ember Dunes, Moonlit Pines and Prism Tide. Use **Open project…** or drag in an HTML file, `project.json`, `scene.json` or a `.pkg` archive.
+  - Web wallpapers run local HTML, CSS and JavaScript in a separate off-the-record Qt WebEngine profile. Keep a project in its own folder with its assets. Run only trusted projects. **Run preview** enables the current preview. **Set wallpaper** grants desktop playback locally. Changing the entry HTML requires approval again. Remote assets, extra windows and device permissions are blocked. Web projects can receive property defaults, pointer events, pause notifications and stereo spectrum callbacks.
+  - Luma reads 2D scenes and package indexes directly. The native renderer supports image and text layers, common TEX textures, parallax and numeric keyframes. The offline WebGL 2 renderer supports custom GLSL shaders, multipass effects, OBJ, glTF, GLB and selected static MDL meshes. See the [scene guide](docs/wallpaper-scenes.md) for supported formats and limitations. A partial preview reports skipped layers or effects. Scenes that have no renderable layers cannot be applied.
+  - Try **Prism Tide** or **Tidal Glass** and enable **React to system audio** to follow the default playback output. This shared option starts off. It uses no microphone.
+  - Web and Scene playback pauses with Game Mode and when a fullscreen window covers the display. Web, Scene and local Workshop references are excluded from portable profile backups. Use media you have permission to use. No third-party gallery downloads are bundled.
+- **Photo Wallpaper** opens a selected [HDQWalls](https://hdqwalls.com/) category in your browser. After you open the site, Luma watches Downloads for the next completed image for up to ten minutes. You can stop waiting, drag in a file or use **Open photo**. A download opens a preview only.
+- **Set wallpaper** changes the shared background and stops the slideshow. Display-specific overrides remain in Settings. **Save** bookmarks the item in **Saved** and opens a sheet where you can select more collections or create one. Selecting an existing check mark removes just that reference.
+
+Saved photos and direct downloads are kept in `$XDG_DATA_HOME/luma/wallpapers/library` (normally under `~/.local/share`). Settings and the app share collections. Slideshows skip videos. The background settings page keeps included and local media controls. Building requires Qt 6.8 or newer with WebEngine Quick, plus liblz4. The Arch package list includes both.
 
 ## Desktop widgets and animated backgrounds
 
@@ -37,6 +55,16 @@ Open **Settings → Personalization → Desktop widgets**. The ii, iRiS, Python 
 - Choose a city or GitHub username and press **Enable** to request weather or public activity. Each computer needs its own approval. Personal paths and cities stay out of exported themes.
 - Bluetooth charge and CPU temperature require hardware reporting those values. EasyEffects presets require local presets. Click a card to use Notes, Tasks, chat, Maildir / IMAP, water reminders and music tools. Online calendars use a read-only HTTPS iCalendar subscription. See the [widget guide in Persian](docs/widget-services-fa.md).
 - The Store opens with bundled designs offline. Third-party catalogs are optional and load only when selected. Legacy widget IDs remain for profile compatibility.
+
+## Icon packs
+
+Open **Settings → Personalization → Icon Pack** to preview and switch packs. The selection applies immediately to Luma controls, folders and built-in application icons. External applications keep their own icons.
+
+- **Microsoft Fluent** is the default. Luma ships a subset of [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) under the [MIT license](desktop/icons/fluent/LICENSE). See the [asset list](desktop/icons/fluent/SOURCES.txt) for upstream names and adaptations.
+- **Luma Original** restores the original line drawings and artwork, including accent colors on the folder and planet.
+- **Custom Icon Pack** imports a local folder. Use lowercase names such as `folder.svg`, `gear.png`, `search.svg`, `volume-2.png` and `bell.svg`. See [supported names](desktop/IconNames.h). The same name applies to both controls and app artwork where they overlap. PNG takes priority over SVG. Missing icons use Fluent.
+
+Imports accept static, self-contained SVGs up to 128 KiB and PNGs up to 2 MiB, with a maximum input size of 2048 × 2048 pixels and a 24 MiB total read limit. Luma saves copies up to 256 × 256 pixels under `$XDG_DATA_HOME/luma/icon-packs` (normally `~/.local/share/luma/icon-packs`). Reimport after editing the source folder. Local profiles and Undo can recall imported packs. Exported profiles use Fluent for custom packs, so import the folder separately on another machine.
 
 ## Desktop controls in the current source
 
@@ -63,7 +91,7 @@ Open **Settings → Personalization → Desktop widgets**. The ii, iRiS, Python 
 - Open **Background apps → Pin**, select tray icons and choose **Done**, or drag an icon onto the taskbar. **Shift+right-click** removes a pin. Pins return when their apps start again.
 - Use the clock on a notification to **Snooze** for 5 or 15 minutes, 1 hour or 4 hours. **Snoozed → Show now** brings it back early. Pending reminders are cleared at sign-out.
 
-## 0.12.0 essentials
+## 0.13.0 essentials
 
 ### Settings → Updates
 

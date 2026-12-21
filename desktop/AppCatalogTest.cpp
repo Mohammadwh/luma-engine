@@ -48,17 +48,35 @@ class AppCatalogTest : public QObject {
         QCOMPARE(file.write(entry), entry.size());
         file.close();
 
+        // The installed XDG launcher must not create a second pinnable task.
+        QFile wallpaper(home.filePath("data/applications/luma-wallpaper.desktop"));
+        QVERIFY(wallpaper.open(QIODevice::WriteOnly));
+        QVERIFY(wallpaper.write("[Desktop Entry]\nType=Application\nName=Luma Wallpaper\n"
+                                "Exec=luma-probe --wallpaper\nStartupWMClass=luma-wallpaper\n") > 0);
+        wallpaper.close();
+
         QVERIFY(home.mkpath("Music"));
         const AppCatalog catalog;
         bool hasMusic = false;
+        int wallpaperEntries = 0;
         for (const auto &entry : catalog.apps()) {
             const auto item = entry.toMap();
+            if (item["name"] == "Luma Wallpaper") {
+                QCOMPARE(item["id"].toString(), QStringLiteral("wallpaper"));
+                ++wallpaperEntries;
+            }
             if (item["id"] == "place:music") {
                 QCOMPARE(item["symbol"].toString(), QString("music"));
                 hasMusic = true;
             }
         }
         QVERIFY(hasMusic);
+        QCOMPARE(wallpaperEntries, 1);
+        QCOMPARE(catalog.taskForLauncher("wallpaper"), QStringLiteral("wallpaper"));
+        QCOMPARE(catalog.taskForWindow("luma-wallpaper"), QStringLiteral("wallpaper"));
+        QCOMPARE(catalog.taskForWindow("luma-wallpaper.desktop"), QStringLiteral("wallpaper"));
+        QCOMPARE(catalog.taskInfo("wallpaper").value("launch").toString(), QStringLiteral("wallpaper"));
+        QVERIFY(!catalog.available("app:luma-wallpaper.desktop"));
         const QString id = QStringLiteral("app:org.example.desktop.desktop");
         QVERIFY(catalog.available(id));
         QCOMPARE(catalog.taskForLauncher(id), id);

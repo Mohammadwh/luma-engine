@@ -14,6 +14,12 @@ Rectangle {
     readonly property string custom: String(Theme.store?.outputWallpaperUrls?.[outputName] || "")
     readonly property url sourceUrl: custom || Theme.store?.wallpaperUrl || ""
     readonly property bool video: /\.(mp4|m4v|mov|webm|mkv)$/i.test(String(sourceUrl))
+    readonly property bool web: /\.html?$/i.test(String(sourceUrl))
+    readonly property bool scene: /(\.pkg|\/scene\.json)$/i.test(String(sourceUrl))
+    function pointer(x, y, click) {
+        if (webPlayer.item) webPlayer.item.pointer(x, y, click)
+        if (scenePlayer.item) scenePlayer.item.pointer(x, y, click)
+    }
     readonly property bool animated: /\.(gif|webp)$/i.test(String(sourceUrl))
     readonly property int mode: custom ? 0 : (Theme.options.wallpaperMode ?? 0)
     readonly property int fit: Theme.options.wallpaperFit ?? 0
@@ -32,10 +38,14 @@ Rectangle {
         id: picture
         anchors.fill: parent
         readonly property string clip: String(root.sourceUrl)
-        readonly property url poster: root.video && clip.startsWith(Qt.resolvedUrl("motion/").toString())
+        readonly property url poster: root.scene
+            ? (/\/interactive\/(moonlit-pines|prism-tide)\/scene\.(pkg|json)$/.test(clip) ? clip.replace(/scene\.(pkg|json)$/, "preview.webp") : Theme.defaultWallpaper)
+            : root.web
+            ? (/\/interactive\/(tidal-glass|ember-dunes)\/index\.html$/.test(clip) ? clip.replace(/index\.html$/, "preview.webp") : Theme.defaultWallpaper)
+            : root.video && clip.startsWith(Qt.resolvedUrl("motion/").toString())
             ? clip.replace(/\.mp4$/i, ".webp") : root.video ? Theme.defaultWallpaper : (root.custom || Theme.wallpaperUrl)
         source: root.mode === 0 && !playerReady ? poster : ""
-        readonly property bool playerReady: movie.item?.ready ?? false
+        readonly property bool playerReady: root.scene ? !!scenePlayer.item?.ready : root.web ? (!!webPlayer.item?.ready && !root.suspended) : movie.item?.ready ?? false
         autoTransform: true
         smooth: true
         asynchronous: true
@@ -58,11 +68,34 @@ Rectangle {
         }
     }
     Loader {
+        id: scenePlayer
+        anchors.fill: parent
+        active: root.live && root.scene && !root.sample
+        source: "ScenePlayer.qml"
+        onLoaded: {
+            item.file = Qt.binding(() => root.sourceUrl)
+            item.paused = Qt.binding(() => root.suspended)
+            item.fit = Qt.binding(() => root.fit)
+        }
+    }
+    Loader {
+        id: webPlayer
+        anchors.fill: parent
+        active: root.live && root.web && !root.sample && typeof wallpaperWeb !== "undefined"
+        source: "InteractiveSurface.qml"
+        onLoaded: {
+            item.paused = Qt.binding(() => root.suspended)
+            item.file = Qt.binding(() => root.sourceUrl)
+        }
+    }
+    Loader {
         id: movie
         anchors.fill: parent
         active: root.live && root.video
         sourceComponent: VideoOutput {
             id: output
+            readonly property int softwareFit: root.fit
+            Component.onCompleted: if (typeof wallpaperFrames !== "undefined") wallpaperFrames.attach(output, videoSink)
             readonly property bool ready: player.position > 0 && player.hasVideo && player.error === MediaPlayer.NoError
             fillMode: root.fit === 2 ? VideoOutput.Stretch : root.fit === 1 ? VideoOutput.PreserveAspectFit : VideoOutput.PreserveAspectCrop
             MediaPlayer {

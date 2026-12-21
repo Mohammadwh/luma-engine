@@ -9,6 +9,12 @@
 #include "CaptureHistory.h"
 #include "QuickShellManager.h"
 #include "WallpaperLibrary.h"
+#include "PhotoInbox.h"
+#include "WallpaperHub.h"
+#include "WallpaperWeb.h"
+#include "WallpaperAudio.h"
+#include "SceneSurface.h"
+#include "WallpaperFrames.h"
 #include "BarLayer.h"
 #include "Accounts.h"
 #include "StoreBridge.h"
@@ -66,9 +72,12 @@ int main(int argc, char **argv) {
         return Terminal::start(QDir::homePath()) ? 0 : 1;
     }
     QQuickWindow::setDefaultAlphaBuffer(true);
+    const bool webCapable = argc > 1 && (QByteArray(argv[1]) == "--shell" ||
+        QByteArray(argv[1]) == "--wallpaper" || QByteArray(argv[1]) == "--settings");
+    if (webCapable) WallpaperWeb::initialize();
     QGuiApplication app(argc, argv);
     QFile release(QCoreApplication::applicationDirPath()+"/../RELEASE");
-    QString version = "0.12.0";
+    QString version = "0.13.0";
     if (release.open(QIODevice::ReadOnly)) {
         const QString stamp = QString::fromLatin1(release.read(48)).trimmed();
         if (stamp.startsWith("v" + version + "-r") && stamp.mid(version.size() + 3).toUInt() > 0) version = stamp.mid(1);
@@ -85,9 +94,10 @@ int main(int argc, char **argv) {
     const bool shell = mode == "--shell";
     const bool files = mode == "--files" || mode == "--show-items" || mode == "--show-properties";
     const bool photos = mode == "--photos";
-    if ((!shell && !files && !photos && mode != "--settings") ||
+    const bool wallpaper = mode == "--wallpaper";
+    if ((!shell && !files && !photos && !wallpaper && mode != "--settings") ||
         (!files && args.size() > (photos ? 3 : 2)) || (files && mode != "--files" && args.size() < 3)) {
-        qWarning() << "Use luma-desktop --shell, --terminal, --settings, --files [path or URI ...], "
+        qWarning() << "Use luma-desktop --shell, --terminal, --settings, --wallpaper, --files [path or URI ...], "
                       "--show-items path ..., --show-properties path ... or --photos [image]";
         return 2;
     }
@@ -115,7 +125,7 @@ int main(int argc, char **argv) {
     WindowPreviews previews(previewFd);
     const bool native = shell && qEnvironmentVariable("LUMA_NATIVE_SESSION") == "1";
     std::unique_ptr<Controls> controls;
-    if (!files && !photos)
+    if (!files && !photos && !wallpaper)
         controls = std::make_unique<Controls>();
     if (controls) {
         alerts = std::make_unique<Notifications>(QDBusConnection::sessionBus());
@@ -169,6 +179,9 @@ int main(int argc, char **argv) {
     std::unique_ptr<SessionPreferences> session;
     if (controls)
         session = std::make_unique<SessionPreferences>();
+    qmlRegisterType<WallpaperAudio>("Luma.Scene", 1, 0, "WallpaperAudio");
+    qmlRegisterType<SceneSurface>("Luma.Scene", 1, 0, "SceneSurface");
+    WallpaperWeb web;
     QQmlApplicationEngine engine;
     auto applyPreferences = [&] {
         const auto options = appearance.options();
@@ -199,6 +212,7 @@ int main(int argc, char **argv) {
     QObject::connect(&fonts, &Fonts::changed, &engine, applyPreferences);
     applyPreferences();
     auto *context = engine.rootContext();
+    if (webCapable) context->setContextProperty("wallpaperWeb", &web);
     context->setContextProperty("lumaFonts", &fonts);
     context->setContextProperty("appActions", &actions);
     context->setContextProperty("lumaAppearance", &appearance);
@@ -207,30 +221,35 @@ int main(int argc, char **argv) {
         context->setContextProperty("lumaPrivacy", privacy);
         if (native) privacy->start();
     }
-    auto *icons = new AccentIcons(QDir(assets.filePath("icons")));
-    engine.addImageProvider("lumaaccent", icons);
-    context->setContextProperty("lumaIconSources", icons->sources());
-    const QString icon = files ? "folder" : photos ? "photos" : shell ? "planet" : "gear";
+    auto *icons = AccentIcons::install(&engine, QDir(assets.filePath("icons")));
+    const QString icon = files ? "folder" : photos ? "photos" : wallpaper ? "wallpaper" : shell ? "planet" : "gear";
     const QIcon original(assets.filePath("icons/" + icon + ".svg"));
-    if (files || shell) {
+    {
         auto updateIcon = [icons, &appearance, icon, original, last = QString()]() mutable {
             const auto options = appearance.options();
             const auto folder = options.value("folderColor").toString();
             const QString accent = (icon == "folder" && !folder.isEmpty())
                 ? folder : options.value("accent").toString();
-            if (last == accent)
-                return;
-            last = accent;
-            const auto themed = icons->windowIcon(icon, accent);
+            const auto pack = options.value("iconPack").toInt();
+            const auto custom = options.value("customIconPack").toString();
+            const auto key = QString::number(pack) + '/' + custom + '/' + accent;
+            if (last == key) return;
+            last = key;
+            const auto themed = icons->windowIcon(icon, accent, pack, custom);
             QGuiApplication::setWindowIcon(themed.isNull() ? original : themed);
         };
         updateIcon();
         QObject::connect(&appearance, &Appearance::changed, &engine, updateIcon);
-    } else {
-        QGuiApplication::setWindowIcon(original);
     }
     if (session)
         context->setContextProperty("lumaSession", session.get());
+    if (wallpaper || shell || mode == "--settings")
+        context->setContextProperty("wallpaperFrames", new WallpaperFrames(&engine));
+    if (wallpaper) {
+        auto *library = new WallpaperLibrary(&appearance, assets.absolutePath(), false);
+        context->setContextProperty("wallHub", new WallpaperHub(&appearance, library, &engine));
+        context->setContextProperty("photoInbox", new PhotoInbox(&engine));
+    }
     if (shell || mode == "--settings") {
         context->setContextProperty("wallpaperLibrary", new WallpaperLibrary(&appearance,assets.absolutePath(),shell));
         captures = std::make_unique<CaptureHistory>();
@@ -277,7 +296,7 @@ int main(int argc, char **argv) {
     if (!shell) {
         if (photos)
             context->setContextProperty("initialPhoto", initialPhoto);
-        engine.load(file(files ? "Files" : photos ? "Photos" : "Settings"));
+        engine.load(file(files ? "Files" : photos ? "Photos" : wallpaper ? "WallpaperApp" : "Settings"));
         if (engine.rootObjects().isEmpty())
             return 3;
         if (!reveal.isEmpty() && !model->revealItems(reveal, mode == "--show-properties")) {

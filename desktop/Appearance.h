@@ -23,6 +23,8 @@ class Appearance final : public QObject {
     Q_PROPERTY(QVariantMap outputWallpaperUrls READ outputWallpaperUrls NOTIFY changed)
     Q_PROPERTY(QUrl wallpaperUrl READ wallpaperUrl NOTIFY changed)
     Q_PROPERTY(QUrl startLogoUrl READ startLogoUrl NOTIFY changed)
+    Q_PROPERTY(QString customIconName READ customIconName NOTIFY changed)
+    Q_PROPERTY(int customIconCount READ customIconCount NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(bool transferBusy READ transferBusy NOTIFY transferChanged)
 
@@ -39,6 +41,9 @@ class Appearance final : public QObject {
     QUrl wallpaperUrl() const { return QUrl::fromLocalFile(current.value("wallpaper").toString()); }
     QUrl startLogoUrl() const { return logoImage; }
     Q_INVOKABLE bool setStartLogo(const QUrl &image);
+    QString customIconName() const { return iconName; }
+    int customIconCount() const { return iconCount; }
+    Q_INVOKABLE bool importIconPack(const QUrl &folder);
     QString error() const { return message; }
     Q_INVOKABLE bool apply(const QVariantMap &changes);
     Q_INVOKABLE bool setAppCaptions(const QString &app, bool remove);
@@ -87,6 +92,8 @@ class Appearance final : public QObject {
     bool captionsBusy = false;
     bool transferring = false;
     QUrl logoImage;
+    QString iconName;
+    int iconCount = 0;
     struct Change {
         QVariantMap before, after;
         bool matches(const QVariantMap &values) const;

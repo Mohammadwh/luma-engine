@@ -4,9 +4,9 @@ set -euo pipefail
 umask 022
 root="$(cd "$(dirname "$0")/.." && pwd)"
 stage="$(realpath -e "${1:-$root/build-session/stage}")"
-dest=/usr/local/lib/luma-0.12.0
+dest=/usr/local/lib/luma-0.13.0
 sessions=/usr/share/wayland-sessions
-entry="$sessions/luma-0.12.0.desktop"
+entry="$sessions/luma-0.13.0.desktop"
 if [[ $EUID != 0 ]]; then
     echo "Install as an administrator with sudo scripts/install-session.sh '$stage'" >&2
     exit 1
@@ -50,7 +50,8 @@ test -x "$stage/bin/luma-file-chooser"
 test -x "$stage/bin/luma-auth"
 test -x "$stage/bin/luma-update"
 test -x "$stage/bin/luma-widget-service"
-for part in UpdatePanel UpdateCenter DropShelf FilePeek WorkspaceProfiles AssistPanel WidgetActions WaterTracker WidgetInbox MusicLyrics ChatSidebar; do
+for part in UpdatePanel UpdateCenter DropShelf FilePeek WorkspaceProfiles AssistPanel WidgetActions WaterTracker WidgetInbox MusicLyrics ChatSidebar \
+            WallpaperApp WallpaperPreview WallpaperSaveSheet WallpaperMark; do
     test -s "$stage/share/luma/desktop/$part.qml"
 done
 test -s "$stage/share/luma/desktop/Authorize.qml"
@@ -64,8 +65,11 @@ test -f "$stage/share/luma/desktop/TaskMenu.qml"
 test -f "$stage/share/luma/desktop/Launcher.qml"
 test -f "$stage/share/luma/desktop/Personalization.qml"
 test -f "$stage/share/luma/desktop/Snip.qml"
-for asset in SettingsHome.qml TerminalLogo.qml BackgroundGallery.qml QuickShellPage.qml QuickPanelEditor.qml CaptureFace.qml CaptureOptions.qml StartLogo.qml StartLogoEditor.qml StorePage.qml WidgetEditor.qml WidgetLayer.qml WidgetFace.qml NativeCard.qml Timepiece.qml Equalizer.qml WidgetCatalog.qml MediaOptions.qml {Feed,System,Planner,Decor,Photo}{Face,Options}.qml LoginEditor.qml LoginFace.qml LoginSync.qml BarHint.qml SmoothWheel.qml ExplorerStyle.qml TaskbarStyles.qml AppsPage.qml GeneralSettings.qml DeviceSettings.qml DisplayPage.qml GlassPane.qml TaskbarPreview.qml \
-             fonts.conf WallpaperView.qml Preference{Select,Row}.qml PalettePreview.qml ThemePreview.qml QuickPanel.qml QuickLabel.qml QuickButton.qml QuickSlider.qml QuickDetails.qml \
+for asset in IconPackPanel.qml LumaGlyph.qml icons/wallpaper.svg icons/fluent/{line-search.svg,app-folder.svg,app-wallpaper.svg,LICENSE,SOURCES.txt} \
+             SettingsHome.qml TerminalLogo.qml BackgroundGallery.qml QuickShellPage.qml QuickPanelEditor.qml CaptureFace.qml CaptureOptions.qml StartLogo.qml StartLogoEditor.qml StorePage.qml WidgetEditor.qml WidgetLayer.qml WidgetFace.qml NativeCard.qml Timepiece.qml Equalizer.qml WidgetCatalog.qml MediaOptions.qml {Feed,System,Planner,Decor,Photo}{Face,Options}.qml LoginEditor.qml LoginFace.qml LoginSync.qml BarHint.qml SmoothWheel.qml ExplorerStyle.qml TaskbarStyles.qml AppsPage.qml GeneralSettings.qml DeviceSettings.qml DisplayPage.qml GlassPane.qml TaskbarPreview.qml \
+             fonts.conf WallpaperView.qml InteractiveSurface.qml WorkshopBrowser.qml interactive/{tidal-glass,ember-dunes}/{index.html,preview.webp} ScenePlayer.qml SceneGpuView.qml SceneShaders.js SceneRenderer.js \
+             interactive/prism-tide/{project.json,scene.json,preview.webp,prism.obj,shaders/lagoon.frag,shaders/crystal.{vert,frag}} \
+             interactive/moonlit-pines/{project.json,scene.pkg,preview.webp} Preference{Select,Row}.qml PalettePreview.qml ThemePreview.qml QuickPanel.qml QuickLabel.qml QuickButton.qml QuickSlider.qml QuickDetails.qml \
              ProfileManager.qml ShortcutEditor.qml ClipboardPanel.qml EditMenu.qml ShellMenu.qml AppMenu.qml \
              ArchiveDialog.qml OpenWithDialog.qml PortalChooser.qml LumaPicker.qml AccentDialog.qml icons/archive.svg \
              TaskPreviews.qml TrayPanel.qml Notification{Card,Toasts,Center}.qml; do
@@ -122,6 +126,18 @@ install -m755 "$stage/bin/luma-terminal" "$stage/bin/luma-backgrounds" "$stage/b
 install -m644 "$assets/luma.svg" "$assets"/*.qml "$assets"/fonts.conf "$assets"/qmldir "$assets"/wallpaper.png "$pending/share/luma/desktop/"
 install -d -m755 "$pending/share/luma/desktop/backgrounds"
 install -m644 "$assets"/backgrounds/*.webp "$pending/share/luma/desktop/backgrounds/"
+install -m644 "$assets"/{SceneShaders,SceneRenderer}.js "$pending/share/luma/desktop/"
+for asset in project.json scene.json preview.webp prism.obj shaders/lagoon.frag shaders/crystal.{vert,frag}; do
+    install -Dm644 "$assets/interactive/prism-tide/$asset" "$pending/share/luma/desktop/interactive/prism-tide/$asset"
+done
+for asset in scene.pkg project.json preview.webp; do
+    install -Dm644 "$assets/interactive/moonlit-pines/$asset" "$pending/share/luma/desktop/interactive/moonlit-pines/$asset"
+done
+for name in tidal-glass ember-dunes; do
+    for asset in index.html preview.webp; do
+        install -Dm644 "$assets/interactive/$name/$asset" "$pending/share/luma/desktop/interactive/$name/$asset"
+    done
+done
 for name in borealis eclipse silk solstice; do
     for ext in mp4 webp; do
         install -Dm644 "$assets/motion/$name.$ext" "$pending/share/luma/desktop/motion/$name.$ext"
@@ -131,7 +147,10 @@ for name in luma planet code terminal photos browser music cube; do
     install -Dm644 "$assets/logos/$name.png" "$pending/share/luma/desktop/logos/$name.png"
 done
 install -m644 "$assets"/icons/*.svg "$pending/share/luma/desktop/icons/"
-for asset in applications/luma-files.desktop applications/luma-photos.desktop applications/luma-mimeapps.list \
+install -d "$pending/share/luma/desktop/icons/fluent"
+install -m644 "$assets"/icons/fluent/{*.svg,LICENSE,SOURCES.txt} "$pending/share/luma/desktop/icons/fluent/"
+for asset in applications/luma-files.desktop applications/luma-photos.desktop applications/luma-wallpaper.desktop \
+             applications/luma-mimeapps.list icons/hicolor/scalable/apps/luma-wallpaper.svg \
              xdg-desktop-portal/portals/luma.portal xdg-desktop-portal/luma-portals.conf luma/firefox/luma-caption.css \
              themes/LumaEclipse/gtk-{3,4}.0/gtk.css themes/LumaEclipse/assets/{minimize,maximize,restore,close}.svg; do
     install -Dm644 "$stage/share/$asset" "$pending/share/$asset"
@@ -224,4 +243,4 @@ if [[ -f /var/lib/luma-update/schedule.json ]]; then
     "$dest/bin/luma-update" rebind >/dev/null || echo "Check the automatic update schedule in Settings." >&2
 fi
 if ! rmdir "$backup" 2>/dev/null; then echo "Previous files saved in $backup"; fi
-echo 'Luma (Eclipse 0.12.0) is now available in the session chooser.'
+echo 'Luma (Eclipse 0.13.0) is now available in the session chooser.'

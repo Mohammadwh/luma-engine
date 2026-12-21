@@ -55,10 +55,13 @@ class Request final : public QObject, protected QDBusContext {
         context->setContextProperty("appActions", &actions);
         context->setContextProperty("lumaFonts", &fonts);
         context->setContextProperty("lumaAppearance", &appearance);
-        auto *icons = new AccentIcons(QDir(resources.filePath("icons")));
-        engine.addImageProvider("lumaaccent", icons);
+        auto *icons = AccentIcons::install(&engine, QDir(resources.filePath("icons")));
+        const auto style = appearance.options();
+        const auto folder = style.value("folderColor").toString();
+        QGuiApplication::setWindowIcon(icons->windowIcon("folder",
+            folder.isEmpty() ? style.value("accent").toString() : folder,
+            style.value("iconPack").toInt(), style.value("customIconPack").toString()));
         engine.addImageProvider("lumaglass", new GlassProvider);
-        context->setContextProperty("lumaIconSources", icons->sources());
         engine.load(QUrl::fromLocalFile(resources.filePath("PortalChooser.qml")));
         window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
         if (!window) {

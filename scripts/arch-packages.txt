@@ -12,6 +12,8 @@ qt6-svg
 qt6-wayland
 qt6-imageformats
 qt6-multimedia-ffmpeg
+qt6-webengine
+lz4
 poppler
 tesseract
 tesseract-data-eng

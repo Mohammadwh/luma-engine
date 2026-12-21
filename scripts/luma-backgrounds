@@ -1,30 +1,36 @@
 #!/usr/bin/python3 -I
-"""Fetch public wallpaper metadata and pass only bounded, re-encoded images to Luma."""
+"""Luma Wallpaper's Lively catalogue and on-demand public wallpaper downloads."""
 from concurrent.futures import ThreadPoolExecutor
-import hashlib
-from html.parser import HTMLParser
 from http.client import HTTPException
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import quote, unquote, urlencode, urlsplit
+import urllib.parse
 import urllib.request
 
 MB = 1024**2
 PAGE_SIZE = 12
-COMMONS = "https://commons.wikimedia.org/w/api.php"
-UPLOAD = "https://upload.wikimedia.org/wikipedia/commons/"
-TREE = "https://api.github.com/repos/dharmx/walls/git/trees/main?recursive=1"
-RAW = "https://raw.githubusercontent.com/dharmx/walls/"
-GITHUB = "https://github.com/dharmx/walls/blob/"
-FORMATS = (".jpg", ".jpeg", ".png", ".webp")
 CACHE = Path(os.getenv("XDG_CACHE_HOME") or Path.home()/".cache")/"luma/wallpapers"
-DATA = Path(os.getenv("XDG_DATA_HOME") or Path.home()/".local/share")/"luma/wallpapers"
+CATALOG = "https://livelywallpaper.app/data/wallpaper-cards.json"
+DETAIL = "https://livelywallpaper.app/live-wallpapers/"
+CDN = "https://cdn.livelywallpaper.app/"
+STEAM_DETAILS = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/"
+STEAM_MEDIA = re.compile(r"https://(?:(?:cdn|images)\.steamusercontent\.com|steamuser(?:content|images)-a\.akamaihd\.net)"
+                         r"/ugc/[0-9]{1,20}/[a-zA-Z0-9_-]{1,128}(?:\.mp4|\.webm|\.pkg|\.html?)?/?")
+SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+CARD = re.compile(re.escape(DETAIL) + r"([a-z0-9-]{1,128})/")
+MEDIA = re.compile(re.escape(CDN) + r"(?:images/wallpapers/library/[a-z0-9-]{1,128}-640\.webp"
+                   r"|wallpapers/[a-z0-9-]{1,128}/(?:preview|download|hd)\.mp4)")
+CATALOG_LIMIT = 5*MB
+VIDEO_LIMIT = 160*MB
+CACHE_LIMIT = 512*MB
 
 
 class Problem(Exception):
@@ -33,263 +39,303 @@ class Problem(Exception):
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
-        raise Problem("The image server redirected the request.")
+        raise Problem("The wallpaper source redirected the request. Try again later.")
 
 
-def asset(url):
-    if not isinstance(url,str) or len(url)>1800 or not url.startswith((UPLOAD,RAW)):
-        return False
-    if not url.isascii() or any(ord(c)<=32 or ord(c)==127 for c in url):
-        return False
-    parts=urlsplit(url)
-    if parts.query or parts.fragment or not parts.path.lower().endswith(FORMATS):
-        return False
-    decoded=unquote(parts.path)
-    if any(ord(c)<32 for c in decoded) or "\\" in decoded or "%" in decoded:
-        return False
-    if decoded.count("/")!=parts.path.count("/") or any(p in (".","..","") for p in decoded.split("/")[1:]):
-        return False
-    if url.startswith(RAW):
-        return url.startswith(RAW+"main/")
-    return bool(re.match(r"(?:thumb/)?[a-f0-9]/[a-f0-9]{2}/",url[len(UPLOAD):]))
-
-
-def fetch(url,limit,timeout=8):
-    if not (url==TREE or url.startswith(COMMONS+"?") or asset(url)):
+def fetch(url, limit, destination, timeout=10, data=None):
+    # Never follow an arbitrary URL from a card, a redirect or a saved collection.
+    steam = url == STEAM_DETAILS if data is not None else STEAM_MEDIA.fullmatch(url)
+    if not steam and (data is not None or (url != CATALOG and not MEDIA.fullmatch(url))):
         raise Problem("Unknown wallpaper source.")
-    request=urllib.request.Request(url,headers={"User-Agent":"Luma-Eclipse/0.12.0 (Linux wallpaper browser)"})
+    request = urllib.request.Request(url, data=data, headers={"User-Agent": "Luma-Wallpaper/1.0 (Linux)"})
     try:
-        with urllib.request.build_opener(NoRedirect).open(request,timeout=timeout) as response:
-            if int(response.headers.get("Content-Length","0"))>limit:
-                raise Problem("This image exceeds the download limit.")
-            raw=response.read(limit+1)
-    except (OSError,ValueError,HTTPException) as exc:
-        raise Problem("Cannot reach the wallpaper source. Please retry.") from exc
-    if not raw or len(raw)>limit: raise Problem("Unexpected download size.")
-    return raw
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=timeout) as response:
+            length = int(response.headers.get("Content-Length", 0))
+            if length > limit:
+                raise Problem("This wallpaper exceeds the download limit.")
+            size = 0
+            while True:
+                chunk = response.read(min(256*1024, limit + 1 - size))
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > limit:
+                    raise Problem("This wallpaper exceeds the download limit.")
+                destination.write(chunk)
+            if not size or (length and size != length):
+                raise Problem("Incomplete wallpaper download. Try again.")
+    except (OSError, ValueError, HTTPException) as exc:
+        source = "Steam Workshop" if steam else "Lively"
+        raise Problem(f"Could not load {source} media. Check your connection and storage.") from exc
 
 
-def folder(path):
-    if not path.is_absolute() or path.parent.is_symlink() or path.is_symlink():
-        raise Problem("Choose a local data directory for wallpapers.")
-    path.mkdir(mode=0o700,parents=True,exist_ok=True)
+def read_url(url, limit):
+    out = io.BytesIO()
+    fetch(url, limit, out)
+    return out.getvalue()
 
 
-def publish(path,raw,unique=False):
-    folder(path.parent)
-    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as tmp:
-        staging=Path(tmp.name)
+def write(path, data):
+    with tempfile.NamedTemporaryFile(dir=CACHE, prefix=".luma-", delete=False) as tmp:
         try:
-            tmp.write(raw)
+            tmp.write(data)
             tmp.flush()
-            if unique:
-                for n in range(1000):
-                    name=path if not n else path.with_name(f"{path.stem} ({n}){path.suffix}")
-                    try:
-                        os.link(staging,name)
-                        return name
-                    except FileExistsError:
-                        continue
-                raise Problem("Too many copies of this wallpaper.")
-            # Only private cache entries can be replaced.
-            os.replace(staging,path)
-            return path
+            os.replace(tmp.name, path)
         finally:
-            staging.unlink(missing_ok=True)
+            Path(tmp.name).unlink(missing_ok=True)
 
 
-def picture(raw,small,original=False):
-    from PIL import Image, ImageOps
-    try:
-        with Image.open(io.BytesIO(raw),formats=("JPEG","PNG","WEBP")) as img:
-            width,height=img.size
-            if (max(width,height)>12000 or width*height>(12000000 if small and not original else 32000000)
-                    or getattr(img,"is_animated",False) or min(width,height)<64):
-                raise ValueError
-            if (not small or original) and (width<900 or height<500 or width<height):
-                raise ValueError
-            img.thumbnail((480,300) if small else (5120,3200), Image.Resampling.LANCZOS)
-            art=ImageOps.exif_transpose(img)
-            pixels=art.convert("RGBA")
-            clean=Image.new("RGB",pixels.size,"#141821")
-            clean.paste(pixels,mask=pixels.getchannel("A"))
-            result=io.BytesIO()
-            clean.save(result,"JPEG",quality=86 if small else 94)
-            if result.tell()>(MB if small else 24*MB): raise ValueError
-            return result.getvalue()
-    except Exception as exc:
-        raise Problem("This wallpaper could not be decoded or is too large.") from exc
-
-
-class PlainText(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.words=[]
-
-    def handle_data(self,data):
-        self.words.append(data)
-
-
-def text(value,n=130):
-    parser=PlainText()
-    parser.feed(str(value or "")[:2048])
-    parser.close()
-    return " ".join(" ".join(parser.words).split())[:n]
-
-
-def commons(query,page):
-    params=dict(action="query",format="json",formatversion=2,generator="search",gsrnamespace=6,
-                gsrsearch=query+" filetype:bitmap",gsrlimit=PAGE_SIZE,gsroffset=(page-1)*PAGE_SIZE,
-                prop="imageinfo",iiprop="url|size|mime|extmetadata",iiurlwidth=500,
-                iiextmetadatafilter="Artist|LicenseShortName",iiextmetadatalanguage="en")
-    data=json.loads(fetch(COMMONS+"?"+urlencode(params),3*MB))
-    pages=data["query"]["pages"]
-    result=[]
-    for row in sorted(pages,key=lambda x:x.get("index",0))[:PAGE_SIZE]:
-        try:
-            info=row["imageinfo"][0]
-            width,height,size=(int(info[key]) for key in ("width","height","size"))
-            if not (12000>=width>=max(height,1000) and height>=600 and width*height<=32000000 and 0<size<=24*MB):
-                continue
-            if not asset(info["url"]) or not asset(info["thumburl"]): continue
-            if not info["url"].startswith(UPLOAD) or not info["thumburl"].startswith(UPLOAD): continue
-            title=row["title"]
-            if not title.startswith("File:"): continue
-            meta=info.get("extmetadata",{})
-            credit=" · ".join(filter(None,[text(meta.get(field,{}).get("value"),95)
-                                         for field in ("Artist","LicenseShortName")]))
-            result.append(dict(title=text(title[5:].rsplit(".",1)[0]),thumb=info["thumburl"],
-                url=info["url"],credit=credit or "Wikimedia Commons",
-                source="https://commons.wikimedia.org/wiki/"+quote(title.replace(" ","_"),safe=":")))
-        except (ValueError,TypeError,KeyError,AttributeError,IndexError):
-            continue
-    return result,"continue" in data
-
-
-def github(query,page):
-    # The fallback searches public image filenames locally. Search text
-    # never becomes a path on GitHub. Use the blob ID to invalidate previews.
-    target=CACHE/"index.json"
-    old=None
-    if target.is_file() and not target.is_symlink() and target.stat().st_size<=6*MB:
-        try: old=json.loads(target.read_bytes())
-        except (OSError,ValueError,RecursionError): pass
-    if not old or time.time()-target.stat().st_mtime>86400:
-        try:
-            raw=fetch(TREE,6*MB)
-            tree=json.loads(raw)
-            if not isinstance(tree.get("tree"),list): raise ValueError
-            publish(target,raw)
-        except (Problem,OSError,ValueError,AttributeError):
-            if not old: raise
-            tree=old
-    else:
-        tree=old
-    sha=tree["sha"]
-    if not re.fullmatch("[a-f0-9]{40}",sha): raise ValueError
-    aliases={"کوه":"mountain","طبیعت":"nature","دریا":"ocean","شب":"night","جنگل":"forest",
-             "فضا":"space","شهر":"city","دارک":"dark","آرچ":"arch","گل":"flower",
-             "mountains":"mountain","landscape":"nature","آسمان":"sky","انتزاعی":"abstract",
-             "تاریک":"dark","اقیانوس":"ocean","کهکشان":"galaxy","غروب":"sunset","باران":"rain",
-             "بنفش":"purple","آبی":"blue","زمستان":"winter","برف":"snow","لینوکس":"linux"}
-    words=[aliases.get(word,word) for word in query.casefold().split() if word not in ("wallpapers","wallpaper")]
-    matches=[]
-    for row in tree["tree"]:
-        path=row.get("path","")
-        if (row.get("type")!="blob" or row.get("mode") not in ("100644","100755")
-                or not path.lower().endswith(FORMATS) or not 0<row.get("size",0)<=4*MB
-                or path.startswith((".","docs/","animated/"))): continue
-        if not all(word in path.casefold() for word in words): continue
-        link="main/"+quote(path)
-        if not asset(RAW+link): continue
-        tokens=re.split("[^a-z0-9]+",path.casefold())
-        rank=sum(word not in tokens for word in words)
-        matches.append((rank,row["size"],link,path,row.get("sha","")))
-    # Each page ends at the earlier of the byte budget or the item limit.
-    # Carry every remaining image into the next page without skipping any.
-    result=[]
-    current,used,count=1,0,0
-    for _,size,link,path,revision in sorted(matches):
-        if count==PAGE_SIZE or used+size>10*MB:
-            current,used,count=current+1,0,0
-        if current>page: return result,True
-        count+=1
-        used+=size
-        if current<page: continue
-        title=text(Path(path).stem.replace("_"," ").replace("-"," "))
-        result.append(dict(title=title,thumb=RAW+link,url=RAW+link,source=GITHUB+link,limit=size,revision=revision,
-                           credit="dharmx / walls · "+text(Path(path).parent.name,45)))
-    return result,False
-
-
-def preview(item):
-    item=item.copy()
-    revision=item.pop("revision","")
-    limit=item.pop("limit",MB)
-    key=hashlib.sha256((item["thumb"]+revision).encode()).hexdigest()
-    path=CACHE/(key+".jpg")
-    try:
-        if path.is_symlink() or not path.is_file() or not 0<path.stat().st_size<MB:
-            raw=fetch(item["thumb"],limit,6)
-            publish(path,picture(raw,True,item["thumb"]==item["url"]))
-        else:
-            path.touch()
-        return dict(item,thumb=path.as_uri())
-    except (Problem,OSError):
-        return None
+def cached(path, limit):
+    return not path.is_symlink() and path.is_file() and 0 < path.stat().st_size <= limit
 
 
 def trim():
+    # Only trim this helper's own media. Canceling a request may leave a staging file.
     try:
-        entries=sorted((f.stat().st_mtime,f) for f in CACHE.glob("*.jpg")
-                       if re.fullmatch(r"[a-f0-9]{64}\.jpg",f.name) and not f.is_symlink())
-        for _,path in entries[:-(30*PAGE_SIZE)]: path.unlink(missing_ok=True)
-    except OSError:
-        pass
-
-
-def search(query,page):
-    folder(CACHE)
-    empty=False
-    for provider in (commons,github):
-        try:
-            rows,more=provider(query,page)
-            if not rows:
-                empty=True
+        entries = []
+        for path in CACHE.iterdir():
+            if path.is_symlink() or not path.is_file():
                 continue
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                results=[item for item in pool.map(preview,rows[:PAGE_SIZE]) if item]
-            if results:
-                trim()
-                label="Wikimedia Commons" if provider==commons else "GitHub · dharmx/walls"
-                return dict(items=results,more=more,message=label)
-        except (Problem,OSError,ValueError,KeyError,TypeError,AttributeError,IndexError,RecursionError):
+            if path.name.startswith(".luma-") and time.time()-path.stat().st_mtime > 600:
+                path.unlink(missing_ok=True)
+            if re.fullmatch(r"[0-9a-f]{64}\.(jpg|mp4|webm|pkg|html)", path.name):
+                entries.append((path.stat().st_mtime_ns, path))
+        total = 0
+        for _, path in sorted(entries, reverse=True):
+            total += path.stat().st_size
+            if total > CACHE_LIMIT:
+                path.unlink(missing_ok=True)
+    except OSError:
+        pass  # Another window may have removed a cache entry.
+
+
+def parse(raw):
+    try:
+        payload = json.loads(raw)
+    except (ValueError, RecursionError):
+        return []
+    rows = payload.get("wallpapers") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return []
+    results, seen = [], set()
+    for row in rows:
+        if not isinstance(row, dict):
             continue
-    if empty: return dict(items=[],more=False,message="No landscape images found. Try another search.")
-    raise Problem("Cannot load online wallpapers. Check your connection and try again.")
+        slug, name = row.get("slug"), row.get("title")
+        if not isinstance(slug, str) or len(slug) > 128 or not SLUG.fullmatch(slug) or slug in seen:
+            continue
+        if not isinstance(name, str) or not name.strip():
+            continue
+        # The site uses its public JSON catalogue for search. Pin artwork to the
+        # same slug and origin and build the public detail link ourselves.
+        cover = CDN + "images/wallpapers/library/" + slug + "-640.webp"
+        base = CDN + "wallpapers/" + slug + "/"
+        if (row.get("cover_url") != cover or row.get("preview_url") != base+"preview.mp4"
+                or row.get("download_url") != base+"download.mp4"):
+            continue
+        seen.add(slug)
+        duration = row.get("duration", 0)
+        results.append(dict(name=" ".join(name.split())[:140], url=DETAIL+slug+"/", thumb=cover,
+                            resolution=str(row.get("resolution", ""))[:16], size=str(row.get("size", ""))[:20],
+                            duration=duration if isinstance(duration, (int, float)) and 0 < duration <= 3600 else 0,
+                            search=(name+" "+str(row.get("search", ""))[:2048]).replace("-", " ").casefold()))
+    return results
+
+
+def catalog():
+    path = CACHE/"lively-cards.json"
+    previous = []
+    if cached(path, CATALOG_LIMIT):
+        previous = parse(path.read_bytes())
+        if previous and time.time()-path.stat().st_mtime < 3600:
+            return previous, ""
+    try:
+        data = read_url(CATALOG, CATALOG_LIMIT)
+        rows = parse(data)
+        if not rows:
+            raise Problem("Lively's catalogue format is unavailable. Try again later.")
+        write(path, data)
+        return rows, ""
+    except Problem:
+        if previous:
+            return previous, "Showing the last available Lively catalogue."
+        raise
+
+
+def thumbnail(item):
+    from PIL import Image
+    url = item["thumb"]
+    path = CACHE/(hashlib.sha256(url.encode()).hexdigest()+".jpg")
+    try:
+        if not cached(path, MB):
+            with Image.open(io.BytesIO(read_url(url, 2*MB)), formats=["WEBP", "JPEG", "PNG"]) as source:
+                if source.width > 2048 or source.height > 2048:
+                    return None
+                source.thumbnail((640, 640))
+                data = io.BytesIO()
+                source.convert("RGB").save(data, "JPEG", quality=86)
+                write(path, data.getvalue())
+        else:
+            path.touch()
+        result = dict(item, thumb=path.as_uri())
+        del result["search"]
+        return result
+    except (OSError, Problem, ValueError, Image.DecompressionBombError):
+        return None
+
+
+def live(query, page):
+    cards, message = catalog()
+    words = query.replace("-", " ").casefold().split()
+    matches = [card for card in cards if all(word in card["search"] for word in words)]
+    rows = matches[(page-1)*PAGE_SIZE:page*PAGE_SIZE]
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        items = [item for item in workers.map(thumbnail, rows) if item]
+    if rows and not items:
+        raise Problem("Could not load Lively previews. Check your connection and retry.")
+    if not rows:
+        message = "No live wallpapers found. Try a different search."
+    elif len(items) < len(rows):
+        message = "Some Lively covers could not be loaded."
+    return dict(items=items, more=len(matches) > page*PAGE_SIZE, message=message)
+
+
+def verify(path, suffix):
+    # Explicitly constrain FFmpeg to a local movie, excluding playlists,
+    # network protocols, audio-only streams and attached cover art.
+    with path.open("rb") as movie:
+        header = movie.read(256)
+    if suffix == ".pkg":
+        # The native reader validates the full index and scene before rendering.
+        return bool(re.match(rb"^\x08\x00\x00\x00PKGV[0-9]{4}", header))
+    if suffix == ".html":
+        # Only explicit .html entries are accepted, never an unexpected error page.
+        return bool(re.match(rb"(?i)^\s*(?:<!doctype\s+html\b|<html\b)", header.removeprefix(b"\xef\xbb\xbf")))
+    if suffix == ".webm":
+        if not header.startswith(b"\x1a\x45\xdf\xa3") or b"\x42\x82\x84webm" not in header:
+            return False
+        formats = "matroska,webm"
+    elif suffix == ".mp4" and header[4:8] == b"ftyp":
+        formats = "mov,mp4,m4a,3gp,3g2,mj2"
+    else:
+        return False
+    try:
+        proc = subprocess.run(["/usr/bin/ffprobe", "-v", "error", "-protocol_whitelist", "file",
+                               "-format_whitelist", formats, "-select_streams", "V:0",
+                               "-show_entries", "stream=width,height:format=duration", "-of", "json", str(path)],
+                              capture_output=True, stdin=subprocess.DEVNULL, timeout=8, check=True)
+        data = json.loads(proc.stdout)
+        stream = data["streams"][0]
+        return (0 < stream["width"] <= 7680 and 0 < stream["height"] <= 4320
+                and 0 < float(data["format"]["duration"]) <= 3600)
+    except FileNotFoundError as exc:
+        raise Problem("Install ffmpeg to preview live wallpapers.") from exc
+    except (subprocess.SubprocessError, ValueError, IndexError, KeyError, TypeError):
+        return False
+
+
+def cached_media(url, limit, extensions=(".mp4",), expected_size=None):
+    key = hashlib.sha256(url.encode()).hexdigest()
+    for suffix in extensions:
+        path = CACHE/(key + suffix)
+        if cached(path, limit) and (not expected_size or path.stat().st_size == expected_size) and verify(path, suffix):
+            path.touch()
+            return str(path)
+    with tempfile.NamedTemporaryFile(dir=CACHE, prefix=".luma-", delete=False) as tmp:
+        stage = Path(tmp.name)
+        try:
+            fetch(url, limit, tmp, timeout=20)
+            tmp.flush()
+            if expected_size and tmp.tell() != expected_size:
+                raise Problem("Incomplete wallpaper download. Try again.")
+            suffix = next((ext for ext in extensions if verify(stage, ext)), None)
+            if not suffix:
+                raise Problem("The wallpaper source did not provide a supported file.")
+            path = CACHE/(key + suffix)
+            os.replace(stage, path)
+        finally:
+            stage.unlink(missing_ok=True)
+    return str(path)
+
+
+def workshop(item_id):
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", item_id) or int(item_id) >= 2**64:
+        raise Problem("Choose a valid Workshop item.")
+    form = urllib.parse.urlencode({"itemcount": 1, "publishedfileids[0]": item_id}).encode("ascii")
+    out = io.BytesIO()
+    fetch(STEAM_DETAILS, MB, out, data=form)
+    try:
+        reply = json.loads(out.getvalue())["response"]
+        rows = reply["publishedfiledetails"]
+        if reply["result"] != 1 or not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            raise ValueError
+        item = rows[0]
+    except (ValueError, TypeError, KeyError, RecursionError) as exc:
+        raise Problem("Steam did not return public Workshop item details.") from exc
+    if (item.get("result") != 1 or str(item.get("publishedfileid")) != item_id
+            or str(item.get("consumer_app_id")) != "431960" or item.get("visibility") != 0
+            or item.get("banned") or item.get("file_type", 0) != 0):
+        raise Problem("This item is not a public Wallpaper Engine wallpaper.")
+
+    # Most Workshop items are Steam-managed projects. Only use an original
+    # direct URL from Valve, never a preview, an external link or a manifest.
+    url = item.get("file_url")
+    preview = str(item.get("preview_url", "")).split("?", 1)[0].rstrip("/")
+    if (not isinstance(url, str) or not STEAM_MEDIA.fullmatch(url)
+            or preview.endswith(url.split("/ugc/")[1].rstrip("/"))):
+        raise Problem("Steam does not offer a public original file for this item. Use Steam to install it.")
+    name = str(item.get("filename", "")).replace("\\", "/")
+    suffix = Path(name).suffix.lower()
+    if suffix == ".htm":
+        suffix = ".html"
+    if suffix and suffix not in (".mp4", ".webm", ".pkg", ".html"):
+        raise Problem("This Workshop file is not a standalone video, PKG or HTML file.")
+    size = str(item.get("file_size", ""))
+    limit = 16*MB if suffix == ".html" else VIDEO_LIMIT
+    if size and (not re.fullmatch(r"[1-9][0-9]{0,19}", size) or int(size) > limit):
+        raise Problem("Invalid or oversized Workshop file.")
+    path = cached_media(url, limit, (suffix,) if suffix else (".mp4", ".webm", ".pkg"), int(size) if size else None)
+    title = item.get("title")
+    title = " ".join("".join(c for c in title if c.isprintable() or c.isspace()).split()) if isinstance(title, str) else ""
+    return dict(path=path, name=title[:140] or "Workshop " + item_id, id=item_id)
 
 
 def run(args):
-    if len(args)==3 and args[0]=="search" and args[2].isdecimal():
-        query=" ".join(args[1].split()) or "nature"
-        if len(query)>120 or not 1<=int(args[2])<=100:
-            raise Problem("Choose a shorter search or restart from page 1.")
-        return search(query,int(args[2]))
-    if len(args)==2 and args[0]=="download" and asset(args[1]):
-        url=args[1]
-        data=picture(fetch(url,24*MB,18),False)
-        name="Luma-"+hashlib.sha256(data).hexdigest()[:16]+".jpg"
-        path=publish(DATA/name,data,True)
-        return dict(path=str(path),message="Wallpaper downloaded.")
-    raise Problem("Invalid wallpaper request.")
+    if not CACHE.is_absolute() or CACHE.is_symlink() or CACHE.parent.is_symlink():
+        raise Problem("Choose a local cache directory for wallpapers.")
+    CACHE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if len(args) == 3 and args[0] == "live" and re.fullmatch("[1-9][0-9]{0,2}", args[2]):
+        if len(args[1]) > 120:
+            raise Problem("Choose a shorter search.")
+        result = live(args[1], int(args[2]))
+    elif len(args) == 2 and args[0] == "workshop":
+        result = workshop(args[1])
+    elif len(args) == 2 and args[0] in ("preview", "download"):
+        detail = CARD.fullmatch(args[1])
+        if not detail or not SLUG.fullmatch(detail[1]):
+            raise Problem("Choose a wallpaper from the Lively gallery.")
+        base = CDN+"wallpapers/"+detail[1]+"/"
+        if args[0] == "preview":
+            result = dict(path=cached_media(base+"preview.mp4", 32*MB))
+        else:
+            try:
+                result = dict(path=cached_media(base+"download.mp4", VIDEO_LIMIT))
+            except Problem:
+                result = dict(path=cached_media(base+"hd.mp4", VIDEO_LIMIT),
+                              message="The original was unavailable. Using the HD version.")
+    else:
+        raise Problem("Invalid wallpaper request.")
+    trim()
+    return result
 
 
-if __name__=="__main__":
+if __name__ == "__main__":
     os.umask(0o077)
     try:
-        print(json.dumps(run(sys.argv[1:]),ensure_ascii=False))
-    except (Problem,OSError,ValueError,ImportError) as error:
-        message=str(error) if isinstance(error,Problem) else ("Install python-pillow to use online wallpapers."
-            if isinstance(error,ImportError) else "Cannot store the image. Check your folders and disk space.")
-        print(json.dumps(dict(items=[],more=False,message=message)))
+        print(json.dumps(run(sys.argv[1:]), ensure_ascii=False))
+    except (Problem, OSError, ValueError, ImportError) as error:
+        message = str(error) if isinstance(error, Problem) else (
+            "Install python-pillow to load thumbnails." if isinstance(error, ImportError)
+            else "Cannot store the wallpaper. Check your folders and disk space.")
+        print(json.dumps(dict(items=[], more=False, message=message)))
         sys.exit(1)

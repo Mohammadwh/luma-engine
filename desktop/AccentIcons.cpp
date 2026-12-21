@@ -1,4 +1,9 @@
 #include "AccentIcons.h"
+#include "CustomIconPack.h"
+
+#include <QImageReader>
+#include <QQmlContext>
+#include <QQmlEngine>
 
 #include <QFile>
 #include <QPainter>
@@ -48,13 +53,18 @@ QByteArray themed(const QByteArray &svg, const QColor &accent) {
 } // namespace
 
 AccentIcons::AccentIcons(const QDir &icons) : QQuickImageProvider(Image) {
-    // Only these bundled assets may be themed. In particular an app's own
-    // folder.svg elsewhere is not a match and never enters the renderer.
-    for (const QString &name : {QStringLiteral("folder"), QStringLiteral("planet")}) {
+    // Resolve only Luma's own app URLs. Never match a third-party icon by basename.
+    const QDir bundled(icons.filePath("fluent"));
+    for (const auto &name : lumaIconNames()) {
+        for (const auto &key : {"line-" + name, "app-" + name}) {
+            QFile source(bundled.filePath(key + ".svg"));
+            if (!source.open(QFile::ReadOnly)) continue;
+            fluent.insert(key, source.readAll());
+            if (key.startsWith("line-")) lineKeys.insert(name, true);
+        }
         const auto file = name + ".svg";
         QFile source(icons.filePath(file));
-        if (!source.open(QFile::ReadOnly))
-            continue;
+        if (!source.open(QFile::ReadOnly)) continue;
         originals.insert(name, source.readAll());
         aliases.insert("icons/" + file, name);
         for (const auto &path : {source.fileName(), QDir::cleanPath(source.fileName())}) {
@@ -64,48 +74,83 @@ AccentIcons::AccentIcons(const QDir &icons) : QQuickImageProvider(Image) {
     }
 }
 
-QImage AccentIcons::requestImage(const QString &id, QSize *size, const QSize &requestedSize) {
-    if (size)
-        *size = {};
-    const auto slash = id.indexOf('/');
-    if (slash <= 0 || id.size() != slash + 7)
-        return {};
-    const auto svg = originals.value(id.left(slash));
-    const QColor accent("#" + id.mid(slash + 1));
-    if (svg.isEmpty() || !accent.isValid())
-        return {};
+AccentIcons *AccentIcons::install(QQmlEngine *engine, const QDir &icons) {
+    auto *provider = new AccentIcons(icons);
+    engine->addImageProvider("lumaaccent", provider);
+    engine->rootContext()->setContextProperty("lumaIconSources", provider->sources());
+    engine->rootContext()->setContextProperty("lumaIconKeys", provider->lineKeys);
+    return provider;
+}
 
-    // Qt Quick can deliver asynchronous requests on different threads.
+QImage AccentIcons::requestImage(const QString &id, QSize *size, const QSize &requestedSize) {
+    if (size) *size = {};
+    if (id.size() > 120) return {};
+    const auto parts = id.split('/');
+    const bool line = parts.size() == 4 && parts[0] == "line";
+    const bool app = parts.size() == 3 && parts[0] == "app";
+    const bool original = parts.size() == 2 && (parts[0] == "folder" || parts[0] == "planet");
+    if (!line && !app && !original) return {};
+    const auto name = original ? parts[0] : parts[2];
+    const QString token = original ? QString() : parts[1];
+    const bool custom = !original && token != "fluent";
+    if (custom && !CustomIconPack::validId(token)) return {};
+    const auto svg = original ? originals.value(name) : fluent.value((line ? "line-" : "app-") + name);
+    if (svg.isEmpty()) return {};
+    QColor color;
+    if (!app) {
+        const auto hex = parts.last();
+        if (hex.size() != 6 && !(line && hex.size() == 8)) return {};
+        color = QColor("#" + hex);
+        if (!color.isValid()) return {};
+    }
+
+    // An immutable pack ID is part of both the QML and native cache keys.
     QMutexLocker lock(&mutex);
     const auto key = id + '/' + QString::number(requestedSize.width()) + 'x' +
                      QString::number(requestedSize.height());
     if (const auto *cached = cache.object(key)) {
-        if (size)
-            *size = cached->size();
+        if (size) *size = cached->size();
         return *cached;
     }
-    QSvgRenderer renderer(themed(svg, accent));
-    if (!renderer.isValid())
-        return {};
-    const auto natural = renderer.defaultSize();
-    auto target = natural;
-    if (requestedSize.width() > 0 || requestedSize.height() > 0) {
-        const auto bound = [](int n) { return n <= 0 ? 512 : std::min(n, 512); };
-        target.scale(bound(requestedSize.width()), bound(requestedSize.height()), Qt::KeepAspectRatio);
-        target = target.expandedTo(QSize(1, 1));
+    const auto bound = [](int n) { return n <= 0 ? 512 : std::min(n, 512); };
+    const QSize bounds = requestedSize.width() > 0 || requestedSize.height() > 0
+        ? QSize(bound(requestedSize.width()), bound(requestedSize.height()))
+        : app ? QSize(128, 128) : QSize();
+    QImage image;
+    if (custom) {
+        const auto path = CustomIconPack::iconPath(token, name);
+        if (!path.isEmpty()) {
+            QImageReader reader(path, "png");
+            reader.setAutoDetectImageFormat(false);
+            const auto dims = reader.size();
+            if (!dims.isEmpty() && dims.width() <= 256 && dims.height() <= 256)
+                image = reader.read();
+            if (!image.isNull() && bounds.isValid())
+                image = image.scaled(bounds, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
     }
-    QImage image(target, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    QPainter painter(&image);
-    renderer.render(&painter);
-    painter.end();
+    if (image.isNull()) {
+        QSvgRenderer renderer(original ? themed(svg, color) : svg);
+        if (!renderer.isValid()) return {};
+        auto target = renderer.defaultSize();
+        if (bounds.isValid()) target.scale(bounds, Qt::KeepAspectRatio);
+        image = QImage(target.expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        renderer.render(&painter);
+        if (line) {
+            painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            painter.fillRect(image.rect(), color);
+        }
+    }
     cache.insert(key, new QImage(image), image.sizeInBytes());
-    if (size)
-        *size = target;
+    if (size) *size = image.size();
     return image;
 }
 
-QIcon AccentIcons::windowIcon(const QString &name, const QString &accent) {
-    const auto image = requestImage(name + '/' + accent.right(6), nullptr, QSize(256, 256));
+QIcon AccentIcons::windowIcon(const QString &name, const QString &accent, int pack, const QString &custom) {
+    const auto token = pack == 2 && CustomIconPack::validId(custom) ? custom : QStringLiteral("fluent");
+    const auto id = pack == 1 ? name + '/' + accent.right(6) : "app/" + token + '/' + name;
+    const auto image = requestImage(id, nullptr, QSize(256, 256));
     return image.isNull() ? QIcon() : QIcon(QPixmap::fromImage(image));
 }

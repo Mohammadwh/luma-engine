@@ -30,7 +30,9 @@ Column {
     readonly property var results: {
         const term = search.text.trim().toLowerCase();
         if (!term) return groups;
-        return groups.filter(g => [g.label, g.description].concat(g.rows.map(r => r.label)).join(" ").toLowerCase().includes(term));
+        return groups.filter(g => [g.label, g.description,
+            g.key === "icons" ? "Custom Icon Pack SVG PNG آیکون ایکون آیکن بسته آیکون" : ""
+        ].concat(g.rows.map(r => r.label)).join(" ").toLowerCase().includes(term));
     }
     readonly property var notes: ({
         "color": "Glass refracts visible windows underneath. Adjust the blur with Frost. Turn it off for color-sensitive work.",
@@ -108,7 +110,7 @@ Column {
     }
     Timer { id: confirmTimer; interval: 4200; onTriggered: page.confirmReset = "" }
     Shortcut { sequence: "Alt+Left"; enabled: !page.overview; onActivated: page.back() }
-    Shortcut { sequence: "Ctrl+F"; onActivated: { if (storeLoader.item) storeLoader.item.find(); else if (page.active === "widgets") widgets.find(); else if (backgrounds.item) backgrounds.item.find(); else { page.home(); search.forceActiveFocus(); } } }
+    Shortcut { sequence: "Ctrl+F"; onActivated: { if (storeLoader.item) storeLoader.item.find(); else if (page.active === "widgets") widgets.find(); else { page.home(); search.forceActiveFocus(); } } }
     Shortcut { sequence: "Ctrl+Z"; enabled: Theme.store && Theme.store.canUndo && !search.activeFocus && page.active !== "profiles" && !picker.opened; onActivated: Theme.store.undo() }
     readonly property var colors: [["Iris", "#733ed0"], ["Indigo", "#5149cc"], ["Ocean", "#226ccc"], ["Lagoon", "#037a98"], ["Jade", "#087860"], ["Fern", "#49772f"], ["Amber", "#b15819"], ["Coral", "#c63f50"], ["Peony", "#bc3579"], ["Slate", "#637388"]]
 
@@ -540,6 +542,12 @@ Column {
     }
     Loader {
         width: page.width
+        active: page.active === "icons"
+        visible: active
+        sourceComponent: IconPackPanel {}
+    }
+    Loader {
+        width: page.width
         active: page.active === "effects"
         visible: active
         sourceComponent: CursorPicker {}
@@ -560,7 +568,6 @@ Column {
         }
     }
     Loader {
-        id: backgrounds
         width: page.width
         active: page.active === "background"
         visible: active
@@ -644,7 +651,7 @@ Column {
         width: parent.width
         spacing: 4
         Repeater {
-            model: page.current ? page.current.rows.filter(r => !r.key.startsWith("barStart") && !["barHeight","barFinish"].includes(r.key) && ["color","choice","toggle","slider","font"].includes(r.kind)) : []
+            model: page.current ? page.current.rows.filter(r => !r.key.startsWith("barStart") && !["barHeight","barFinish","iconPack"].includes(r.key) && ["color","choice","toggle","slider","font"].includes(r.kind)) : []
             PreferenceRow {
                 required property var modelData
                 field: modelData

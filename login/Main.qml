@@ -153,7 +153,7 @@ LoginFace {
         anchors.fill: parent
         z: 100
         active: screen.validOwner && screen.prefs.Enfield === true
-        source: "file:///usr/local/lib/luma-0.12.0/share/luma/desktop/Enfield.qml"
+        source: "file:///usr/local/lib/luma-0.13.0/share/luma/desktop/Enfield.qml"
         focus: status === Loader.Ready
         onLoaded: { item.poster = screen.wallpaper; item.focusField() }
     }

@@ -65,13 +65,11 @@ class AppActions final : public QObject {
         const QFileInfo info(url.toLocalFile());
         if (!local(url) || !info.exists())
             return false;
-        QProcess files;
-        auto env = QProcessEnvironment::systemEnvironment();
-        env.remove("QT_WAYLAND_SHELL_INTEGRATION");
-        files.setProcessEnvironment(env);
-        files.setProgram(QCoreApplication::applicationDirPath() + "/luma-desktop");
-        files.setArguments({info.isDir() ? "--files" : "--show-items", info.absoluteFilePath()});
-        return files.startDetached();
+        return launchDesktop({info.isDir() ? "--files" : "--show-items", info.absoluteFilePath()});
+    }
+
+    Q_INVOKABLE bool openWallpapers() {
+        return launchDesktop({"--wallpaper"});
     }
 
     Q_INVOKABLE void copyImage(const QUrl &url) {
@@ -110,6 +108,16 @@ class AppActions final : public QObject {
     void imageCopied(bool success);
 
   private:
+    static bool launchDesktop(const QStringList &args) {
+        QProcess app;
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.remove("QT_WAYLAND_SHELL_INTEGRATION");
+        app.setProcessEnvironment(env);
+        app.setProgram(QCoreApplication::applicationDirPath() + "/luma-desktop");
+        app.setArguments(args);
+        return app.startDetached();
+    }
+
     static bool local(const QUrl &url) {
         return url.isLocalFile() && url.host().isEmpty() && QFileInfo(url.toLocalFile()).isAbsolute();
     }

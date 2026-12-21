@@ -2,6 +2,7 @@
 // normal profile edits. This private backup format never unpacks paths from
 // the archive, runs scripts or imports online permissions and account files.
 #include "FetchArt.h"
+#include "SteamProject.h"
 #include <QCryptographicHash>
 #include <QFutureWatcher>
 #include <QPromise>
@@ -34,6 +35,11 @@ bool validMedia(const QString &path, bool video) {
         return false;
     const auto dims = reader.size();
     return dims.width() > 0 && dims.height() > 0 && qint64(dims.width()) * dims.height() <= 64000000;
+}
+
+// An archive must never activate executable web content on another device.
+bool externalWallpaper(const QString &path) {
+    return SceneProject::supported(path) || WebProject::isHtml(path) || SteamProject::linkedVideo(path);
 }
 
 struct Media {
@@ -72,7 +78,14 @@ struct Media {
     }
 
     bool visit(QVariantMap &opts) {
+        // Custom icons live in the local data directory. Neither send a
+        // reference to that directory nor activate a local ID from a backup.
+        opts.remove("customIconPack");
+        opts.remove("wallpaperAudio");
+        if (opts.value("iconPack").toInt() == 2) opts["iconPack"] = 0;
         QString background = opts.value("wallpaper").toString();
+        // Workshop subscriptions stay on the machine that owns them.
+        if (!restoring && externalWallpaper(background)) background.clear();
         if (!map(background, true))
             return false;
         opts["wallpaper"] = background;
@@ -96,6 +109,8 @@ struct Media {
             opts[name] = value;
         }
         auto screens = opts.value("outputWallpapers").toMap();
+        if (!restoring)
+            screens.removeIf([](auto it) { return externalWallpaper(it.value().toString()); });
         for (auto it = screens.begin(); it != screens.end(); ++it) {
             QString value = it.value().toString();
             if (!map(value, true))
@@ -141,13 +156,14 @@ struct Media {
         static const QRegularExpression builtin("^builtin/[0-4]$");
         for (auto it = groups.begin(); it != groups.end(); ++it) {
             auto group = it.value().toStringList();
+            if (!restoring) group.removeIf(externalWallpaper);
             if (it.key().isEmpty() || it.key().size() > 56 || group.size() > 256)
                 return false;
             for (QString &entry : group)
                 if (!builtin.match(entry).hasMatch()) {
                     if (!restoring)
                         entry = Appearance::installedMedia(entry);
-                    if (!map(entry))
+                    if (!map(entry, true))
                         return false;
                 }
             it.value() = group;

@@ -110,7 +110,7 @@ def download(url,limit,expected=None):
             (url.startswith(OM_PREVIEWS) and IMAGE.fullmatch(url[len(OM_PREVIEWS):]))):
         raise Problem("Unknown catalog host.")
     client=urllib.request.build_opener(FixedOrigin)
-    request=urllib.request.Request(url,headers={"User-Agent":"Luma-Eclipse/0.12"})
+    request=urllib.request.Request(url,headers={"User-Agent":"Luma-Eclipse/0.13"})
     try:
         with client.open(request,timeout=18) as reply:
             if int(reply.headers.get("Content-Length","0"))>limit:
@@ -779,7 +779,7 @@ if __name__=="__main__":
                 print("Cannot load Enfield media:",exc,file=sys.stderr)
                 sys.exit(1)
             sys.exit(subprocess.run(["/usr/bin/pkexec","--disable-internal-agent",
-                "/usr/local/lib/luma-0.12.0/bin/luma-login-theme","activate-enfield"],
+                "/usr/local/lib/luma-0.13.0/bin/luma-login-theme","activate-enfield"],
                 input=payload).returncode)
         print(json.dumps(run(sys.argv[1:]),ensure_ascii=False))
     except Problem as e:

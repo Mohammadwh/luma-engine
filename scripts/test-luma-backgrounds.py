@@ -1,150 +1,269 @@
 #!/usr/bin/python3 -I
-"""Exercise the wallpaper browser with in-memory responses and a private home."""
+"""Offline tests for Luma Wallpaper's Lively catalogue and local media helper."""
 import io
 import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
-from urllib.parse import urlsplit,unquote,parse_qs
+from urllib.parse import parse_qs, unquote, urlsplit
 
 try:
     from PIL import Image
 except ImportError:
-    Image=None
+    Image = None
 
 
-@unittest.skipIf(not Image,"Install Pillow to test wallpaper decoding")
+@unittest.skipIf(not Image, "Install Pillow to test wallpaper decoding")
 class Backgrounds(unittest.TestCase):
     def setUp(self):
-        tmp=self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, HOME=tmp,XDG_CACHE_HOME=tmp+"/cache",XDG_DATA_HOME=tmp+"/data"))
-        s=runpy.run_path(str(Path(__file__).with_name("luma-backgrounds")))
-        self.s=s
-        self.run_helper=s["run"]
-        self.problem=s["Problem"]
-        self.urls=[]
-        self.pages={}
-        self.assets={}
-        self.url=s["UPLOAD"]+"b/b7/Forest.jpg"
-        self.small=s["UPLOAD"]+"thumb/b/b7/Forest.jpg/500px-Forest.jpg"
-        self.enterContext(patch.object(s["urllib"].request,"build_opener")).return_value.open.side_effect=self.reply
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, HOME=tmp, XDG_CACHE_HOME=tmp+"/cache"))
+        s = runpy.run_path(str(Path(__file__).with_name("luma-backgrounds")))
+        self.run_helper = s["run"]
+        self.s = self.run_helper.__globals__
+        self.problem = s["Problem"]
+        self.cache = s["CACHE"]
+        self.urls = []
+        self.requests = []
+        self.assets = {}
+        self.enterContext(patch.object(s["urllib"].request, "build_opener")).return_value.open.side_effect = self.reply
+        photo = io.BytesIO()
+        Image.new("RGB", (640, 360), "#2467dd").save(photo, "WEBP")
+        self.photo = photo.getvalue()
+        self.card = self.make_card("northern-sky")
+        self.detail = s["DETAIL"]+"northern-sky/"
 
-    def reply(self,request,timeout):
-        url=request.full_url
+    def make_card(self, slug):
+        base = self.s["CDN"]+"wallpapers/"+slug+"/"
+        cover = self.s["CDN"]+"images/wallpapers/library/"+slug+"-640.webp"
+        self.assets[cover] = self.photo
+        return dict(slug=slug, title=slug.replace("-", " ").title(), resolution="4K", duration=12.5,
+                    search="Nature calm night", cover_url=cover, preview_url=base+"preview.mp4",
+                    download_url=base+"download.mp4", size="7 MB")
+
+    def reply(self, request, timeout):
+        url = request.full_url
+        self.requests.append(request)
         self.urls.append(url)
-        if url.startswith(self.s["COMMONS"]+"?"):
-            data=json.dumps(self.pages).encode()
-        elif url in self.assets:
-            data=self.assets[url]
-        else:
+        if url not in self.assets:
             raise OSError("offline")
-        out=io.BytesIO(data)
-        out.headers={"Content-Length":str(len(data))}
+        body = self.assets[url]
+        out = io.BytesIO(body)
+        out.headers = {"Content-Length": str(len(body))}
         return out
 
-    def jpg(self,size=(1200,700)):
-        buf=io.BytesIO()
-        Image.new("RGB",size,"#554080").save(buf,"JPEG",comment=b"private metadata")
-        return buf.getvalue()
+    def catalog(self, rows):
+        self.assets[self.s["CATALOG"]] = json.dumps({"wallpapers": rows}).encode()
 
-    def commons(self):
-        info=dict(url=self.url,thumburl=self.small,width=1200,height=700,size=100000,
-                  extmetadata={"Artist":{"value":"<b>Alice &amp; Bob</b>"},"LicenseShortName":{"value":"CC BY"}})
-        self.pages={"query":{"pages":[dict(index=1,title="File:Forest.jpg",imageinfo=[info])]},"continue":{}}
-        self.assets[self.small]=self.jpg((500,300))
+    def workshop(self, **changes):
+        item = dict(result=1, publishedfileid="1234", consumer_app_id=431960, visibility=0, banned=0,
+                    title="  Stars\nat  Night\x00", file_url="https://cdn.steamusercontent.com/ugc/122/ABCD/",
+                    preview_url="https://images.steamusercontent.com/ugc/122/EF12/")
+        item.update(changes)
+        self.assets[self.s["STEAM_DETAILS"]] = json.dumps(
+            dict(response=dict(result=1, publishedfiledetails=[item]))).encode()
+        return item["file_url"]
 
-    def test_commons_thumbnail(self):
-        self.commons()
-        result=self.run_helper(["search","جنگل", "2"])
-        self.assertTrue(result["more"])
-        params=parse_qs(urlsplit(self.urls[0]).query)
-        self.assertIn("جنگل",params["gsrsearch"][0])
-        self.assertEqual(params["gsroffset"],["12"])
-        item,=result["items"]
-        self.assertEqual(item["credit"],"Alice & Bob · CC BY")
-        self.assertEqual(item["source"],"https://commons.wikimedia.org/wiki/File:Forest.jpg")
-        self.assertEqual(item["url"],self.url)
-        path=Path(unquote(urlsplit(item["thumb"]).path))
-        self.assertEqual(path.parent,self.s["CACHE"])
-        with Image.open(path) as img:
-            self.assertLessEqual(img.width,480)
-            self.assertNotIn("comment",img.info)
-        self.assertNotIn(self.url,self.urls)
-        self.run_helper(["search","جنگل","2"])
-        self.assertEqual(self.urls.count(self.small),1)
+    @unittest.skipUnless(Path("/usr/bin/ffmpeg").is_file() and Path("/usr/bin/ffprobe").is_file(),
+                         "Install ffmpeg to exercise video verification")
+    def test_workshop_public_video(self):
+        for ext, codec in (("mp4", "mpeg4"), ("webm", "libvpx-vp9")):
+            with self.subTest(ext=ext):
+                video = self.cache.parent/("test."+ext)
+                video.parent.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["/usr/bin/ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=160x90:d=0.2",
+                                "-c:v", codec, str(video)], check=True, stdin=subprocess.DEVNULL)
+                raw = video.read_bytes()
+                url = self.workshop(filename="clip.mp4" if ext == "mp4" else "", file_size=str(len(raw)),
+                                    file_url="https://cdn.steamusercontent.com/ugc/122/A"+ext+"/")
+                self.assets[url] = raw
+                result = self.run_helper(["workshop", "1234"])
+                path = Path(result["path"])
+                self.assertEqual(result, dict(path=str(path), name="Stars at Night", id="1234"))
+                self.assertEqual(path.parent, self.cache)
+                self.assertEqual(path.suffix, "."+ext)
+                self.assertEqual(path.read_bytes(), raw)
+                self.assertEqual(self.urls, [self.s["STEAM_DETAILS"], url])
+                request = self.requests[-2]
+                self.assertEqual(request.get_method(), "POST")
+                self.assertEqual(parse_qs(request.data.decode()), {"itemcount": ["1"], "publishedfileids[0]": ["1234"]})
+                self.assertIsNone(request.get_header("Cookie"))
+                self.urls.clear()
+                self.assertEqual(self.run_helper(["workshop", "1234"]), result)
+                self.assertEqual(self.urls, [self.s["STEAM_DETAILS"]])
+                self.urls.clear()
+                self.workshop(file_url="")
+                with self.assertRaisesRegex(self.problem, "Steam does not offer"):
+                    self.run_helper(["workshop", "1234"])
+                self.urls.clear()
 
-    def test_reject_foreign_paths(self):
-        s=self.s
-        for url in ["file:///etc/hosts","https://upload.wikimedia.org.evil.invalid/x.jpg",
-                    s["UPLOAD"]+"a/ab/../file.jpg",s["UPLOAD"]+"a/ab/%2e%2e/test.png",
-                    s["RAW"]+"main/a%2fb.jpg",s["RAW"]+"abc/file.png",self.url+"?file=abc.png",
-                    self.url+".svg",self.url+"\n",self.url+"#frag.png"]:
-            with self.subTest(url=url),self.assertRaises(self.problem):
-                self.run_helper(["download",url])
-        for page in ("-1","0","101","foo"):
-            with self.assertRaises(self.problem): self.run_helper(["search","snow",page])
+    def test_workshop_standalone_projects(self):
+        for name, content in (("index.html", b"<!doctype html><canvas></canvas>"),
+                              ("scene.pkg", (Path(__file__).resolve().parents[1] / "desktop/interactive/moonlit-pines/scene.pkg").read_bytes())):
+            url = self.workshop(filename=name, file_size=len(content))
+            self.assets[url] = content
+            received = Path(self.run_helper(["workshop", "1234"])["path"])
+            self.assertEqual(received.suffix, Path(name).suffix)
+            self.assertEqual(received.read_bytes(), content)
+
+    def test_workshop_requires_public_original(self):
+        for value in ("0", "01234", "1&x=2", "١٢٣", str(2**64), "file:///tmp/test"):
+            with self.subTest(value=value), self.assertRaises(self.problem):
+                self.run_helper(["workshop", value])
+        self.assertEqual(self.urls, [])
+        for invalid in (dict(result=9), dict(visibility=1), dict(banned=1), dict(consumer_app_id=42),
+                        dict(publishedfileid="4321"), dict(file_url=""), dict(file_url=None),
+                        dict(file_url="https://images.steamusercontent.com/ugc/122/EF12/"),
+                        dict(file_url="https://cdn.steamusercontent.com/ugc/122/EF12"),
+                        dict(file_url="https://cdn.steamusercontent.com.attacker.test/ugc/122/ABCD/"),
+                        dict(file_url="http://cdn.steamusercontent.com/ugc/122/ABCD/"),
+                        dict(file_url="https://cdn.steamusercontent.com/ugc/122/../foo"),
+                        dict(filename="preview.zip"), dict(filename="index.exe"),
+                        dict(file_size=160*1024**2+1), dict(file_size="bad")):
+            self.workshop(**invalid)
+            with self.subTest(invalid=invalid), self.assertRaises(self.problem):
+                self.run_helper(["workshop", "1234"])
+            self.assertEqual(self.urls, [self.s["STEAM_DETAILS"]])
+            self.urls.clear()
+
+    def test_workshop_bad_response_and_non_movie(self):
+        for data in (b"not JSON", b"null", b'{"response": {"result": 1, "publishedfiledetails": []}}'):
+            self.assets[self.s["STEAM_DETAILS"]] = data
+            with self.assertRaisesRegex(self.problem, "Steam did not return"):
+                self.run_helper(["workshop", "1234"])
+        for invalid in (b"<!doctype html>", self.photo, b"\x1a\x45\xdf\xa3matroska"):
+            self.assets[self.workshop()] = invalid
+            with self.assertRaises(self.problem):
+                self.run_helper(["workshop", "1234"])
+        self.assertFalse(list(self.cache.iterdir()))
+
+    def test_browse_search_page_and_cache(self):
+        self.catalog([self.card]+[self.make_card("space-"+str(i)) for i in range(12)])
+        page = self.run_helper(["live", "", "1"])
+        self.assertTrue(page["more"])
+        self.assertEqual(len(page["items"]), 12)
+        self.assertEqual(page["items"][0]["url"], self.detail)
+        self.assertNotIn("search", page["items"][0])
+        thumb = Path(unquote(urlsplit(page["items"][0]["thumb"]).path))
+        self.assertEqual(thumb.parent, self.cache)
+        with Image.open(thumb) as image:
+            self.assertEqual(image.format, "JPEG")
+            self.assertEqual(image.size, (640, 360))
+        self.assertFalse(any(url.endswith(".mp4") for url in self.urls))
+        page = self.run_helper(["live", "", "2"])
+        self.assertFalse(page["more"])
+        self.assertEqual([item["name"] for item in page["items"]], ["Space 11"])
+        self.urls.clear()
+        page = self.run_helper(["live", "SKY calm", "1"])
+        self.assertEqual([item["name"] for item in page["items"]], ["Northern Sky"])
+        self.assertEqual(self.urls, [])
+        page = self.run_helper(["live", "no results", "1"])
+        self.assertFalse(page["items"])
+        self.assertFalse(page["more"])
+
+    def test_bad_and_duplicate_rows(self):
+        self.catalog([None, dict(self.card, slug="../bad"), dict(self.card, preview_url="file:///tmp/movie"),
+                      dict(self.card, cover_url="https://example.org/banner.png"), self.card, self.card])
+        self.assertEqual(len(self.run_helper(["live", "", "1"])["items"]), 1)
+        self.assertCountEqual(self.urls, [self.s["CATALOG"], self.card["cover_url"]])
+
+    def test_offline_and_stale_catalog(self):
         with self.assertRaises(self.problem):
-            s["NoRedirect"]().redirect_request(None,None,None,None,None,"https://other.invalid/")
-        self.assertFalse(self.urls)
+            self.run_helper(["live", "", "1"])
+        self.catalog([self.card])
+        self.run_helper(["live", "", "1"])
+        os.utime(self.cache/"lively-cards.json", (0, 0))
+        self.assets.clear()
+        response = self.run_helper(["live", "", "1"])
+        self.assertTrue(response["message"])
+        self.assertEqual(len(response["items"]), 1)
 
-    def test_download_no_overwrite(self):
-        self.assets[self.url]=self.jpg()
-        first=Path(self.run_helper(["download",self.url])["path"])
-        first.write_bytes(b"saved copy")
-        second=Path(self.run_helper(["download",self.url])["path"])
-        self.assertNotEqual(first,second)
-        self.assertEqual(first.read_bytes(),b"saved copy")
-        self.assertEqual(second.parent,self.s["DATA"])
-        with Image.open(second) as img:
-            self.assertEqual(img.format,"JPEG")
-            self.assertNotIn("comment",img.info)
-        self.assertEqual(second.stat().st_mode & 0o777,0o600)
+    def test_untrusted_requests(self):
+        for value in ("https://example.org/", self.detail+"?test", self.detail+"../", self.detail+"#fragment",
+                      self.detail.replace("https:", "http:"), self.detail.replace(".app/", ".app.evil/"),
+                      self.detail.replace("northern-sky", "a%2Fbad"), "file:///tmp/movie.mp4"):
+            for action in ("preview", "download"):
+                with self.subTest(url=value, action=action), self.assertRaises(self.problem):
+                    self.run_helper([action, value])
+        for args in (["live", "x"*121, "1"], ["live", "", "0"], ["live", "", "-2"], ["download"]):
+            with self.assertRaises(self.problem):
+                self.run_helper(args)
+        with self.assertRaises(self.problem):
+            self.s["read_url"]("https://cdn.livelywallpaper.app.evil/files/a.mp4", 4096)
+        with self.assertRaises(self.problem):
+            self.s["NoRedirect"]().redirect_request(None, None)
+        self.assertEqual(self.urls, [])
 
-    def test_bad_image(self):
-        self.assets[self.url]=self.jpg()
-        with self.assertRaises(self.problem): self.s["fetch"](self.url,1)
-        for raw in [b"not an image",self.jpg((90,80)),self.jpg((12010,80))]:
-            self.assets[self.url]=raw
-            with self.assertRaises(self.problem): self.run_helper(["download",self.url])
-        self.assertFalse(self.s["DATA"].exists())
+    def test_invalid_media(self):
+        self.catalog([self.card])
+        self.assets[self.card["cover_url"]] = b"not a thumbnail"
+        self.assets[self.card["preview_url"]] = b"<html>not a video</html>"
+        for args in (["live", "", "1"], ["preview", self.detail]):
+            with self.assertRaises(self.problem):
+                self.run_helper(args)
+        self.assertFalse(list(self.cache.glob("*.mp4")))
+        self.assertFalse(list(self.cache.glob(".luma-*")))
 
-    def test_fallback_pages_keep_budget_and_order(self):
-        s=self.s
-        tree=[dict(mode="100644",type="blob",size=3*s["MB"],path=f"night/{i}.jpg") for i in range(5)]
-        self.assets[s["TREE"]]=json.dumps(dict(sha="a"*40,tree=tree)).encode()
-        first,more=s["github"]("night",1)
-        self.assertTrue(more)
-        second,more=s["github"]("night",2)
-        self.assertFalse(more)
-        self.assertEqual(len(first),3)
-        self.assertEqual([x["title"] for x in first+second],list("01234"))
+    def test_stream_limits(self):
+        self.assets[self.card["preview_url"]] = b"x"*128
+        with self.assertRaises(self.problem):
+            self.s["read_url"](self.card["preview_url"], 64)
+        out = io.BytesIO(b"x"*129)
+        out.headers = {}
+        with patch.object(self.s["urllib"].request, "build_opener") as opener:
+            opener.return_value.open.return_value = out
+            with self.assertRaises(self.problem):
+                self.s["read_url"](self.card["preview_url"], 128)
 
-    def test_github_fallback(self):
-        s=self.s
-        self.pages={"error":{"code":"busy"}}
-        image=self.jpg()
-        rows=[]
-        for i in range(16):
-            path=f"nature/green park {i}.jpg"
-            rows.append(dict(mode="100644",type="blob",size=len(image),path=path,sha="e"*40))
-            self.assets[s["RAW"]+"main/"+path.replace(" ","%20")]=image
-        rows.extend([dict(rows[0],mode="120000"),dict(rows[0],path="nature/url.qml"),
-                     dict(rows[0],path="nature/../test.png")])
-        self.assets[s["TREE"]]=json.dumps(dict(sha="a"*40,tree=rows)).encode()
-        first=self.run_helper(["search","طبیعت","1"])
-        self.assertTrue(first["more"])
-        self.assertEqual(len(first["items"]),12)
-        second=self.run_helper(["search","nature","2"])
-        self.assertEqual(len(second["items"]),4)
-        self.assertFalse(second["more"])
-        self.assertEqual(self.urls.count(s["TREE"]),1)
-        item=first["items"][0]
-        self.assertEqual(set(item),{"title","url","thumb","credit","source"})
-        self.assertTrue(item["url"].startswith(s["RAW"]+"main/"))
-        self.assertIn("path",self.run_helper(["download",item["url"]]))
+    @unittest.skipUnless(Path("/usr/bin/ffmpeg").is_file() and Path("/usr/bin/ffprobe").is_file(),
+                         "Install ffmpeg to exercise video verification")
+    def test_preview_original_and_hd_fallback(self):
+        # A real MP4 avoids a false positive when the ffprobe invocation is incorrect.
+        video = self.cache.parent/"tiny.mp4"
+        video.parent.mkdir(parents=True)
+        subprocess.run(["/usr/bin/ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=160x90:d=0.2",
+                        "-c:v", "mpeg4", str(video)], check=True, stdin=subprocess.DEVNULL)
+        raw = video.read_bytes()
+        self.assets[self.card["preview_url"]] = raw
+        self.assets[self.card["download_url"]] = raw
+        preview = Path(self.run_helper(["preview", self.detail])["path"])
+        self.assertEqual(preview.parent, self.cache)
+        self.assertEqual(preview.read_bytes(), raw)
+        self.assertEqual(self.urls, [self.card["preview_url"]])
+        original = Path(self.run_helper(["download", self.detail])["path"])
+        self.assertNotEqual(preview, original)
+        self.assertEqual(original.read_bytes(), raw)
+        self.urls.clear()
+        self.assertEqual(self.run_helper(["preview", self.detail])["path"], str(preview))
+        self.assertEqual(self.run_helper(["download", self.detail])["path"], str(original))
+        self.assertEqual(self.urls, [])
+        original.unlink()
+        self.assets[self.card["download_url"]] = b"\0\0\0\x18ftypfake"
+        hd = self.card["download_url"].replace("/download.mp4", "/hd.mp4")
+        self.assets[hd] = raw
+        replacement = self.run_helper(["download", self.detail])
+        self.assertIn("HD", replacement["message"])
+        self.assertEqual(self.urls, [self.card["download_url"], hd])
+        self.assertEqual(Path(replacement["path"]).read_bytes(), raw)
 
-if __name__=="__main__":
+    def test_trim_ignores_unrelated_media(self):
+        self.cache.mkdir(parents=True)
+        old = self.cache/("a"*64+".mp4")
+        new = self.cache/("b"*64+".mp4")
+        user = self.cache/"movie.mp4"
+        for path in (old, new, user):
+            path.write_bytes(b"test")
+        os.utime(old, (0, 0))
+        with patch.dict(self.s, CACHE_LIMIT=4):
+            self.s["trim"]()
+        self.assertFalse(old.exists())
+        self.assertTrue(new.exists())
+        self.assertTrue(user.exists())
+
+
+if __name__ == "__main__":
     unittest.main()

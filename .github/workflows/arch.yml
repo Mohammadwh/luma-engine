@@ -1,11 +1,13 @@
 name: Arch Linux desktop
 on:
   push:
+    branches: ['**']
+    tags: ['v0.13.0']
   pull_request:
   workflow_dispatch:
     inputs:
       draft_tag:
-        description: "Optional draft release tag (e.g. v0.12.0)"
+        description: "Optional draft release tag (e.g. v0.13.0)"
         type: string
         required: false
 permissions:
@@ -39,14 +41,17 @@ jobs:
           python scripts/test-widget-service.py
           scripts/install-session.sh
           grep -Fxq 'Current=luma-eclipse' /etc/sddm.conf.d/zz-luma.conf
-          test -x /usr/local/lib/luma-0.12.0/bin/luma-software
-          test ! -e /usr/share/wayland-sessions/luma-software-0.12.0.desktop
-          test -x /usr/local/lib/luma-0.12.0/bin/luma-auth
-          test -x /usr/local/lib/luma-0.12.0/bin/luma-update
-          test -x /usr/local/lib/luma-0.12.0/bin/luma-widget-service
+          test -x /usr/local/lib/luma-0.13.0/bin/luma-software
+          test ! -e /usr/share/wayland-sessions/luma-software-0.13.0.desktop
+          test -x /usr/local/lib/luma-0.13.0/bin/luma-auth
+          test -x /usr/local/lib/luma-0.13.0/bin/luma-update
+          test -x /usr/local/lib/luma-0.13.0/bin/luma-widget-service
+          test -s /usr/local/lib/luma-0.13.0/share/luma/desktop/SceneRenderer.js
+          test -s /usr/local/lib/luma-0.13.0/share/luma/desktop/interactive/prism-tide/prism.obj
+          test -x /usr/bin/parec
           test -x /usr/bin/whisper-cli
           test -x /usr/bin/ddcutil
-          test -s /usr/local/lib/luma-0.12.0/share/luma/desktop/Authorize.qml
+          test -s /usr/local/lib/luma-0.13.0/share/luma/desktop/Authorize.qml
           echo '[General]' > /usr/share/sddm/themes/luma-eclipse/theme.conf.user
           rm /etc/sddm.conf.d/zz-luma.conf
           scripts/install-session.sh build-session/stage --upgrade
@@ -68,8 +73,8 @@ jobs:
 
       - name: Package the tested Arch x86_64 build
         env:
-          RELEASE_TAG: ${{ inputs.draft_tag }}
-        if: github.event_name == 'workflow_dispatch'
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.draft_tag }}
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag')
         shell: bash
         run: |
           set -euo pipefail
@@ -105,14 +110,14 @@ jobs:
           sha256sum "$bundle.tar.zst" > SHA256SUMS
 
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag')
         with:
           name: luma-arch-x86_64
           path: dist/
           if-no-files-found: error
 
   verify-runtime:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag')
     needs: desktop
     runs-on: ubuntu-latest
     container: archlinux:base
@@ -139,16 +144,21 @@ jobs:
             if grep -q 'not found' <<<"$libs"; then echo "$libs"; exit 1; fi
           done
           grep -Fxq 'Current=luma-eclipse' /etc/sddm.conf.d/zz-luma.conf
-          test ! -e /usr/share/wayland-sessions/luma-software-0.12.0.desktop
-          test -x /usr/local/lib/luma-0.12.0/bin/luma-auth
-          test -x /usr/local/lib/luma-0.12.0/bin/luma-update
-          test -x /usr/local/lib/luma-0.12.0/bin/luma-widget-service
+          test ! -e /usr/share/wayland-sessions/luma-software-0.13.0.desktop
+          test -x /usr/local/lib/luma-0.13.0/bin/luma-auth
+          test -x /usr/local/lib/luma-0.13.0/bin/luma-update
+          test -x /usr/local/lib/luma-0.13.0/bin/luma-widget-service
+          test -s /usr/local/lib/luma-0.13.0/share/luma/desktop/SceneRenderer.js
+          test -s /usr/local/lib/luma-0.13.0/share/luma/desktop/interactive/prism-tide/prism.obj
+          test -x /usr/bin/parec
           test -x /usr/bin/whisper-cli
           test -x /usr/bin/ddcutil
-          test -s /usr/local/lib/luma-0.12.0/share/luma/desktop/Authorize.qml
+          test -s /usr/local/lib/luma-0.13.0/share/luma/desktop/Authorize.qml
 
-  draft:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft_tag != ''
+  release:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft_tag != '') ||
+      (github.event_name == 'push' && github.ref == 'refs/tags/v0.13.0' && github.event.created)
     needs: verify-runtime
     runs-on: ubuntu-latest
     permissions:
@@ -157,15 +167,21 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: luma-arch-x86_64
-      - name: Stage verified archive for review
+      - name: Attach the verified archive to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.draft_tag }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.draft_tag }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v([0-9]+[.][0-9]+[.][0-9]+)(-r[0-9]+)?$ ]]
           archive="luma-${BASH_REMATCH[1]}-arch-x86_64.tar.zst"
           sha256sum -c SHA256SUMS
           test -s "$archive"
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-            --title "Luma Eclipse $TAG · Arch Linux x86_64" --notes "Arch Linux x86_64" "$archive" SHA256SUMS
+          options=(--draft --target "$GITHUB_SHA")
+          if [[ "$GITHUB_REF" == "refs/tags/$TAG" && "$GITHUB_EVENT_NAME" == push ]]; then
+            options=(--verify-tag --latest)
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${options[@]}" \
+            --title "Luma Eclipse $TAG · Arch Linux x86_64" \
+            --notes "Luma Wallpaper adds offline Web and scene playback, a shader and 3D model renderer, and optional stereo music response. Try Prism Tide under Live Wallpaper → Web & Scene. The release also includes the Fluent, original and custom icon packs, gallery and collection tools, plus desktop refinements. See the [compatibility guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/wallpaper-scenes.md) for supported formats. Includes the tested Arch x86_64 build and SHA-256 checksum." \
+            "$archive" SHA256SUMS

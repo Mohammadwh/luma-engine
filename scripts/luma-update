@@ -21,7 +21,7 @@ SESSIONS = Path("/usr/share/wayland-sessions")
 SERVICE = Path("/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.luma.service")
 REPO = "Mohammadwh/luma-engine"
 LATEST = "https://api.github.com/repos/" + REPO + "/releases/latest"
-VERSION = "0.12.0"
+VERSION = "0.13.0"
 MAX = 256 * 1024**2
 
 

@@ -1,4 +1,7 @@
 #include "AccentIcons.h"
+#include "IconNames.h"
+#include <QScopeGuard>
+#include <QTemporaryDir>
 
 #include <QGuiApplication>
 #include <QPainter>
@@ -63,6 +66,120 @@ class AccentIconsTest final : public QObject {
         for (const auto *id : {"../folder/123456", "folder/abcdef1", "folder/XYZXYZ", "folder",
                                "browser/123456", "gear/123456", "photos/123456"})
             QVERIFY(icons.requestImage(id, &actual, {}).isNull());
+    }
+
+    void fluentAssets() {
+        AccentIcons icons(source);
+        const QDir assets(source.filePath("fluent"));
+        const auto files = assets.entryList({"*.svg"}, QDir::Files);
+        QCOMPARE(files.size(), 88);
+        QSet<QString> keys;
+        for (const auto &file : files) {
+            const bool line = file.startsWith("line-");
+            const auto name = QFileInfo(file).completeBaseName().section('-', 1);
+            keys.insert(name);
+            const auto id = line ? "line/fluent/" + name + "/ff30bd" : "app/fluent/" + name;
+            const auto image = icons.requestImage(id, nullptr, QSize(40,40));
+            QVERIFY2(!image.isNull(), qPrintable(id));
+            bool painted = false;
+            for (int y = 0; y < image.height() && !painted; ++y) {
+                for (int x = 0; x < image.width(); ++x) {
+                    const auto pixel = image.pixelColor(x,y);
+                    if (pixel.alpha() < 150) continue;
+                    if (line) QVERIFY(pixel.red() > 240 && pixel.green() < 60 && pixel.blue() > 175);
+                    painted = true;
+                    break;
+                }
+            }
+            QVERIFY2(painted, qPrintable(id));
+            if (!line) {
+                QCOMPARE(icons.sources().value("icons/" + name + ".svg").toString(), name);
+                QVERIFY(!icons.windowIcon(name, "#101010", 0).isNull());
+            }
+        }
+        const auto &expected = lumaIconNames();
+        QCOMPARE(keys, QSet<QString>(expected.begin(), expected.end()));
+        QVERIFY(icons.requestImage("line/fluent/volume-2/ffffff", nullptr, {}) !=
+                icons.requestImage("line/fluent/volume-3/ffffff", nullptr, {}));
+        const auto coverage = [&icons](const QString &name) {
+            const auto image = icons.requestImage("line/fluent/" + name + "/ffffff", nullptr, {48,48});
+            int pixels = 0;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    pixels += image.pixelColor(x,y).alpha() > 128;
+            return pixels;
+        };
+        QVERIFY(coverage("wifi") > coverage("wifi-mid"));
+        QVERIFY(coverage("wifi-mid") > coverage("wifi-low"));
+        for (const auto *id : {"app/foo/folder", "app/fluent/../gear", "app/fluent/external",
+                               "line/fluent/bell/abc", "line/fluent/unknown/123456"})
+            QVERIFY(icons.requestImage(id, nullptr, {}).isNull());
+    }
+
+    void partialCustomPack() {
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        const auto previous = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([previous] {
+            if (previous.isNull()) qunsetenv("XDG_DATA_HOME");
+            else qputenv("XDG_DATA_HOME", previous);
+        });
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        const QString token(64, 'b');
+        const auto dir = data.filePath("luma/icon-packs/" + token);
+        QVERIFY(QDir().mkpath(dir));
+        QImage pic(24, 24, QImage::Format_ARGB32);
+        pic.fill(Qt::magenta);
+        QVERIFY(pic.save(dir + "/folder.png"));
+        AccentIcons icons(source);
+        const QSize bounds(48,48);
+        for (const auto &id : {"app/" + token + "/folder", "line/" + token + "/folder/00ff00"}) {
+            const auto image = icons.requestImage(id, nullptr, bounds);
+            QCOMPARE(image.size(), bounds);
+            QCOMPARE(image.pixelColor(3,3), QColor(Qt::magenta));
+        }
+        QCOMPARE(icons.requestImage("app/" + token + "/gear", nullptr, bounds),
+                 icons.requestImage("app/fluent/gear", nullptr, bounds));
+        QCOMPARE(icons.requestImage("line/" + token + "/bell/7faaaaaa", nullptr, bounds),
+                 icons.requestImage("line/fluent/bell/7faaaaaa", nullptr, bounds));
+    }
+
+    void switchPacks() {
+        QQmlEngine engine;
+        QQmlComponent mock(&engine);
+        mock.setData("import QtQuick\nQtObject { property var options: ({accent:'#733ed0'}) }", {});
+        std::unique_ptr<QObject> appearance(mock.create());
+        QVERIFY2(appearance, qPrintable(mock.errorString()));
+        engine.rootContext()->setContextProperty("lumaAppearance", appearance.get());
+        AccentIcons::install(&engine, source);
+        QQmlComponent view(&engine);
+        view.setData(R"QML(import QtQuick
+            Item {
+                readonly property url app: Theme.icon('gear')
+                readonly property url thirdParty: Theme.themedIcon('file:///other/icons/gear.svg')
+                readonly property url preview: Theme.packIcon('folder', 0)
+                readonly property url glyph: symbol.children[0].source
+                readonly property int status: symbol.children[0].status
+                readonly property bool fallback: symbol.children[1].active
+                Icon { id: symbol; name: 'search'; color: '#667788' }
+            })QML", QUrl::fromLocalFile(root.filePath("Probe.qml")));
+        std::unique_ptr<QObject> item(view.create());
+        QVERIFY2(item, qPrintable(view.errorString()));
+        QCOMPARE(item->property("app").toUrl(), QUrl("image://lumaaccent/app/fluent/gear"));
+        QCOMPARE(item->property("glyph").toUrl(), QUrl("image://lumaaccent/line/fluent/search/667788"));
+        QTRY_COMPARE(item->property("status").toInt(), 1);
+        QVERIFY(!item->property("fallback").toBool());
+        QVERIFY(appearance->setProperty("options", QVariantMap{{"iconPack", 1}}));
+        QCOMPARE(item->property("app").toUrl(), QUrl::fromLocalFile(source.filePath("gear.svg")));
+        QVERIFY(item->property("glyph").toUrl().isEmpty());
+        QVERIFY(item->property("fallback").toBool());
+        const QString token(64, 'd');
+        QVERIFY(appearance->setProperty("options", QVariantMap{{"iconPack", 2}, {"customIconPack", token}}));
+        QCOMPARE(item->property("glyph").toUrl(), QUrl("image://lumaaccent/line/" + token + "/search/667788"));
+        QTRY_COMPARE(item->property("status").toInt(), 1);
+        QCOMPARE(item->property("app").toUrl(), QUrl("image://lumaaccent/app/" + token + "/gear"));
+        QCOMPARE(item->property("preview").toUrl(), QUrl("image://lumaaccent/app/fluent/folder"));
+        QCOMPARE(item->property("thirdParty").toUrl(), QUrl("file:///other/icons/gear.svg"));
     }
 
     void liveBindings() {

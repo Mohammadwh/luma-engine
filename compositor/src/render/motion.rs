@@ -377,7 +377,7 @@ fn backdrop(rect: Rect, extent: Extent, scale: Scale<f64>, maximized: bool) -> B
 fn external(window: &WindowElement) -> bool {
     !matches!(
         crate::policy::app_id(window).as_deref(),
-        Some("luma-settings" | "luma-files" | "luma-photos" | "luma-file-chooser")
+        Some("luma-settings" | "luma-files" | "luma-photos" | "luma-wallpaper" | "luma-file-chooser")
     )
 }
 

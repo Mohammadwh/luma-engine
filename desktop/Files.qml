@@ -1742,7 +1742,7 @@ DesktopWindow {
                                     height: width
                                     Image {
                                         anchors.fill: parent
-                                        source: cell.modelData.folder ? Theme.icon("folder") : cell.modelData.archive ? "icons/archive.svg" : ""
+                                        source: cell.modelData.folder ? Theme.icon("folder") : cell.modelData.archive ? Theme.icon("archive") : ""
                                         sourceSize.width: cell.iconExtent * 2
                                         fillMode: Image.PreserveAspectFit
                                     }

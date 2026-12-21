@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Luma Wallpaper
+GenericName=Wallpaper Manager
+Comment=Preview and save live wallpapers and photos
+Exec=luma-desktop --wallpaper
+TryExec=luma-desktop
+Terminal=false
+Icon=luma-wallpaper
+StartupWMClass=luma-wallpaper
+Categories=Settings;DesktopSettings;
+Keywords=Wallpaper;Background;Live;Photo;Collections;

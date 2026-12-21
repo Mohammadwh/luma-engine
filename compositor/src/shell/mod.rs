@@ -569,6 +569,7 @@ fn ensure_initial_configure(
                         Some("luma-files") => Some((966, 645)),
                         Some("luma-settings") => Some((958, 764)),
                         Some("luma-photos") => Some((936, 640)),
+                        Some("luma-wallpaper") => Some((1080, 740)),
                         _ => None,
                     };
                     toplevel.with_pending_state(|state| {

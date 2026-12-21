@@ -1,5 +1,7 @@
 #include "SessionPreferences.h"
 #include "Appearance.h"
+#include "WallpaperFrames.h"
+#include "CustomIconPack.h"
 #include "GameMode.h"
 #include <QDir>
 #include <QGuiApplication>
@@ -38,6 +40,7 @@ class AppearanceTest : public QObject {
         const auto root=QStringLiteral(LUMA_QML_DIR "/");
         QQuickView view;
         view.rootContext()->setContextProperty("lumaAppearance",&store);
+        view.rootContext()->setContextProperty("wallpaperFrames", new WallpaperFrames(&view));
         view.setResizeMode(QQuickView::SizeRootObjectToView);
         view.resize(320,180);
         view.setSource(QUrl::fromLocalFile(root+"WallpaperView.qml"));
@@ -51,6 +54,13 @@ class AppearanceTest : public QObject {
             QTRY_COMPARE(player->property("source").toUrl(),url);
             const auto start=player->property("position").toLongLong();
             QTRY_VERIFY_WITH_TIMEOUT(player->property("position").toLongLong()>start+120,6000);
+            // A moving clock alone does not prove that the scene graph drew the movie.
+            if (view.rendererInterface()->graphicsApi() == QSGRendererInterface::Software) {
+                QVERIFY(view.findChild<QObject*>("wallpaper-software-surface"));
+                const auto first = view.grabWindow();
+                QVERIFY(!first.isNull());
+                QTRY_VERIFY_WITH_TIMEOUT(view.grabWindow() != first, 3000);
+            }
             view.rootObject()->setProperty("suspended", true);
             QTRY_COMPARE(player->property("playbackState").toInt(), 2); // PausedState
             const auto paused = player->property("position").toLongLong();
@@ -242,6 +252,77 @@ class AppearanceTest : public QObject {
         const auto blob = exported.readAll();
         QVERIFY(!blob.contains("barStartPicture"));
         QVERIFY(!blob.contains("wallpaper.png"));
+        QVERIFY(store.reset());
+    }
+
+    void customIconPacks() {
+        Appearance store;
+        QVERIFY(store.reset());
+        QCOMPARE(store.options()["iconPack"].toInt(), 0);
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto source = QUrl::fromLocalFile(folder.path() + "/");
+        const auto sample = QDir::home().filePath("wallpaper.png");
+        QVERIFY(!store.importIconPack(QUrl("https://invalid.invalid/icons")));
+        QVERIFY(QFile::copy(sample, folder.filePath("unlisted.png")));
+        QVERIFY(QFile::link(sample, folder.filePath("search.png")));
+        QFile unsafe(folder.filePath("gear.svg"));
+        QVERIFY(unsafe.open(QIODevice::WriteOnly));
+        unsafe.write("<svg width='24' height='24'><rect width='24' height='24'/>"
+                     "<image href='file:///tmp/untrusted.png'/></svg>");
+        unsafe.close();
+        QImage blank(24, 24, QImage::Format_ARGB32);
+        blank.fill(Qt::transparent);
+        QVERIFY(blank.save(folder.filePath("bell.png")));
+        QVERIFY(!store.importIconPack(source));
+        QCOMPARE(store.options()["iconPack"].toInt(), 0);
+
+        QFile svg(folder.filePath("folder.svg"));
+        QVERIFY(svg.open(QIODevice::WriteOnly));
+        svg.write("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'>"
+                  "<circle cx='5' cy='5' r='4' fill='red'/></svg>");
+        svg.close();
+        QVERIFY2(store.importIconPack(source), qPrintable(store.error()));
+        QCOMPARE(store.customIconCount(), 1);
+        QCOMPARE(store.customIconName(), QFileInfo(folder.path()).fileName());
+        QCOMPARE(store.options()["iconPack"].toInt(), 2);
+        const auto id = store.options()["customIconPack"].toString();
+        QVERIFY(CustomIconPack::validId(id));
+        QVERIFY(!CustomIconPack::validId(QString(64, 'A')));
+        QVERIFY(CustomIconPack::iconPath(id, "../folder").isEmpty());
+        QVERIFY(CustomIconPack::iconPath(id, "search").isEmpty());
+        const QImage raster(CustomIconPack::iconPath(id, "folder"));
+        QCOMPARE(raster.size(), QSize(256, 256));
+        QCOMPARE(raster.pixelColor(128, 128), QColor(Qt::red));
+        QVERIFY(store.importIconPack(source));
+        QCOMPARE(store.options()["customIconPack"].toString(), id);
+        QVERIFY(store.saveProfile("Icons"));
+
+        QVERIFY(QFile::remove(folder.filePath("search.png")));
+        QVERIFY(QFile::copy(sample, folder.filePath("search.png")));
+        QVERIFY(store.importIconPack(source));
+        QCOMPARE(store.customIconCount(), 2);
+        QVERIFY(store.options()["customIconPack"].toString() != id);
+        QVERIFY(folder.remove());
+        QCOMPARE(Appearance().customIconCount(), 2);
+        QVERIFY(store.undo());
+        QCOMPARE(store.options()["customIconPack"].toString(), id);
+        QCOMPARE(store.customIconCount(), 1);
+        QVERIFY(store.resetKeys({"iconPack"}));
+        QCOMPARE(store.options()["iconPack"].toInt(), 0);
+        QCOMPARE(store.customIconCount(), 1);
+        QVERIFY(store.reset());
+        QCOMPARE(store.customIconCount(), 0);
+        QVERIFY(store.loadProfile("Icons"));
+        QCOMPARE(store.options()["iconPack"].toInt(), 2);
+        QCOMPARE(store.options()["customIconPack"].toString(), id);
+        QVERIFY(store.removeProfile("Icons"));
+        QVERIFY(store.exportProfile("Portable icons"));
+        QFile exported(store.lastExport());
+        QVERIFY(exported.open(QIODevice::ReadOnly));
+        const auto options = QJsonDocument::fromJson(exported.readAll()).object()["options"].toObject();
+        QVERIFY(!options.contains("customIconPack"));
+        QCOMPARE(options.value("iconPack").toInt(-1), 0);
         QVERIFY(store.reset());
     }
 
@@ -497,6 +578,10 @@ class AppearanceTest : public QObject {
         QVERIFY(appearance.setWallpaper(clip));
         QVERIFY(appearance.setOutputWallpaper("DP-1",picture));
         QVERIFY(appearance.setStartLogo(picture));
+        QTemporaryDir icons;
+        QVERIFY(icons.isValid());
+        QVERIFY(QFile::copy(file, icons.filePath("folder.png")));
+        QVERIFY(appearance.importIconPack(QUrl::fromLocalFile(icons.path())));
         QVariantMap task{{"title","Important meeting"},{"done",true}};
         QVariantList entries{QVariantMap{{"kind","image"},{"picture",file}},
                              QVariantMap{{"kind","todo"},{"tasks",QVariantList{task}}}};
@@ -525,6 +610,7 @@ class AppearanceTest : public QObject {
         QVERIFY(saved.open(QIODevice::ReadOnly));
         const auto bytes=saved.readAll();
         QVERIFY(!bytes.contains("never-transfer-this"));
+        QVERIFY(!bytes.contains("customIconPack"));
         QVERIFY(!bytes.contains(file.toUtf8()));
         QVERIFY(!bytes.contains(clip.toLocalFile().toUtf8()));
         QVERIFY(!(saved.permissions() & (QFile::ReadGroup|QFile::ReadOther)));
@@ -546,6 +632,8 @@ class AppearanceTest : public QObject {
         QTRY_COMPARE(finished.size(),3);
         QVERIFY2(appearance.error().isEmpty(),qPrintable(appearance.error()));
         const auto restored=appearance.options();
+        QCOMPARE(restored.value("iconPack").toInt(), 0);
+        QVERIFY(restored.value("customIconPack").toString().isEmpty());
         QVERIFY(config.open(QIODevice::ReadOnly));
         auto art = QJsonDocument::fromJson(config.readAll()).object()["logo"].toObject();
         QCOMPARE(art.value("type").toString(),QString("builtin"));
@@ -696,7 +784,7 @@ class AppearanceTest : public QObject {
         QVERIFY(appearance.reset());
         QTRY_COMPARE(window->property("frameRadius").toInt(), 9);
 
-        QCOMPARE(appearance.categories().size(), 18);
+        QCOMPARE(appearance.categories().size(), 19);
         for (const auto &entry : appearance.categories()) {
             const auto section = entry.toMap();
             const auto name = section.value("key").toString();
@@ -708,6 +796,15 @@ class AppearanceTest : public QObject {
             }
             if (name == "store") {
                 QTRY_VERIFY(item("appearance-store"));
+            }
+            if (name == "icons") {
+                QTRY_VERIFY(item("icon-pack-1"));
+                QVERIFY(click("icon-pack-1"));
+                QTRY_COMPARE(appearance.options().value("iconPack").toInt(), 1);
+                QTRY_VERIFY(item("icon-pack-1")->property("selected").toBool());
+                QVERIFY(click("appearance-undo"));
+                QTRY_COMPARE(appearance.options().value("iconPack").toInt(), 0);
+                QTRY_VERIFY(item("icon-pack-0")->property("selected").toBool());
             }
             if (name == "keys") {
                 QTRY_VERIFY(item("shortcut-editor"));
@@ -822,6 +919,7 @@ int main(int argc, char **argv) {
         return 1;
     qputenv("HOME", temp.path().toUtf8());
     qputenv("XDG_CONFIG_HOME", temp.path().toUtf8());
+    qputenv("XDG_DATA_HOME", temp.filePath("data").toUtf8());
     qputenv("XDG_RUNTIME_DIR", temp.path().toUtf8());
     qputenv("QT_QPA_PLATFORM", "offscreen");
     qputenv("QT_QUICK_BACKEND", "software");
@@ -832,11 +930,10 @@ int main(int argc, char **argv) {
         if (!QFile::copy(source.filePath(file), temp.filePath(file)))
             return 1;
     }
-    if (!QDir().mkpath(temp.filePath("icons")) ||
-        !QFile::copy(source.filePath("icons/terminal.svg"), temp.filePath("icons/terminal.svg")) ||
-        !QFile::copy(source.filePath("icons/photos.svg"), temp.filePath("icons/photos.svg")) ||
-        !QFile::copy(source.filePath("icons/folder.svg"), temp.filePath("icons/folder.svg")))
-        return 1;
+    if (!QDir().mkpath(temp.filePath("icons"))) return 1;
+    const QDir icons(source.filePath("icons"));
+    for (const auto &file : icons.entryList({"*.svg"}, QDir::Files))
+        if (!QFile::copy(icons.filePath(file), temp.filePath("icons/" + file))) return 1;
     QImage pic(120, 60, QImage::Format_ARGB32);
     pic.fill(QColor("#552496"));
     if (!pic.save(temp.filePath("wallpaper.png")))

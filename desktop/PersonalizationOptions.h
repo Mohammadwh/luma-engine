@@ -47,7 +47,7 @@ inline const QList<Section> &sections() {
             toggle("highContrast", "Stronger text and dividers", false),
             slider("panelOpacity", "Menu opacity", 98, 80, 100, "%")
         }},
-        {"background", "Background", "image", "Wallpapers, online photos, collections", {
+        {"background", "Background", "image", "Wallpapers, collections and slideshow", {
             choice("wallpaperMode","Background", {"Picture","Solid color","Gradient"}),
             {"wallpaper","Desktop picture","picture",{}},
             {"rotationEnabled","Slideshow","legacy",{}},
@@ -56,7 +56,11 @@ inline const QList<Section> &sections() {
             color("desktopColor","Background color","#111024"),
             color("gradientColor","Gradient end","#472284"),
             choice("gradientDirection","Direction",{"Vertical","Horizontal"}),
+            toggle("wallpaperAudio","React to system audio",false),
             slider("dim","Dimming",0,0,70,"%")
+        }},
+        {"icons", "Icon Pack", "grid", "Microsoft Fluent, Luma Original, custom icons", {
+            choice("iconPack", "Icon Pack", {"Microsoft Fluent", "Luma Original", "Custom Icon Pack"})
         }},
         {"widgets","Desktop widgets","grid","Clock, weather, photos, tasks and more", {
             {"desktopWidgets","Desktop widgets","widgets",QVariantList{}},

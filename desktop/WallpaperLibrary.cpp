@@ -1,5 +1,6 @@
 #include "WallpaperLibrary.h"
-#include <QCoreApplication>
+#include "WebAccess.h"
+#include "SceneProject.h"
 #include <QDir>
 #include <QFile>
 #include <QImageReader>
@@ -9,15 +10,12 @@
 #include <QLockFile>
 #include <QSaveFile>
 #include <QStandardPaths>
-#include <utility>
 
 namespace {
 constexpr int limit = 2*1024*1024;
 const QList<int> minutes{1,5,10,15,30,60,360,1440};
-bool inFolder(const QString &path,const QString &dir) {
-    const auto base=QDir(dir).canonicalPath();
-    const auto actual=QFileInfo(path).canonicalFilePath();
-    return !base.isEmpty() && !actual.isEmpty() && QFileInfo(actual).absolutePath()==base;
+bool liveFile(const QString &path) {
+    return SceneProject::supported(path) || WebProject::isHtml(path) || path.endsWith(".mp4",Qt::CaseInsensitive) || path.endsWith(".webm",Qt::CaseInsensitive);
 }
 bool validName(const QString &name) {
     return !name.isEmpty() && name.size() <= 56 && !name.contains(QChar::Null) && name.simplified() == name;
@@ -46,12 +44,7 @@ WallpaperLibrary::WallpaperLibrary(Appearance *store, QString assets, bool shell
     watcher.addPath(QFileInfo(config).absolutePath());
     connect(store,&Appearance::changed,this,&WallpaperLibrary::schedule);
     connect(&rotation,&QTimer::timeout,this,&WallpaperLibrary::advance);
-    deadline.setSingleShot(true);
-    connect(&deadline,&QTimer::timeout,this,[this]{cancel();report("Request timed out. Try another search.");});
     reload();
-}
-WallpaperLibrary::~WallpaperLibrary() {
-    if (job) { job->disconnect(this); job->kill(); job->waitForFinished(300); }
 }
 bool WallpaperLibrary::report(const QString &text) {
     status=text;
@@ -74,17 +67,36 @@ QString WallpaperLibrary::resolve(const QString &path) const {
 }
 bool WallpaperLibrary::valid(const QString &path) const {
     const QFileInfo f(path);
-    if (!f.isAbsolute() || !f.isFile() || !f.isReadable() || f.size()>80*1024*1024) return false;
+    if (liveFile(path) || !f.isAbsolute() || !f.isFile() || !f.isReadable() || f.size()>80*1024*1024) return false;
     QImageReader reader(path);
     const auto size = reader.size();
     return reader.canRead() && !size.isEmpty() && qint64(size.width())*size.height()<=64000000;
 }
-QVariantList WallpaperLibrary::pictures() const {
+QVariantList WallpaperLibrary::entries(const QString &album) const {
     QVariantList list;
-    for (const auto &entry : albums.value(title)) {
+    for (const auto &entry : albums.value(album)) {
         const auto path=resolve(entry);
-        const auto name=entry.startsWith("builtin/") ? bundled.value(entry.mid(8).toInt()).toMap()["name"].toString() : QFileInfo(path).fileName();
-        list << QVariantMap{{"name",name},{"url",QUrl::fromLocalFile(path)},{"missing",!QFileInfo(path).isFile()}};
+        const QFileInfo file(path);
+        const auto name=entry.startsWith("builtin/") ? bundled.value(entry.mid(8).toInt()).toMap()["name"].toString()
+                                                      : file.completeBaseName();
+        const auto url=QUrl::fromLocalFile(path);
+        const bool live=liveFile(path);
+        const bool missing=!file.isFile() || !file.isReadable();
+        if ((WebProject::isHtml(path) || SceneProject::supported(path)) && !missing) {
+            const auto item = SceneProject::supported(path) ? SceneProject::item(url) : WebAccess::item(url);
+            if (!item.isEmpty()) {
+                list << item;
+                continue;
+            }
+        }
+        QUrl thumb;
+        if (!missing && !live) thumb=url;
+        if (!missing && live) {
+            const QFileInfo poster(path + ".jpg");
+            if (poster.isFile() && !poster.isSymLink() && poster.isReadable())
+                thumb=QUrl::fromLocalFile(poster.filePath());
+        }
+        list << QVariantMap{{"name",name},{"url",url},{"missing",missing},{"thumb",thumb},{"live",live}};
     }
     return list;
 }
@@ -150,6 +162,41 @@ bool WallpaperLibrary::create(const QString &name,bool rename) {
     next.insert(id,entries);
     return write(next,id);
 }
+bool WallpaperLibrary::makeAlbum(const QString &name) {
+    const auto id=name.simplified();
+    if (!validName(id) || albums.contains(id)) return report("Choose a unique collection name.");
+    auto next=albums;
+    next.insert(id,QStringList{});
+    return write(next,title);
+}
+bool WallpaperLibrary::storeIn(const QString &album,const QUrl &file,bool remove) {
+    if (!albums.contains(album)) return report("Choose an existing collection.");
+    const auto path=file.toLocalFile();
+    const QFileInfo info(path);
+    if (!file.isLocalFile() || !file.authority().isEmpty() || file.hasQuery() || file.hasFragment() ||
+        !info.isAbsolute() || path.size()>=4096 || path.contains(QChar::Null))
+        return report("Choose a local wallpaper.");
+    auto next=albums;
+    auto &list=next[album];
+    const auto stored=key(path);
+    if (remove) {
+        // A missing file can still be removed from a collection.
+        if (!list.removeAll(stored)) return report({});
+    } else {
+        if (list.contains(stored)) return report({});
+        if (list.size()>=256) return report("Each collection can contain up to 256 wallpapers.");
+        // Luma Wallpaper has already checked its downloads. Appearance validates
+        // videos again on explicit selection, never while enumerating an album.
+        if (SceneProject::supported(path) && SceneProject::item(file).isEmpty())
+            return report("Choose a valid Scene project.");
+        if (WebProject::isHtml(path) && WebProject::fromFile(file).isEmpty())
+            return report("Choose a valid web project.");
+        if (liveFile(path) ? (!info.isFile() || !info.isReadable() || info.size()<=0) : !valid(path))
+            return report("This wallpaper is unavailable.");
+        list<<stored;
+    }
+    return write(next,title);
+}
 bool WallpaperLibrary::erase() {
     if (albums.size()<=1) return report("Keep at least one collection.");
     auto next=albums;
@@ -180,7 +227,8 @@ bool WallpaperLibrary::edit(int index,int offset) {
     return write(next,title);
 }
 bool WallpaperLibrary::choose(const QUrl &picture) {
-    if (!valid(picture.toLocalFile())) return report("Picture unavailable. Choose a readable image.");
+    if (!liveFile(picture.toLocalFile()) && !valid(picture.toLocalFile()))
+        return report("Wallpaper unavailable. Choose a readable image or video.");
     if (!appearance->setWallpaper(picture)) return report(appearance->error());
     return report({});
 }
@@ -195,7 +243,8 @@ bool WallpaperLibrary::playback(bool play) {
     QVariantMap patch{{"rotationEnabled",play}};
     if (play) patch["wallpaperMode"]=0;
     if (!appearance->apply(patch)) return report(appearance->error());
-    if (play && !albums.value(title).contains(key(appearance->options()["wallpaper"].toString()))) return advance();
+    const auto current=appearance->options()["wallpaper"].toString();
+    if (play && (!albums.value(title).contains(key(current)) || !valid(current))) return advance();
     return report({});
 }
 bool WallpaperLibrary::advance() { return advanceOn({}); }
@@ -225,71 +274,4 @@ void WallpaperLibrary::schedule() {
     }
     const int ms=minutes.value(opts["rotationPeriod"].toInt(),10)*60000;
     if (!rotation.isActive() || ms!=rotation.interval()) rotation.start(ms);
-}
-void WallpaperLibrary::search(const QString &term,bool next) {
-    if (busy() || isShell) return;
-    const QString query=term.simplified();
-    if (query.isEmpty() || query.size()>96) {report("Enter up to 96 characters.");return;}
-    if (!next || query!=lastQuery) {results.clear();lastQuery=query;page=0;hasMore=false;}
-    request({"search",query,QString::number(page+1)},false);
-}
-void WallpaperLibrary::download(int index,bool apply,const QString &output) {
-    if (busy() || isShell || index<0 || index>=results.size()) return;
-    request({"download",results.at(index).toMap().value("url").toString()},apply,output);
-}
-void WallpaperLibrary::cancel() {
-    if (!job) return;
-    auto *old=std::exchange(job,nullptr);
-    deadline.stop();
-    old->disconnect(this);
-    connect(old,&QProcess::finished,old,&QObject::deleteLater);
-    old->kill();
-    report("Canceled.");
-}
-void WallpaperLibrary::request(const QStringList &args,bool apply,const QString &output) {
-    const bool find=args.first()=="search";
-    auto *p=job=new QProcess(this);
-    const auto target=title;
-    connect(p,&QProcess::errorOccurred,this,[this,p](QProcess::ProcessError e){
-        if (job==p && e==QProcess::FailedToStart) {
-            deadline.stop(); job=nullptr; p->deleteLater(); report("Cannot start the wallpaper helper.");
-        }
-    });
-    connect(p,&QProcess::finished,this,[this,p,find,apply,target,output](int code,QProcess::ExitStatus exit){
-        if (job!=p) return;
-        p->deleteLater(); job=nullptr; deadline.stop();
-        const auto reply=QJsonDocument::fromJson(p->readAllStandardOutput()).object();
-        auto info=reply["message"].toString().left(280);
-        if (exit!=QProcess::NormalExit || code || reply.isEmpty()) {
-            report(info.isEmpty() ? "Could not reach the gallery. Check your connection." : info); return;
-        }
-        if (find) {
-            const auto cache=QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)+"/luma/wallpapers/";
-            for (const auto &value : reply["items"].toArray()) {
-                const auto row=value.toObject();
-                const QUrl thumb(row["thumb"].toString());
-                if (thumb.isLocalFile() && inFolder(thumb.toLocalFile(),cache))
-                    results<<row.toVariantMap();
-            }
-            ++page;
-            hasMore=reply["more"].toBool() && page<30;
-            report(info.isEmpty() && results.isEmpty() ? "No pictures found. Try a different search." : info);
-        } else {
-            const auto path=reply["path"].toString();
-            const auto folder=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+"/luma/wallpapers/";
-            if (!inFolder(path,folder) || !valid(path)) {
-                report("Could not verify the downloaded picture."); return;
-            }
-            const auto image=QUrl::fromLocalFile(path);
-            if (apply && !output.isEmpty()) {
-                const bool ok = appearance->setOutputWallpaper(output, image);
-                report(ok ? QString() : appearance->error());
-            } else if (apply) choose(image);
-            else if (target==title) add({image});
-            else report("The collection changed. Your download is in the Luma wallpapers folder.");
-        }
-    });
-    deadline.start(75000);
-    p->start(QCoreApplication::applicationDirPath()+"/luma-backgrounds",args);
-    report(find ? "Finding pictures…" : "Downloading picture…");
 }

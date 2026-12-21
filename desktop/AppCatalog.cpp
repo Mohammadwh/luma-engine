@@ -54,6 +54,10 @@ QString iconUrl(GIcon *icon) {
 
 QString client() { return QCoreApplication::applicationDirPath() + "/luma-desktop"; }
 
+bool isBuiltin(const QString &id) {
+    return id == "files" || id == "settings" || id == "photos" || id == "wallpaper";
+}
+
 bool run(const QString &program, const QStringList &args) {
     QProcess child;
     auto env = QProcessEnvironment::systemEnvironment();
@@ -85,6 +89,8 @@ AppCatalog::AppCatalog() : privatePreview(qEnvironmentVariable("LUMA_PRIVATE_PRE
         {"id", "settings"}, {"name", "Luma Settings"}, {"icon", localIcon(icons.filePath("gear.svg"))}});
     entries.append(QVariantMap{
         {"id", "photos"}, {"name", "Luma Photos"}, {"icon", localIcon(icons.filePath("photos.svg"))}});
+    entries.append(QVariantMap{
+        {"id", "wallpaper"}, {"name", "Luma Wallpaper"}, {"icon", localIcon(icons.filePath("wallpaper.svg"))}});
     // Expose existing XDG folders by stable ids. No path is taken from a search term.
     const auto place = [&](const QString &key, const QString &name, const QString &path,
                            const QString &symbol) {
@@ -131,7 +137,7 @@ AppCatalog::AppCatalog() : privatePreview(qEnvironmentVariable("LUMA_PRIVATE_PRE
         const auto name = QString::fromUtf8(g_app_info_get_display_name(app)).simplified();
         if (name.isEmpty() || desktop.isEmpty() || desktopIds.contains(id) ||
             desktop == "luma-files.desktop" || desktop == "luma-settings.desktop" ||
-            desktop == "luma-photos.desktop")
+            desktop == "luma-photos.desktop" || desktop == "luma-wallpaper.desktop")
             continue;
         desktopIds.insert(id, desktop);
         executables.insert(id, QFileInfo(QString::fromUtf8(g_app_info_get_executable(app))).fileName());
@@ -246,7 +252,7 @@ void AppCatalog::indexTasks(const QHash<QString, QString> &executables,
             alias(classes.value(id), key, 3);
             alias(executable, key, 2);
             alias(file.section('.', -1), key, 1);
-        } else if (id == "files" || id == "photos" || id == "settings") {
+        } else if (isBuiltin(id)) {
             label.remove(0, 5); // Luma Files -> Files
             alias("luma-" + id, key, 6);
         }
@@ -352,7 +358,7 @@ QString AppCatalog::taskForLauncher(const QString &id) const {
 bool AppCatalog::available(const QString &id) const {
     if (id == "terminal")
         return !privatePreview && !Terminal::program().isEmpty();
-    if (id == "files" || id == "settings" || id == "photos")
+    if (isBuiltin(id))
         return QFileInfo(client()).isExecutable();
     if (folders.contains(id))
         return QFileInfo(client()).isExecutable() && QFileInfo(folders.value(id)).isDir();
@@ -362,7 +368,7 @@ bool AppCatalog::available(const QString &id) const {
 bool AppCatalog::launch(const QString &id) const {
     if (id == "terminal")
         return !privatePreview && Terminal::queue(QDir::homePath());
-    if (id == "files" || id == "settings" || id == "photos")
+    if (isBuiltin(id))
         return run(client(), {"--" + id});
     if (folders.contains(id))
         return available(id) && run(client(), {"--files", folders.value(id)});

@@ -1,8 +1,12 @@
 #include "Appearance.h"
+#include "WebAccess.h"
+#include "SceneProject.h"
+#include "CustomIconPack.h"
 #include "GlassTexture.h"
 #include "PersonalizationOptions.h"
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QProcess>
 #include <QColor>
 #include <QDir>
@@ -11,12 +15,20 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
+#include <QPainter>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScopeGuard>
+#include <QSet>
 #include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QXmlStreamReader>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 // External preferences require an explicit click. Imported styles, a theme
 // reset or a change to the Luma button style never alter another app.
@@ -51,7 +63,7 @@ bool Appearance::setAppCaptions(const QString &app, bool remove) {
 QString Appearance::installedMedia(const QString &path, const QString &assets) {
     if (!path.startsWith("/usr/local/lib/luma-")) return path;
     static const QRegularExpression pattern(QStringLiteral(
-        R"(\A/usr/local/lib/luma-[0-9]+(?:\.[0-9]+){2}/share/luma/desktop/(wallpaper\.png|(?:backgrounds|logos|motion)/[A-Za-z0-9_-]+\.(?:webp|png|mp4))\z)"));
+        R"(\A/usr/local/lib/luma-[0-9]+(?:\.[0-9]+){2}/share/luma/desktop/(interactive/moonlit-pines/scene\.pkg|interactive/prism-tide/scene\.json|interactive/(?:tidal-glass|ember-dunes)/index\.html|wallpaper\.png|(?:backgrounds|logos|motion)/[A-Za-z0-9_-]+\.(?:webp|png|mp4))\z)"));
     const auto match = pattern.match(path);
     if (!match.hasMatch()) return path;
     const auto base = assets.isEmpty() ? QCoreApplication::applicationDirPath()+"/../share/luma/desktop" : assets;
@@ -61,6 +73,8 @@ QString Appearance::installedMedia(const QString &path, const QString &assets) {
 
 namespace {
 static bool playableBackground(const QString &path) {
+    if (SceneProject::supported(path)) return !SceneProject::item(QUrl::fromLocalFile(path)).isEmpty();
+    if (WebProject::isHtml(path)) return WebAccess::approved(QUrl::fromLocalFile(path));
     const auto suffix = QFileInfo(path).suffix().toLower();
     if (!QStringList{"mp4","m4v","mov","webm","mkv"}.contains(suffix))
         return QImageReader(path).canRead();
@@ -186,6 +200,8 @@ QVariantMap normalized(const QVariantMap &in) {
     out["rotationEnabled"] = flag("rotationEnabled",false);
     out["rotationPeriod"] = number("rotationPeriod",2,0,7);
     extendOptions(out, in);
+    const auto pack = in.value("customIconPack").toString();
+    out["customIconPack"] = CustomIconPack::validId(pack) ? pack : QString();
     for (const auto *key : {"loginPicture", "barStartPicture"}) {
         const auto source = QUrl(out.value(key).toString()).toLocalFile();
         const auto resolved = Appearance::installedMedia(source);
@@ -255,6 +271,82 @@ bool validName(const QString &name) {
 QString profileName(const QString &input) {
     return input.trimmed().normalized(QString::NormalizationForm_C);
 }
+
+// Restrict untrusted vectors to static geometry and local gradients. This
+// keeps image, stylesheet, script, animation and recursive use elements out
+// of the SVG reader, even though only the decoded bitmap is ever installed.
+bool staticIconSvg(const QByteArray &bytes) {
+    static const QSet<QString> shapes{
+        "svg", "g", "defs", "title", "desc", "path", "rect", "circle", "ellipse", "line",
+        "polygon", "polyline", "linearGradient", "radialGradient", "stop", "clipPath"};
+    static const QRegularExpression localPaint(QStringLiteral(R"(\Aurl\(#[a-zA-Z0-9_.:-]+\)\z)"));
+    QXmlStreamReader xml(bytes);
+    xml.setEntityExpansionLimit(128);
+    int depth = 0, elements = 0;
+    while (!xml.atEnd()) {
+        const auto token = xml.readNext();
+        if (token == QXmlStreamReader::DTD || token == QXmlStreamReader::ProcessingInstruction
+            || token == QXmlStreamReader::EntityReference)
+            return false;
+        if (xml.isEndElement()) --depth;
+        if (!xml.isStartElement()) continue;
+        const auto element = xml.qualifiedName().toString();
+        if ((elements == 0) != (element == "svg") || !shapes.contains(element) ||
+            ++depth > 24 || ++elements > 1024) return false;
+        for (const auto &a : xml.attributes()) {
+            const auto name = a.name().toString().toLower();
+            const auto value = a.value().trimmed().toString();
+            if (name == "href" || name == "src" || name == "base" || name.startsWith("on") ||
+                value.contains('@') || value.contains('\\') ||
+                (value.contains("url", Qt::CaseInsensitive) && !localPaint.match(value).hasMatch()))
+                return false;
+        }
+    }
+    return elements > 0 && !xml.hasError();
+}
+
+QByteArray iconPng(int folder, const QString &name, const QByteArray &format, qint64 &remaining) {
+    // Pin the selected directory and refuse FIFOs and links, including
+    // replacements made after the directory picker returned.
+    const auto leaf = name.toUtf8() + "." + format;
+    const int fd = ::openat(folder, leaf.constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) return {};
+    const auto closeFile = qScopeGuard([fd] { ::close(fd); });
+    const bool vector = format == "svg";
+    const qint64 limit = vector ? 128 * 1024 : 2 * 1024 * 1024;
+    struct stat fileInfo{};
+    if (::fstat(fd, &fileInfo) || !S_ISREG(fileInfo.st_mode) || fileInfo.st_size <= 0 ||
+        fileInfo.st_size > limit || fileInfo.st_size > remaining) return {};
+    QFile file;
+    if (!file.open(fd, QIODevice::ReadOnly)) return {};
+    auto data = file.read(fileInfo.st_size + 1);
+    if (data.size() != fileInfo.st_size || file.error() != QFile::NoError) return {};
+    remaining -= data.size();
+    if (vector && !staticIconSvg(data)) return {};
+    QBuffer source(&data);
+    if (!source.open(QIODevice::ReadOnly)) return {};
+    QImageReader reader(&source, format);
+    reader.setAutoDetectImageFormat(false);
+    const auto size = reader.size();
+    if (size.isEmpty() || size.width() > 2048 || size.height() > 2048) return {};
+    if (vector || size.width() > 256 || size.height() > 256)
+        reader.setScaledSize(size.scaled(256, 256, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)));
+    const auto sourceImage = reader.read();
+    if (sourceImage.isNull() || sourceImage.width() > 256 || sourceImage.height() > 256) return {};
+
+    // Repaint into a fresh image to discard metadata and extra frames.
+    QImage raster(sourceImage.size(), QImage::Format_ARGB32_Premultiplied);
+    raster.fill(Qt::transparent);
+    QPainter(&raster).drawImage(0, 0, sourceImage);
+    // Empty or unsupported artwork must not hide a control.
+    const auto pixels = reinterpret_cast<const QRgb *>(raster.constBits());
+    if (!pixels || std::none_of(pixels, pixels + raster.sizeInBytes() / sizeof(QRgb),
+                               [](QRgb pixel) { return qAlpha(pixel) != 0; }))
+        return {};
+    QBuffer png;
+    if (!png.open(QIODevice::WriteOnly) || !raster.save(&png, "PNG")) return {};
+    return png.data();
+}
 } // namespace
 
 Appearance::Appearance(QObject *parent)
@@ -303,6 +395,19 @@ void Appearance::update(const QVariantMap &next) {
         return;
     if (next.value("barStartPicture") != current.value("barStartPicture"))
         logoImage = logoThumbnail(QUrl(next.value("barStartPicture").toString()));
+    if (next.value("customIconPack") != current.value("customIconPack")) {
+        iconName.clear();
+        iconCount = 0;
+        const auto id = next.value("customIconPack").toString();
+        const auto dir = CustomIconPack::directory(id);
+        QVariantMap metadata;
+        if (!dir.isEmpty() && readMap(dir + "/manifest.json", metadata, 16384)) {
+            for (const auto &name : lumaIconNames())
+                if (!CustomIconPack::iconPath(id, name).isEmpty()) ++iconCount;
+            if (iconCount)
+                iconName = metadata.value("name").toString().simplified().left(80);
+        }
+    }
     current = next;
     emit changed();
 }
@@ -383,7 +488,7 @@ bool Appearance::commit(const QVariantMap &changes, Edit edit) {
             delta.after.insert(it.key(), it.value());
         }
         // Treat a burst of slider changes as one undoable gesture.
-        const bool slider = edit == Edit::Apply && changes.size() == 1 && delta.after.size() == 1
+        const bool slider = edit == Edit::Apply && changes.size() == 1 && !changes.contains("iconPack") && delta.after.size() == 1
             && delta.after.cbegin().value().metaType().id() == QMetaType::Int;
         if (slider && lastEdit.isValid() && lastEdit.elapsed() < 500 && canUndo()
             && history.constLast().after == delta.before) {
@@ -411,6 +516,7 @@ bool Appearance::apply(const QVariantMap &changes) {
     filtered.remove("wallpaper");
     filtered.remove("outputWallpapers");
     filtered.remove("barStartPicture");
+    filtered.remove("customIconPack");
     return commit(filtered);
 }
 
@@ -433,6 +539,56 @@ bool Appearance::setStartLogo(const QUrl &image) {
     if (logoThumbnail(image).isEmpty())
         return report("Choose a local PNG, JPEG or WebP up to 8 MB and 4096 × 4096 pixels.");
     return commit({{"barStartPicture",image.toString()}, {"barStart",4}});
+}
+
+bool Appearance::importIconPack(const QUrl &folder) {
+    const auto local = folder.toLocalFile();
+    const QFileInfo info(QDir::cleanPath(local));
+    if (!folder.isLocalFile() || !folder.authority().isEmpty() || folder.hasQuery() || folder.hasFragment()
+        || local.contains(QChar::Null) || local.size() > 4096 || !info.isAbsolute() || !info.isDir()
+        || info.isSymLink())
+        return report("Choose a local icon folder, without symbolic links.");
+    const int fd = ::open(QFile::encodeName(info.filePath()).constData(),
+                          O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return report("Could not open the selected icon folder.");
+    const auto closeFolder = qScopeGuard([fd] { ::close(fd); });
+    const auto base = CustomIconPack::root();
+    if (base.isEmpty() || QFileInfo(base).isSymLink() || !QDir().mkpath(base))
+        return report("Cannot create the local icon library.");
+    QTemporaryDir staging(base + "/.import-XXXXXX");
+    if (!staging.isValid()) return report("Could not prepare a private icon folder.");
+    auto label = info.fileName().simplified().left(80);
+    if (label.isEmpty()) label = "Custom icons";
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(label.toUtf8());
+    qint64 remaining = 24 * 1024 * 1024;
+    int count = 0;
+    for (const auto &name : lumaIconNames()) {
+        auto png = iconPng(fd, name, "png", remaining);
+        if (png.isEmpty()) png = iconPng(fd, name, "svg", remaining);
+        if (png.isEmpty()) continue;
+        QFile file(staging.filePath(name + ".png"));
+        if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly, privateFile)
+            || file.write(png) != png.size() || !file.flush())
+            return report("Could not save the imported icons. Check available space.");
+        hash.addData(QByteArray(1, '\0') + name.toUtf8());
+        hash.addData(QCryptographicHash::hash(png, QCryptographicHash::Sha256));
+        ++count;
+    }
+    if (!count)
+        return report("No supported icons found. Choose a folder with named PNG or static SVG files such as folder.png or search.svg.");
+    if (!writeMap(staging.filePath("manifest.json"), {{"name", label}, {"count", count}}))
+        return report("Could not save the icon pack details.");
+
+    // Publish only a complete pack. Old IDs stay available for Undo, saved
+    // profiles, and processes which have not received the new settings yet.
+    const auto id = QString::fromLatin1(hash.result().toHex());
+    const auto destination = base + "/" + id;
+    if (QDir().rename(staging.path(), destination))
+        staging.setAutoRemove(false);
+    else if (CustomIconPack::directory(id).isEmpty())
+        return report("Could not install this icon pack.");
+    return commit({{"iconPack", 2}, {"customIconPack", id}});
 }
 
 QVariantList Appearance::cursorThemes() const { return CursorThemes::list(); }
@@ -555,10 +711,13 @@ bool Appearance::exportProfile(const QString &input) {
     auto options = normalized(raw);
     options["desktopWidgets"] = LumaWidgets::portable(options.value("desktopWidgets").toList());
     options.remove("wallpaper");
+    options.remove("wallpaperAudio");
     options.remove("outputWallpapers");
     options.remove("rotationEnabled");
     options.remove("loginPicture");
     options.remove("barStartPicture");
+    options.remove("customIconPack");
+    if (options.value("iconPack").toInt() == 2) options.insert("iconPack", 0);
     if (options.value("barStart").toInt() == 4) options.insert("barStart",0);
     const QJsonObject document{{"format", "luma-appearance"}, {"version", 1}, {"name", name},
                                {"options", QJsonObject::fromVariantMap(options)}};
@@ -597,8 +756,9 @@ bool Appearance::importProfile(const QUrl &file) {
         || QJsonValue::fromVariant(document.value("version")) != QJsonValue(1))
         return report("Choose a valid Luma theme file on this computer.");
     auto options = document.value("options").toMap();
-    if (options.isEmpty() || options.contains("rotationEnabled") || options.contains("wallpaper") || options.contains("outputWallpapers") || options.contains("loginPicture")
-        || options.contains("barStartPicture") || options.value("barStart").toInt() == 4)
+    if (options.isEmpty() || options.contains("wallpaperAudio") || options.contains("rotationEnabled") || options.contains("wallpaper") || options.contains("outputWallpapers") || options.contains("loginPicture")
+        || options.contains("barStartPicture") || options.value("barStart").toInt() == 4
+        || options.contains("customIconPack") || options.value("iconPack").toInt() == 2)
         return report("The theme has no settings or references a local image.");
     for (const auto &entry : options.value("desktopWidgets").toList()) {
         if (entry.toMap().contains("picture") || entry.toMap().contains("city"))

@@ -77,7 +77,7 @@ Rectangle {
                 add(all.find(item => item.id === id));
             return entries;
         }
-        for (const slot of ["files", "browser", "photos", "mail", "music", "settings", "terminal", "code", "cube", "quick"])
+        for (const slot of ["files", "browser", "photos", "wallpaper", "mail", "music", "settings", "terminal", "code", "cube", "quick"])
             add(all.find(item => item.id === slot || item.favorite === slot));
         for (const favorite of [/calculator|kcalc/, /calendar|organizer/, /writer|word processor/, /spreadsheet|calc\.desktop/, /video|vlc|mpv/, /telegram|discord|element\.desktop/, /paint|gimp|krita/, /archive|ark\.desktop/, /system monitor|btop/, /pdf|okular/]) {
             if (entries.length >= 18)

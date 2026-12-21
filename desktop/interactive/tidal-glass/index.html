@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tidal Glass</title>
+<style>
+html, body, canvas { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #060e22; }
+canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas></canvas>
+<script>
+(() => {
+    "use strict";
+    const canvas = document.querySelector("canvas");
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const background = document.createElement("canvas");
+    const sky = background.getContext("2d", { alpha: false });
+    const { sin, cos, exp, PI } = Math;
+    const pointer = { x: .57, y: .5, tx: .57, ty: .5 };
+    const waves = [];
+    let bass = 0, shimmer = 0;
+    window.wallpaperRegisterAudioListener?.(bins => {
+        bass = Math.max(...bins.slice(0, 8), ...bins.slice(64, 72));
+        shimmer = Math.max(...bins.slice(24, 64), ...bins.slice(88));
+    });
+    let w, h, t = 0;
+
+    function glow(c, x, y, radius, color) {
+        const light = c.createRadialGradient(x, y, 0, x, y, radius);
+        light.addColorStop(0, color);
+        light.addColorStop(1, "transparent");
+        c.fillStyle = light;
+        c.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+
+    function resize() {
+        const scale = Math.min(devicePixelRatio || 1, 1800 / innerWidth, 1150 / innerHeight);
+        w = canvas.width = background.width = Math.max(1, Math.round(innerWidth * scale));
+        h = canvas.height = background.height = Math.max(1, Math.round(innerHeight * scale));
+        sky.fillStyle = "#050b1d";
+        sky.fillRect(0, 0, w, h);
+        glow(sky, w * .12, h * .84, h * .76, "#154778");
+        glow(sky, w * .84, h * .39, h * .83, "#14476c");
+        glow(sky, w * .58, h * .62, h * .69, "#362982");
+        glow(sky, w * .65, h * .28, h * .41, "#0e84a3aa");
+    }
+
+    function point(x, y, click) {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        pointer.tx = Math.max(0, Math.min(1, x));
+        pointer.ty = Math.max(0, Math.min(1, y));
+        if (click) {
+            if (waves.length >= 3) waves.shift();
+            waves.push({ x: pointer.tx, y: pointer.ty, birth: t });
+        }
+    }
+    window.addEventListener("mousemove", e => point(e.clientX / innerWidth, e.clientY / innerHeight, false));
+    window.addEventListener("click", e => point(e.clientX / innerWidth, e.clientY / innerHeight, true));
+    window.addEventListener("luma-pointer", ({ detail }) => {
+        if (detail) point(detail.x, detail.y, detail.click);
+    });
+
+    // Interpolate two moving contours. Where the contours cross, the glass
+    // twists and its light edge becomes the underside of the next fold.
+    const sheets = [
+        { y: .54, phase: -.04, depth: .25, drift: .16, opacity: .34, cool: true },
+        { y: .55, phase: .16, depth: .21, drift: .23, opacity: .82, cool: false },
+        { y: .59, phase: -.38, depth: .28, drift: .17, opacity: 1, cool: true },
+        { y: .80, phase: -1.15, depth: .28, drift: .14, opacity: .74, cool: false }
+    ];
+    const n = 140;
+    const a = new Float32Array(n + 1), b = new Float32Array(n + 1);
+    function glass(sheet) {
+        const { y, phase, depth, drift, opacity, cool } = sheet;
+        const clock = t * drift;
+        const offset = .48 * sin(clock + phase) + (pointer.x - .5) * .47;
+        const lift = (pointer.y - .5) * depth * .5 - bass * depth * .30;
+        for (let i = 0; i <= n; i++) {
+            const x = i / n;
+            const u = x * 6.5 + .8 * sin(x * 5 - 2.5) + phase + offset;
+            const front = y + lift - .73 * (x - .5) + depth * (.77 * cos(u - .04) + .29 * sin(1.28 * u - .45 * clock));
+            const back = y + lift + .05 - .38 * (x - .5) + depth * (.79 * cos(u - 1.73) - .3 * sin(.86 * u + .52 * clock));
+            let displacement = 0;
+            for (const ripple of waves) {
+                const age = t - ripple.birth;
+                const radius = Math.hypot((x - ripple.x) * w / h, front - ripple.y);
+                const d = radius - .54 * age;
+                displacement += .035 * sin(d * 38) * exp(-68 * d * d - 1.3 * age);
+            }
+            a[i] = h * (front + displacement);
+            b[i] = h * (back + .6 * displacement);
+        }
+
+        const ramp = ctx.createLinearGradient(0, 0, w, h * .23);
+        const colors = cool ? ["#1159a3", "#4de4ef", "#305ffb", "#27edfa", "#1c60d7", "#242c91"]
+                            : ["#0a2851", "#246fc5", "#6855ee", "#4134a0", "#4683f7", "#22135d"];
+        colors.forEach((color, i) => ramp.addColorStop(i / (colors.length - 1), color));
+        function strip(amount, reverse) {
+            for (let j = 0; j <= n; j++) {
+                const i = reverse ? n - j : j;
+                ctx.lineTo(i * w / n, a[i] + (b[i] - a[i]) * amount);
+            }
+        }
+        function fill(from, to, color, alpha) {
+            ctx.beginPath();
+            strip(from, false);
+            strip(to, true);
+            ctx.fillStyle = color;
+            ctx.globalAlpha = opacity * alpha;
+            ctx.fill();
+        }
+        function edge(amount, width, color, alpha) {
+            ctx.beginPath();
+            strip(amount, false);
+            ctx.globalAlpha = opacity * alpha;
+            ctx.lineWidth = Math.max(.55, width * h / 900);
+            ctx.strokeStyle = color;
+            ctx.stroke();
+        }
+        fill(0, 1, "#030926", .83);
+        fill(0, 1, ramp, .28);
+        for (let j = 0; j < 12; j++) {
+            const f = j / 12;
+            fill(f * f, ((j + 1) / 12) ** 2, ramp, .96 * exp(-2.65 * f));
+        }
+        fill(.82, 1, ramp, .08);
+        fill(.94, 1, ramp, .12);
+        edge(1, 1, ramp, .84);
+        edge(.99, .65, "#abccff", .41);
+        edge(.048, .9, "#cefdff", .38);
+        edge(.016, 1, ramp, .85);
+        edge(0, 14 + 22 * shimmer, ramp, .08 + shimmer * .24);
+        edge(0, 5, ramp, .33);
+        edge(0, 2.5, ramp, 1);
+        edge(0, 1.1, cool ? "#c7ffff" : "#bfcaff", .94);
+        ctx.globalAlpha = 1;
+    }
+
+    function draw(dt) {
+        t += dt * (1 + bass * .7);
+        const ease = 1 - exp(-dt * 3);
+        pointer.x += (pointer.tx - pointer.x) * ease;
+        pointer.y += (pointer.ty - pointer.y) * ease;
+        while (waves.length && t - waves[0].birth > 2.4) waves.shift();
+        ctx.drawImage(background, 0, 0);
+        for (const sheet of sheets) glass(sheet);
+        glow(ctx, w * pointer.x, h * pointer.y, h * .28, "#53e5ff26");
+        for (const wave of waves) {
+            const age = t - wave.birth;
+            ctx.beginPath();
+            ctx.arc(w * wave.x, h * wave.y, h * age * .54, 0, 2 * PI);
+            ctx.strokeStyle = "rgba(148,243,255," + .4 * exp(-2.8 * age) + ")";
+            ctx.lineWidth = 1;
+            ctx.stroke();
+        }
+    }
+    const step = 1000 / 24;
+    let pending = 0, last = 0, next = 0;
+    function tick(now) {
+        if (document.hidden) return;
+        if (now >= next) {
+            draw(last ? Math.min((now - last) / 1000, .1) : 0);
+            last = now;
+            next = now - next > step ? now + step : next + step;
+        }
+        pending = requestAnimationFrame(tick);
+    }
+    function resume() {
+        cancelAnimationFrame(pending);
+        last = next = 0;
+        if (!document.hidden) pending = requestAnimationFrame(tick);
+    }
+    window.addEventListener("resize", resize);
+    document.addEventListener("visibilitychange", resume);
+    resize();
+    resume();
+})();
+</script>
+</body>
+</html>

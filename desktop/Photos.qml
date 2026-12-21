@@ -466,7 +466,7 @@ DesktopWindow {
                 anchors.centerIn: parent
                 spacing: 13
                 Image {
-                    source: "icons/photos.svg"
+                    source: Theme.icon("photos")
                     width: 65
                     height: 65
                     anchors.horizontalCenter: parent.horizontalCenter

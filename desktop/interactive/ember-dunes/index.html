@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember Dunes</title>
+<style>
+html, body, canvas { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #120f27; }
+canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas></canvas>
+<script>
+(() => {
+    "use strict";
+    const canvas = document.querySelector("canvas");
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const sky = document.createElement("canvas");
+    const { sin, cos, PI, exp } = Math;
+    const eye = { x: 0, y: 0, tx: 0, ty: 0 };
+    const comets = [];
+    let w, h, t = 0, seed = 937, ridges = [];
+    function random() {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+    }
+    const sparks = Array.from({ length: 145 }, () =>
+        ({ x: random(), y: random(), phase: random() * 2 * PI, size: .4 + random() * .9 }));
+
+    function gradient(c, y1, y2, colors) {
+        const ramp = c.createLinearGradient(0, y1, 0, y2);
+        colors.forEach(([stop, color]) => ramp.addColorStop(stop, color));
+        return ramp;
+    }
+    function disk(c, x, y, radius, fill) {
+        c.fillStyle = fill;
+        c.beginPath();
+        c.arc(x, y, radius, 0, PI * 2);
+        c.fill();
+    }
+    function halo(c, x, y, radius, color) {
+        const glow = c.createRadialGradient(x, y, 0, x, y, radius);
+        glow.addColorStop(0, color);
+        glow.addColorStop(1, color.slice(0, 7) + "00");
+        disk(c, x, y, radius, glow);
+    }
+
+    function resize() {
+        const scale = Math.min(devicePixelRatio || 1, 1800 / innerWidth, 1150 / innerHeight);
+        w = canvas.width = sky.width = Math.max(1, Math.round(innerWidth * scale));
+        h = canvas.height = sky.height = Math.max(1, Math.round(innerHeight * scale));
+        const c = sky.getContext("2d");
+        c.fillStyle = gradient(c, 0, h * .69, [
+            [0, "#100f28"], [.26, "#32274c"], [.52, "#91445f"],
+            [.74, "#ef885f"], [.91, "#ffc67d"], [1, "#b75858"]
+        ]);
+        c.fillRect(0, 0, w, h);
+        const sx = .646 * w, sy = .434 * h;
+        halo(c, sx, sy, .55 * h, "#ff854284");
+        halo(c, sx, sy, .25 * h, "#ffac5290");
+        halo(c, sx, sy, .13 * h, "#ffecab84");
+        disk(c, sx, sy, .074 * h, gradient(c, sy - h * .074, sy + h * .074,
+            [[0, "#fffadc"], [.65, "#ffe7ab"], [1, "#ffc46c"]]));
+
+        // Fine horizontal veils of dust cross the lower edge of the sun.
+        seed = 1748;
+        for (let i = 0; i < 36; i++) {
+            const x = random() * w, y = (.3 + random() * .25) * h, r = w * (.045 + random() * .2);
+            const streak = c.createLinearGradient(x - r, y, x + r, y);
+            streak.addColorStop(0, "#ef885f00");
+            streak.addColorStop(.5, i % 3 ? "#fbac7d30" : "#902c5422");
+            streak.addColorStop(1, "#ef885f00");
+            c.fillStyle = streak;
+            c.fillRect(x - r, y, r * 2, .7 + random() * h * .005);
+        }
+        halo(c, 0, h * .25, .53 * w, "#170e2c5e");
+
+        // Cache irregular silhouettes for three planes of weathered sandstone.
+        ridges = [];
+        for (let layer = 0; layer < 3; layer++) {
+            const path = new Path2D();
+            path.moveTo(-.1 * w, h * .83);
+            let noise = 0;
+            for (let i = -18; i <= 338; i++) {
+                const x = i / 320, u = x * 11 + layer * 1.7;
+                noise = .86 * noise + (random() - .5) * .008;
+                const range = .026 * sin(u) + .012 * sin(u * 3.3) + .008 * cos(u * 4.2);
+                const valley = .056 * exp(-((x - .65) ** 2) * 23);
+                const y = .494 + layer * .043 + range + valley + noise;
+                path.lineTo(x * w, y * h);
+            }
+            path.lineTo(1.06 * w, .83 * h);
+            path.closePath();
+            ridges.push(path);
+        }
+    }
+
+    function point(x, y, click) {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        eye.tx = Math.max(0, Math.min(1, x)) - .5;
+        eye.ty = Math.max(0, Math.min(1, y)) - .5;
+        if (click) {
+            if (comets.length === 4) comets.shift();
+            comets.push({ x, y, start: t, side: x > .5 ? 1 : -1 });
+        }
+    }
+    window.addEventListener("mousemove", e => point(e.clientX / innerWidth, e.clientY / innerHeight, false));
+    window.addEventListener("click", e => point(e.clientX / innerWidth, e.clientY / innerHeight, true));
+    window.addEventListener("luma-pointer", ({ detail }) => {
+        if (detail) point(detail.x, detail.y, detail.click);
+    });
+
+    function mountains() {
+        const colors = [
+            ["#a84659", "#f79862"], ["#82385b", "#d46a5d"], ["#572855", "#b95158"]
+        ];
+        ridges.forEach((path, i) => {
+            ctx.save();
+            ctx.translate(-eye.x * w * (i + 1) * .009, -eye.y * h * (i + 1) * .006);
+            ctx.fillStyle = gradient(ctx, h * (.45 + i * .045), h * (.59 + i * .044),
+                [[0, colors[i][0]], [1, colors[i][1]]]);
+            ctx.fill(path);
+            ctx.restore();
+        });
+        halo(ctx, w * .646, h * .58, h * .22, "#ffb16470");
+    }
+
+    function dune(depth, y, peak, slope, color, shade, rim) {
+        const right = peak > .5;
+        ctx.save();
+        if (right) {
+            ctx.translate(w, 0);
+            ctx.scale(-1, 1);
+        }
+        const x = (right ? 1 - peak : peak) + eye.x * (right ? 1 : -1) * depth * .023 + .006 * sin(.11 * t + depth);
+        const top = y - eye.y * depth * .016;
+        const edge = new Path2D();
+        edge.moveTo(-.08 * w, (top + slope) * h);
+        edge.bezierCurveTo((x - .48) * w, (top + slope * 1.35) * h,
+            (x - .24) * w, (top - .043) * h, x * w, top * h);
+        edge.bezierCurveTo((x + .16) * w, (top + .029) * h,
+            (x + .21) * w, (top + slope * 1.28) * h, 1.1 * w, (top + slope * .81) * h);
+        const sand = new Path2D(edge);
+        sand.lineTo(1.1 * w, h);
+        sand.lineTo(-.08 * w, h);
+        sand.closePath();
+        ctx.fillStyle = gradient(ctx, top * h, (top + .25) * h,
+            [[0, color], [.64, shade], [1, "#100d22"]]);
+        ctx.fill(sand);
+        ctx.save();
+        ctx.clip(sand);
+        halo(ctx, (x + .17) * w, top * h, .5 * h, rim);
+        // The windward face catches light. Its knife edge casts a long shadow.
+        ctx.beginPath();
+        ctx.moveTo(x * w, top * h);
+        ctx.bezierCurveTo((x + .12) * w, (top + .032) * h,
+            (x - .19) * w, (top + .145) * h, (x - .06) * w, h);
+        ctx.lineTo(-.1 * w, h);
+        ctx.lineTo(-.1 * w, 0);
+        ctx.closePath();
+        ctx.fillStyle = "#110b2b63";
+        ctx.fill();
+        ctx.strokeStyle = rim;
+        ctx.lineWidth = Math.max(1, h * .005);
+        ctx.stroke(edge);
+        ctx.restore();
+        ctx.restore();
+    }
+
+    function meteor({ x, y, start, side }) {
+        const f = (t - start) / .92;
+        const remaining = Math.max(0, 1 - f);
+        const left = x * w - side * h * .72 * remaining;
+        const top = y * h - h * .47 * remaining;
+        const tail = Math.min(1, f * 4, remaining * 6);
+        ctx.globalAlpha = Math.min(1, (1.55 - f) * 2);
+        if (tail > 0) {
+            const tx = left - side * h * .19 * tail, ty = top - h * .124 * tail;
+            const light = ctx.createLinearGradient(tx, ty, left, top);
+            light.addColorStop(0, "transparent");
+            light.addColorStop(1, "#fff6c4");
+            ctx.strokeStyle = light;
+            ctx.lineWidth = Math.max(.9, h * .0025);
+            ctx.beginPath();
+            ctx.moveTo(tx, ty);
+            ctx.lineTo(left, top);
+            ctx.stroke();
+        }
+        halo(ctx, left, top, h * (f > 1 ? .06 : .025), "#ffba56c5");
+        disk(ctx, left, top, .003 * h, "#fffbda");
+        ctx.globalAlpha = 1;
+    }
+
+    function draw(dt) {
+        t += dt;
+        eye.x += (eye.tx - eye.x) * (1 - exp(-dt * 3));
+        eye.y += (eye.ty - eye.y) * (1 - exp(-dt * 3));
+        ctx.drawImage(sky, 0, 0);
+        for (const p of sparks) {
+            const y = p.y * .37;
+            const alpha = (1 - y / .37) * (.48 + .34 * sin(t * .87 + p.phase));
+            ctx.globalAlpha = alpha;
+            disk(ctx, w * p.x, h * y, Math.max(.42, h * p.size * .001), "#fff3df");
+        }
+        ctx.globalAlpha = 1;
+        mountains();
+        dune(1, .614, .87, .135, "#b24e59", "#4b204a", "#ffac666b");
+        dune(2, .637, .28, .141, "#8a3852", "#361a40", "#ff965f9c");
+        dune(3, .746, .702, .124, "#5b264a", "#23132f", "#ec6a50ae");
+        dune(4, .795, .139, .132, "#331837", "#130e26", "#c6474f77");
+        dune(5, .887, .84, .115, "#23122e", "#100e22", "#923a503a");
+        for (let i = 0; i < 44; i++) {
+            const p = sparks[i];
+            const x = (p.x + t * (.01 + .002 * p.size)) % 1;
+            const y = .69 + p.y * .31 + .018 * sin(p.phase + .47 * t);
+            ctx.globalAlpha = .29 + .26 * sin(p.phase + t * .8);
+            disk(ctx, x * w, y * h, Math.max(.55, h * .00125 * p.size), "#ffbf73");
+        }
+        ctx.globalAlpha = 1;
+        while (comets.length && t - comets[0].start >= 1.42) comets.shift();
+        for (const comet of comets) meteor(comet);
+    }
+
+    const step = 1000 / 24;
+    let pending = 0, last = 0, next = 0;
+    function tick(now) {
+        if (document.hidden) return;
+        if (now >= next) {
+            draw(last ? Math.min((now - last) / 1000, .1) : 0);
+            last = now;
+            next = now - next > step ? now + step : next + step;
+        }
+        pending = requestAnimationFrame(tick);
+    }
+    function resume() {
+        cancelAnimationFrame(pending);
+        last = next = 0;
+        if (!document.hidden) pending = requestAnimationFrame(tick);
+    }
+    window.addEventListener("resize", resize);
+    document.addEventListener("visibilitychange", resume);
+    resize();
+    resume();
+})();
+</script>
+</body>
+</html>

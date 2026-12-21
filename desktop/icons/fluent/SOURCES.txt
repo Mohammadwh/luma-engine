@@ -1,0 +1,97 @@
+Microsoft Fluent UI System Icons · @fluentui/svg-icons 1.1.348 (MIT)
+https://github.com/microsoft/fluentui-system-icons
+https://registry.npmjs.org/@fluentui/svg-icons/-/svg-icons-1.1.348.tgz
+SHA-512 (base64) NbIPFqGAf8FhYumpsuuUw5/vEaFmZZ9mY9WcWw5/c/uOlzpHYObDhoHVibHBZ2ciF2fGOpnU5Sgp2soRLL5kTQ==
+
+Adaptations: color fills on archive and cube, a third wave for the loudest
+volume level, and a network socket on the Ethernet display.
+
+Luma asset  Original file in package/icons/
+line-music.svg  music_note_2_24_regular.svg
+line-archive.svg  folder_zip_24_regular.svg
+line-extract.svg  arrow_upload_24_regular.svg
+line-link.svg  link_24_regular.svg
+line-font.svg  text_font_24_regular.svg
+line-x.svg  dismiss_24_regular.svg
+line-minus.svg  subtract_24_regular.svg
+line-square.svg  square_24_regular.svg
+line-restore.svg  square_multiple_24_regular.svg
+line-plus-circle.svg  add_circle_24_regular.svg
+line-plus.svg  add_24_regular.svg
+line-arrow-left.svg  arrow_left_24_regular.svg
+line-arrow-right.svg  arrow_right_24_regular.svg
+line-arrow-up.svg  arrow_up_24_regular.svg
+line-arrow-down.svg  arrow_down_24_regular.svg
+line-arrow-down-up.svg  arrow_sort_24_regular.svg
+line-chevron-up.svg  chevron_up_24_regular.svg
+line-chevron-down.svg  chevron_down_24_regular.svg
+line-chevron-right.svg  chevron_right_24_regular.svg
+line-chevron-left.svg  chevron_left_24_regular.svg
+line-home.svg  home_24_regular.svg
+line-search.svg  search_24_regular.svg
+line-copy.svg  copy_24_regular.svg
+line-scissors.svg  cut_24_regular.svg
+line-clipboard.svg  clipboard_24_regular.svg
+line-rename.svg  rename_24_regular.svg
+line-trash.svg  delete_24_regular.svg
+line-grid.svg  grid_24_regular.svg
+line-list.svg  list_24_regular.svg
+line-ellipsis.svg  more_horizontal_24_regular.svg
+line-clock.svg  clock_24_regular.svg
+line-folder.svg  folder_24_regular.svg
+line-file.svg  document_24_regular.svg
+line-download.svg  arrow_download_24_regular.svg
+line-image.svg  image_24_regular.svg
+line-camera.svg  camera_24_regular.svg
+line-video-camera.svg  video_24_regular.svg
+line-hard-drive.svg  hard_drive_24_regular.svg
+line-terminal.svg  window_console_20_regular.svg
+line-refresh-cw.svg  arrow_sync_24_regular.svg
+line-ethernet.svg  desktop_24_regular.svg
+line-globe.svg  globe_24_regular.svg
+line-edit.svg  edit_24_regular.svg
+line-gamepad.svg  games_24_regular.svg
+line-saver.svg  battery_saver_24_regular.svg
+line-access.svg  accessibility_24_regular.svg
+line-mic.svg  mic_24_regular.svg
+line-mic-off.svg  mic_off_24_regular.svg
+line-headphones.svg  headphones_24_regular.svg
+line-keyboard.svg  keyboard_24_regular.svg
+line-mouse.svg  cursor_24_regular.svg
+line-speaker.svg  speaker_box_24_regular.svg
+line-mixer.svg  options_24_regular.svg
+line-wifi-low.svg  wifi_3_24_regular.svg
+line-wifi-mid.svg  wifi_2_24_regular.svg
+line-wifi.svg  wifi_1_24_regular.svg
+line-wifi-off.svg  wifi_off_24_regular.svg
+line-bluetooth.svg  bluetooth_24_regular.svg
+line-monitor.svg  desktop_24_regular.svg
+line-volume-0.svg  speaker_0_24_regular.svg
+line-volume-1.svg  speaker_1_24_regular.svg
+line-volume-2.svg  speaker_2_24_regular.svg
+line-volume-3.svg  speaker_2_24_regular.svg
+line-volume-x.svg  speaker_mute_24_regular.svg
+line-bell.svg  alert_24_regular.svg
+line-user.svg  person_24_regular.svg
+line-lock.svg  lock_closed_24_regular.svg
+line-moon.svg  weather_moon_24_regular.svg
+line-airplane.svg  airplane_24_regular.svg
+line-check.svg  checkmark_24_regular.svg
+line-sun.svg  weather_sunny_24_regular.svg
+line-settings.svg  settings_24_regular.svg
+line-battery.svg  battery_7_24_regular.svg
+line-power.svg  power_24_regular.svg
+line-logout.svg  sign_out_24_regular.svg
+line-restart.svg  arrow_counterclockwise_24_regular.svg
+app-folder.svg  document_folder_24_color.svg
+app-photos.svg  image_48_color.svg
+app-gear.svg  settings_48_color.svg
+app-planet.svg  planet_32_color.svg
+app-music.svg  headphones_48_color.svg
+app-terminal.svg  code_block_48_color.svg
+app-code.svg  code_24_color.svg
+app-cube.svg  cube_48_filled.svg
+app-mail.svg  mail_48_color.svg
+app-browser.svg  globe_24_color.svg
+app-archive.svg  box_48_filled.svg
+app-wallpaper.svg  design_ideas_48_color.svg

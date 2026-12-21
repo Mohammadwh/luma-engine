@@ -12,6 +12,9 @@
 
 class WallpaperLibraryTest final : public QObject {
     Q_OBJECT
+    int opened = 0;
+public:
+    Q_INVOKABLE bool openWallpapers() { ++opened; return true; }
 private slots:
     void collectionsAndPlayback() {
         QTemporaryDir tmp;
@@ -87,6 +90,71 @@ private slots:
         QVERIFY(broken.open(QIODevice::ReadOnly));
         QCOMPARE(broken.readAll(),QByteArray("{broken"));
     }
+    void bookmarksKeepCurrentSlideshow() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        qputenv("XDG_CONFIG_HOME",tmp.path().toUtf8());
+        qputenv("HOME",tmp.path().toUtf8());
+        Appearance store;
+        WallpaperLibrary lib(&store,tmp.path(),false);
+        QImage image(128,72,QImage::Format_RGB32);
+        image.fill(Qt::cyan);
+        const auto photo=QUrl::fromLocalFile(tmp.filePath("A blue morning.png"));
+        const auto second=QUrl::fromLocalFile(tmp.filePath("An evening.png"));
+        const auto clip=QUrl::fromLocalFile(tmp.filePath("Eclipse.mp4"));
+        const auto poster=QUrl::fromLocalFile(clip.toLocalFile()+".jpg");
+        QVERIFY(image.save(photo.toLocalFile()));
+        QVERIFY(image.save(second.toLocalFile()));
+        QVERIFY(QFile::copy(QStringLiteral(LUMA_QML_DIR "/motion/eclipse.mp4"),clip.toLocalFile()));
+        QVERIFY(lib.create("My slideshow",false));
+        QVERIFY(lib.add({photo,second}));
+        QVERIFY(lib.playback(true));
+        const auto current=store.wallpaperUrl();
+        QVERIFY(lib.makeAlbum("A new album"));
+        QVERIFY(!lib.makeAlbum("A new album"));
+        QVERIFY(!lib.makeAlbum("   "));
+        QVERIFY(!lib.storeIn("No album",photo));
+        QVERIFY(!lib.storeIn("A new album",QUrl("https://example.org/test.mp4")));
+        QVERIFY(lib.storeIn("A new album",clip));
+        QVERIFY(lib.storeIn("A new album",clip));
+        QCOMPARE(lib.entries("A new album").size(),1);
+        QVERIFY(lib.entries("A new album").first().toMap()["thumb"].toUrl().isEmpty());
+        QVERIFY(image.save(poster.toLocalFile(),"PNG"));
+        QVERIFY(lib.storeIn("A new album",photo));
+        QCOMPARE(lib.title,QString("My slideshow"));
+        QCOMPARE(store.wallpaperUrl(),current);
+        QVERIFY(store.options()["rotationEnabled"].toBool());
+
+        WallpaperLibrary reloaded(&store,tmp.path(),false);
+        QCOMPARE(reloaded.title,lib.title);
+        const auto rows=reloaded.entries("A new album");
+        QCOMPARE(rows.size(),2);
+        QCOMPARE(rows[0].toMap()["name"].toString(),QString("Eclipse"));
+        QVERIFY(rows[0].toMap()["live"].toBool());
+        QCOMPARE(rows[0].toMap()["thumb"].toUrl(),poster);
+        QCOMPARE(rows[1].toMap()["name"].toString(),QString("A blue morning"));
+        QVERIFY(!rows[1].toMap()["live"].toBool());
+        QCOMPARE(rows[1].toMap()["thumb"].toUrl(),photo);
+        QVERIFY(reloaded.select(reloaded.names().indexOf("A new album")));
+        QVERIFY(!store.options()["rotationEnabled"].toBool());
+        QVERIFY(!reloaded.playback(true)); // one image plus a video
+        QVERIFY(reloaded.choose(clip));
+        QCOMPARE(store.wallpaperUrl(),clip);
+        QVERIFY(reloaded.storeIn("A new album",second));
+        QVERIFY(reloaded.playback(true));
+        QCOMPARE(store.wallpaperUrl(),photo);
+        QVERIFY(reloaded.advance());
+        QCOMPARE(store.wallpaperUrl(),second);
+        QVERIFY(reloaded.advance());
+        QCOMPARE(store.wallpaperUrl(),photo);
+        QVERIFY(QFile::remove(clip.toLocalFile()));
+        QVERIFY(reloaded.pictures().first().toMap()["missing"].toBool());
+        QVERIFY(reloaded.storeIn("A new album",clip,true));
+        QVERIFY(reloaded.storeIn("A new album",second,true));
+        QVERIFY(QFileInfo::exists(second.toLocalFile()));
+        QCOMPARE(reloaded.pictures().size(),1);
+        QVERIFY(!store.options()["rotationEnabled"].toBool());
+    }
     void gallery() {
         QTemporaryDir tmp;
         qputenv("XDG_CONFIG_HOME",tmp.path().toUtf8());
@@ -99,21 +167,32 @@ private slots:
         for (const auto &row:lib.builtins()) QVERIFY(img.save(row.toMap()["url"].toUrl().toLocalFile(),"PNG"));
         QQuickView view;
         view.rootContext()->setContextProperty("wallpaperLibrary",&lib);
+        view.rootContext()->setContextProperty("appActions",this);
         view.rootContext()->setContextProperty("lumaAppearance",&store);
         view.setSource(QUrl::fromLocalFile(QStringLiteral(LUMA_QML_DIR "/BackgroundGallery.qml")));
         QCOMPARE(view.status(),QQuickView::Ready);
         auto *item=view.rootObject();
         QVERIFY(item);
+        QVERIFY(!item->findChild<QObject *>("wall-search"));
+        QVERIFY(!item->findChild<QObject *>("wall-go"));
+        auto *openApp=item->findChild<QQuickItem *>("wall-open-app");
+        QVERIFY(openApp);
+        QVERIFY(openApp->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(openApp,"clicked"));
+        QCOMPARE(opened,1);
+        const auto clip=QUrl::fromLocalFile(QStringLiteral(LUMA_QML_DIR "/motion/eclipse.mp4"));
+        QVERIFY(lib.storeIn("Luma",clip));
         view.setResizeMode(QQuickView::SizeRootObjectToView);
         view.resize(466,900);
         view.show();
         for (auto width : {466,1120}) {
             view.resize(width,900);
             item->setWidth(width);
-            for (int i=0;i<3;i++) {
+            for (int i=0;i<2;i++) {
                 QVERIFY(item->setProperty("tab",i));
                 QTest::qWait(55);
                 QVERIFY(item->implicitHeight()>80);
+                QCOMPARE(item->property("rows").toList().size(), i ? 6 : 5);
             }
         }
     }

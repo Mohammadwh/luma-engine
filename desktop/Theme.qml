@@ -67,7 +67,7 @@ QtObject {
     readonly property bool taskbarLeft: options.taskbarLeft ?? false
     readonly property bool showSearch: options.showSearch ?? true
     readonly property url defaultWallpaper: Qt.resolvedUrl("wallpaper.png")
-    readonly property bool videoBackground: /\.(mp4|m4v|mov|webm|mkv)$/i.test(options.wallpaper || "")
+    readonly property bool videoBackground: /\.(mp4|m4v|mov|webm|mkv|html?|pkg|json)$/i.test(options.wallpaper || "")
     readonly property url wallpaperUrl: options.wallpaper && !videoBackground ? store.wallpaperUrl : defaultWallpaper
     readonly property real wallpaperDim: (options.dim ?? 0) / 100
 
@@ -76,15 +76,33 @@ QtObject {
         const letter = shortcutKeys[index];
         return letter && letter !== "-" ? prefix + "Win+" + letter : "";
     }
-    function icon(name) {
-        return themedIcon(Qt.resolvedUrl("icons/" + name + ".svg"));
+    readonly property int iconPack: options.iconPack ?? 0
+
+    function packToken(pack) {
+        return pack === 2 && options.customIconPack ? options.customIconPack : "fluent";
     }
 
-    function themedIcon(url) {
+    function glyph(name, pack, color) {
+        if (pack === 1 || typeof lumaIconKeys === "undefined" || lumaIconKeys[name] !== true)
+            return "";
+        return "image://lumaaccent/line/" + packToken(pack) + "/" + name + "/" + color.toString().slice(1);
+    }
+
+    function icon(name) { return packIcon(name, iconPack); }
+
+    function packIcon(name, pack) {
+        return themedIcon(Qt.resolvedUrl("icons/" + name + ".svg"), pack);
+    }
+
+    function themedIcon(url, pack = iconPack) {
         if (!url || typeof lumaIconSources === "undefined")
             return url || "";
         const name = lumaIconSources[url.toString()];
         if (typeof name !== "string")
+            return url;
+        if (pack !== 1 && typeof lumaIconKeys !== "undefined")
+            return Qt.resolvedUrl("image://lumaaccent/app/" + packToken(pack) + "/" + name);
+        if (name !== "folder" && name !== "planet")
             return url;
         // Including the accent in the URL invalidates Qt Quick's image cache
         // as soon as the appearance store changes.

@@ -1,10 +1,9 @@
 #pragma once
 #include "Appearance.h"
-#include <QProcess>
 #include <QMap>
 
-// Only the shell owns a slideshow timer. Settings manages local, ordered
-// collections and starts explicit online requests in an isolated helper.
+// Settings and Luma Wallpaper share ordered collections. Only the desktop
+// shell owns a slideshow timer, and only still images participate in it.
 class WallpaperLibrary final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList builtins READ builtins CONSTANT)
@@ -12,20 +11,17 @@ class WallpaperLibrary final : public QObject {
     Q_PROPERTY(int selected READ selected NOTIFY changed)
     Q_PROPERTY(QVariantList pictures READ pictures NOTIFY changed)
     Q_PROPERTY(QString message READ message NOTIFY statusChanged)
-    Q_PROPERTY(bool busy READ busy NOTIFY statusChanged)
-    Q_PROPERTY(bool more READ more NOTIFY statusChanged)
-    Q_PROPERTY(QVariantList online READ online NOTIFY statusChanged)
 public:
     WallpaperLibrary(Appearance *store, QString assets, bool shell);
-    ~WallpaperLibrary() override;
     QVariantList builtins() const { return bundled; }
     QStringList names() const { return albums.keys(); }
     int selected() const { return names().indexOf(title); }
-    QVariantList pictures() const;
+    QVariantList pictures() const { return entries(title); }
     QString message() const { return status; }
-    bool busy() const { return job != nullptr; }
-    bool more() const { return hasMore; }
-    QVariantList online() const { return results; }
+    // Adding bookmarks from another app must not change the active slideshow.
+    QVariantList entries(const QString &album) const;
+    bool makeAlbum(const QString &name);
+    bool storeIn(const QString &album, const QUrl &file, bool remove = false);
     Q_INVOKABLE bool select(int index);
     Q_INVOKABLE bool create(const QString &name, bool rename);
     Q_INVOKABLE bool erase();
@@ -35,9 +31,6 @@ public:
     Q_INVOKABLE bool advance();
     Q_INVOKABLE bool advanceOn(const QString &output);
     Q_INVOKABLE bool playback(bool play);
-    Q_INVOKABLE void search(const QString &term, bool next);
-    Q_INVOKABLE void download(int index, bool apply, const QString &output = {});
-    Q_INVOKABLE void cancel();
 signals:
     void changed();
     void statusChanged();
@@ -45,7 +38,6 @@ private:
     friend class WallpaperLibraryTest;
     void reload();
     void schedule();
-    void request(const QStringList &args, bool apply, const QString &output = {});
     bool write(const QMap<QString,QStringList> &next,const QString &selected);
     bool report(const QString &text);
     QString resolve(const QString &path) const;
@@ -53,13 +45,11 @@ private:
     bool valid(const QString &path) const;
     bool canRotate() const;
     Appearance *appearance;
-    QString root, config, title, status, lastQuery;
+    QString root, config, title, status;
     QMap<QString,QStringList> albums;
     QByteArray revision;
-    QVariantList bundled, results;
-    QTimer rotation, refresh, deadline;
+    QVariantList bundled;
+    QTimer rotation, refresh;
     QFileSystemWatcher watcher;
-    QProcess *job = nullptr;
-    int page = 0;
-    bool isShell, hasMore = false;
+    bool isShell;
 };

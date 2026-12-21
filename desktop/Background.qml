@@ -61,13 +61,14 @@ Rectangle {
     }
     readonly property var pausedScreens: typeof desk !== "undefined" && desk ? desk.fullscreenOutputs || [] : []
     readonly property bool obscured: Theme.gaming || pausedScreens.includes("*") || pausedScreens.includes(Screen.name)
-    WallpaperView { anchors.fill: parent; suspended: desktop.obscured }
+    WallpaperView { id: wallpaper; anchors.fill: parent; suspended: desktop.obscured }
     AppMenu { id: menu }
     MouseArea {
         id: pad
         anchors.fill: parent
         acceptedButtons: Qt.RightButton | Qt.LeftButton
         preventStealing: true
+        hoverEnabled: (wallpaper.web || wallpaper.scene) && !desktop.obscured
         onPressed: mouse => {
             desktop.finish(true);
             fade.stop();
@@ -78,6 +79,7 @@ Rectangle {
             if (!(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) desktop.selected = [];
         }
         onPositionChanged: mouse => {
+            if (hoverEnabled && !pressedButtons) wallpaper.pointer(mouse.x, mouse.y, false);
             if (!(pressedButtons & Qt.LeftButton)) return;
             const from = desktop.start;
             if (!desktop.dragging && Math.hypot(from.x-mouse.x,from.y-mouse.y) < 4) return;
@@ -103,6 +105,8 @@ Rectangle {
         onReleased: desktop.finish(false)
         onCanceled: desktop.finish(true)
         onClicked: mouse => {
+            if (hoverEnabled && mouse.button === Qt.LeftButton && Math.hypot(mouse.x-desktop.start.x, mouse.y-desktop.start.y) < 4)
+                wallpaper.pointer(mouse.x, mouse.y, true);
             if (mouse.button === Qt.RightButton) {
                 desktop.selected = [];
                 desk.contextMenu("desktop", Qt.point(mouse.x, mouse.y));

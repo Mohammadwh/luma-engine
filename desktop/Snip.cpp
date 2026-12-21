@@ -1,4 +1,6 @@
 #include "Snip.h"
+#include "AccentIcons.h"
+#include <QFileInfo>
 #include "SnipLens.h"
 #include "Appearance.h"
 
@@ -106,6 +108,7 @@ int runSnip(QGuiApplication &app, const QStringList &args, const QUrl &qml) {
             QCoreApplication::quit();
     });
     QObject::connect(screen, &QScreen::geometryChanged, &view, &QCoreApplication::quit);
+    AccentIcons::install(view.engine(), QFileInfo(qml.toLocalFile()).dir().filePath("icons"));
     view.setSource(qml);
     if (view.status() != QQuickView::Ready || !view.rootObject())
         return 3;
