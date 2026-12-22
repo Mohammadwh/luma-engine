@@ -61,6 +61,8 @@ TestCase {
     function test_pagination() {
         const app = createTemporaryObject(appComponent, test)
         verify(app !== null)
+        // A previous run may have saved Steam as the last provider.
+        app.switchSource("lively")
         const grid = findChild(app, "wall-grid")
         verify(grid !== null)
         tryCompare(grid, "count", 24)

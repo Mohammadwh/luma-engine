@@ -26,6 +26,18 @@ private slots:
         QVERIFY(out.value("Wallpaper").toBool());
         QVERIFY(!out.value("ShowPower").toBool());
     }
+    void packagedTemplates() {
+        auto encode = [](QVariant id, bool custom = false) {
+            return QJsonDocument::fromJson(LoginSettings::encoded({{"Template",id}},custom)).object();
+        };
+        for (int id : {1, 2, 3}) {
+            QCOMPARE(encode(id).value("Template").toInt(),id);
+            QVERIFY(!encode(id,true).contains("Template"));
+        }
+        for (const auto &bad : QVariantList{0,-1,4,true,1.5,QStringLiteral("file:///tmp/test.qml")})
+            QVERIFY(!encode(bad).contains("Template"));
+    }
+
     void enfieldOptIn() {
         const auto profile = [](const QVariant &value, bool withPicture) {
             return QJsonDocument::fromJson(LoginSettings::encoded({{"Enfield", value}}, withPicture)).object();

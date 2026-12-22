@@ -14,10 +14,26 @@ Rectangle {
     property bool enfield: false
     property url wallpaper: Qt.resolvedUrl("wallpaper.png")
     readonly property url fallbackWallpaper: Qt.resolvedUrl("wallpaper.png")
-    property int placement: 0
-    property int style: 0
-    property int dimming: 24
-    property bool showClock: true
+    // Only these packaged assets can be selected by a numeric profile value.
+    // A custom poster from the host takes precedence, including for Enfield.
+    property int templateId: 0
+    property bool customWallpaper: false
+    readonly property bool eclipseLayout: templateId === 1
+    readonly property bool bloomLayout: templateId === 2
+    readonly property bool sunriseLayout: templateId === 3
+    readonly property bool fluent: eclipseLayout || bloomLayout || sunriseLayout
+    readonly property real nameInset: eclipseLayout && showAvatar ? 91 : 0
+    readonly property url selectedWallpaper: {
+        if (customWallpaper || enfield) return wallpaper
+        if (eclipseLayout) return Qt.resolvedUrl("login-eclipse.jpg")
+        if (bloomLayout) return Qt.resolvedUrl("login-bloom.jpg")
+        if (sunriseLayout) return Qt.resolvedUrl("login-sunrise.jpg")
+        return wallpaper
+    }
+    property int placement: eclipseLayout ? 1 : sunriseLayout ? 2 : 0
+    property int style: eclipseLayout || bloomLayout ? 1 : 0
+    property int dimming: fluent ? 4 : 24
+    property bool showClock: !bloomLayout
     property bool clock12: false
     property bool showPower: true
     property bool showAvatar: true
@@ -37,12 +53,15 @@ Rectangle {
     readonly property color line: Qt.alpha(ink,.18)
     readonly property color base: Qt.hsla(Math.max(0,surface.hslHue),surface.hslSaturation,
                                          Math.min(.22,surface.hslLightness),1)
-    readonly property color tint: Qt.hsla(Math.max(0,accent.hslHue),accent.hslSaturation,.79,1)
+    readonly property color tint: fluent ? Qt.lighter(accent,1.18)
+                                       : Qt.hsla(Math.max(0,accent.hslHue),accent.hslSaturation,.79,1)
     readonly property color solid: Qt.hsla(Math.max(0,accent.hslHue),accent.hslSaturation,
                                           Math.min(.45,Math.max(.33,accent.hslLightness)),1)
-    readonly property color field: Qt.tint(base,"#75030913")
-    readonly property real magnification: Math.max(.01,Math.min(preview ? width / 1440 : 1,
-                                                       width / 450,height / (preview ? 810 : 610)))
+    readonly property color field: fluent ? Qt.alpha(base,.73) : Qt.tint(base,"#75030913")
+    readonly property real magnification: Math.max(.01, fluent
+        ? Math.min(preview ? width / 1280 : Math.max(1,Math.min(1.4,width / 1280,height / 720)),
+                   width / 450,height / (preview ? 720 : 610))
+        : Math.min(preview ? width / 1440 : 1,width / 450,height / (preview ? 810 : 610)))
     property date now: new Date()
     Timer {
         running: face.visible && face.showClock
@@ -58,19 +77,21 @@ Rectangle {
     // a GPU-dependent blur shader, including in SDDM software rendering.
     Image {
         id: backdrop
+        objectName: "login-backdrop"
         property bool usingFallback: false
         anchors.fill: parent
-        source: usingFallback ? face.fallbackWallpaper : face.wallpaper
+        source: usingFallback ? face.fallbackWallpaper : face.selectedWallpaper
         onStatusChanged: if (status === Image.Error && source.toString() !== face.fallbackWallpaper.toString()) usingFallback = true
         Connections {
             target: face
-            function onWallpaperChanged() { backdrop.usingFallback = false }
+            function onSelectedWallpaperChanged() { backdrop.usingFallback = false }
         }
         asynchronous: true
         autoTransform: true
         smooth: true
         fillMode: Image.PreserveAspectCrop
-        sourceSize.width: face.style === 1 ? (face.preview ? 720 : 1920) : 180
+        sourceSize.width: face.fluent ? (face.preview ? 720 : 2560)
+                         : face.style === 1 ? (face.preview ? 720 : 1920) : 180
     }
     // Keep the static image mounted under optional media. Neither a missing
     // multimedia plugin nor a bad frame can disrupt the credential form.
@@ -82,7 +103,7 @@ Rectangle {
         focus: false
         asynchronous: true
         active: face.enfield && !face.preview && face.visible
-        source: "file:///usr/local/lib/luma-0.14.0/share/luma/desktop/Enfield.qml"
+        source: "file:///usr/local/lib/luma-0.14.1/share/luma/desktop/Enfield.qml"
     }
     Rectangle {
         anchors.fill: parent
@@ -91,6 +112,7 @@ Rectangle {
     }
     Rectangle {
         anchors.fill: parent
+        opacity: face.fluent ? .24 : 1
         gradient: Gradient {
             GradientStop { position: 0; color: "#78040a16" }
             GradientStop { position: .44; color: "#29040a16" }
@@ -148,29 +170,70 @@ Rectangle {
         transformOrigin: Item.TopLeft
         readonly property int margin: Math.min(48,Math.round(width*.032))
         readonly property int shift: (face.placement === 1 ? -1 : face.placement === 2 ? 1 : 0)
-                                     * Math.max(0,Math.min(width*.23,(width-form.width)/2-margin))
+                                     * Math.max(0,Math.min(width * (face.eclipseLayout ? .5 : face.sunriseLayout ? .285 : .23),
+                                                           (width-form.width)/2-margin))
+        Row {
+            id: brand
+            visible: face.fluent
+            spacing: 8
+            x: face.eclipseLayout ? plane.margin : Math.round(plane.margin * .7)
+            y: face.eclipseLayout ? footerLoader.y + 10 : Math.round(plane.margin * .6)
+            Item {
+                visible: !face.eclipseLayout
+                width: 26; height: 28
+                Repeater {
+                    model: face.sunriseLayout ? 3 : 4
+                    Rectangle {
+                        required property int index
+                        width: face.sunriseLayout ? 8 : 12
+                        height: face.sunriseLayout ? 15 : 12
+                        x: face.sunriseLayout ? 9 + (index-1)*8 : (index%2)*14
+                        y: face.sunriseLayout ? (index === 1 ? 2 : 11) : 1 + Math.floor(index/2)*14
+                        radius: width/2
+                        rotation: face.sunriseLayout ? (index-1)*47 : 0
+                        color: face.sunriseLayout ? "white" : "#15a7ff"
+                    }
+                }
+            }
+            Label {
+                text: "Luma"; font.pixelSize: face.eclipseLayout ? 19 : 23
+                height: 28; font.weight: Font.DemiBold
+                style: Text.Raised; styleColor: "#55000000"
+            }
+        }
         Column {
             id: clock
+            objectName: "login-clock"
+            readonly property bool split: face.sunriseLayout && face.placement === 2 && form.x > 470
+            readonly property bool flushLeft: face.eclipseLayout || split
             visible: face.showClock
             spacing: 3
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.horizontalCenterOffset: plane.shift
-            y: Math.max(14,Math.min(parent.height*.115,(form.y-height)*.68))
+            width: split ? form.x - 2 * plane.margin : Math.min(425,plane.width-2*plane.margin)
+            x: flushLeft ? plane.margin : Math.max(plane.margin,Math.min(plane.width-width-plane.margin,form.x+(form.width-width)/2))
+            y: split ? plane.height * .34 : face.eclipseLayout ? plane.height * .07
+               : Math.max(14,Math.min(parent.height*.115,(form.y-height)*.68))
             Label {
-                anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width
+                horizontalAlignment: clock.flushLeft ? Text.AlignLeft : Text.AlignHCenter
                 text: Qt.formatTime(face.now, face.clock12 ? "h:mm AP" : "HH:mm")
                 font.family: motion.item?.clockFamily || Qt.application.font.family
-                font.pixelSize: Math.max(42,Math.min(84,Math.round(plane.height*.083)))
+                font.pixelSize: clock.split ? 96 : face.eclipseLayout ? 69
+                                : Math.max(42,Math.min(84,Math.round(plane.height*.083)))
                 font.weight: Font.Light
                 font.letterSpacing: -2
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 34
                 style: Text.Raised
                 styleColor: "#50000000"
             }
             Label {
-                anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width
+                horizontalAlignment: clock.flushLeft ? Text.AlignLeft : Text.AlignHCenter
                 text: Qt.formatDate(face.now,"dddd, MMMM d")
-                font.pixelSize: 18
-                font.weight: Font.Medium
+                font.pixelSize: clock.split ? 31 : face.eclipseLayout ? 22 : 18
+                font.weight: face.fluent ? Font.Normal : Font.Medium
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 14
                 style: Text.Raised
                 styleColor: "#88000000"
             }
@@ -178,33 +241,37 @@ Rectangle {
         Item {
             id: form
             objectName: "login-shared-form"
-            width: 360
-            height: face.showAvatar ? 337 : 202
+            width: face.eclipseLayout || face.bloomLayout ? 380 : 360
+            height: face.eclipseLayout || !face.showAvatar ? 202 : face.bloomLayout ? 390 : 337
             anchors.centerIn: parent
             anchors.horizontalCenterOffset: plane.shift
-            anchors.verticalCenterOffset: face.showClock ? 44 : -8
+            anchors.verticalCenterOffset: face.eclipseLayout || clock.split ? 0 : face.showClock ? 44 : -8
             Rectangle {
                 anchors.fill: parent
                 anchors.margins: -12
-                radius: 25
+                radius: face.fluent ? 16 : 25
                 visible: face.style !== 1
-                color: face.style === 2 ? Qt.alpha(face.base,.93) : Qt.alpha(face.base,.15)
-                border.color: face.style === 2 ? face.line : Qt.alpha(face.ink,.075)
+                color: face.style === 2 ? Qt.alpha(face.base,.93) : Qt.alpha(face.base,face.fluent ? .51 : .15)
+                border.color: face.style === 2 ? face.line : Qt.alpha(face.ink,face.fluent ? .4 : .075)
             }
             Rectangle {
                 id: avatar
                 objectName: "login-shared-avatar"
                 visible: face.showAvatar
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: 13; width: 116; height: 116
+                x: face.eclipseLayout ? 20 : (form.width-width)/2
+                y: face.eclipseLayout ? -17 : face.bloomLayout ? 0 : 13
+                width: face.eclipseLayout ? 74 : face.bloomLayout ? 180 : 116
+                height: width
                 radius: width / 2
-                border.color: Qt.alpha(face.ink,.36)
+                border.color: Qt.alpha(face.ink,face.bloomLayout ? .9 : .36)
+                border.width: face.bloomLayout ? 1.5 : 1
                 gradient: Gradient {
-                    GradientStop { position: 0; color: Qt.tint(face.solid,"#73ffffff") }
-                    GradientStop { position: .55; color: face.solid }
-                    GradientStop { position: 1; color: Qt.darker(face.solid,1.5) }
+                    GradientStop { position: 0; color: face.fluent ? "#4dffffff" : Qt.tint(face.solid,"#73ffffff") }
+                    GradientStop { position: .55; color: face.fluent ? "#374576ba" : face.solid }
+                    GradientStop { position: 1; color: face.fluent ? "#552c3d6b" : Qt.darker(face.solid,1.5) }
                 }
                 Rectangle {
+                    visible: !face.fluent
                     anchors.fill: parent
                     anchors.margins: 4
                     radius: width / 2
@@ -212,11 +279,13 @@ Rectangle {
                     border.color: Qt.alpha(face.ink,.13)
                 }
                 Rectangle {
+                    visible: !face.fluent
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: 25; width: 35; height: width; radius: width / 2
                     color: "#e9ffffff"
                 }
                 Item {
+                    visible: !face.fluent
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: 66; width: 64; height: 27; clip: true
                     Rectangle {
@@ -224,12 +293,68 @@ Rectangle {
                         color: "#d9ffffff"
                     }
                 }
+                Canvas {
+                    anchors.fill: parent
+                    visible: face.fluent
+                    readonly property url landscape: Qt.resolvedUrl("login-sunrise.jpg")
+                    readonly property int design: face.templateId
+                    function refresh() {
+                        if (!visible) return
+                        if (face.sunriseLayout && !isImageLoaded(landscape) && !isImageLoading(landscape))
+                            loadImage(landscape)
+                        requestPaint()
+                    }
+                    onVisibleChanged: if (available) refresh()
+                    onDesignChanged: if (available) refresh()
+                    onAvailableChanged: if (available) refresh()
+                    onImageLoaded: requestPaint()
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.reset()
+                        ctx.scale(width/100,height/100)
+                        if (face.sunriseLayout && isImageLoaded(landscape)) {
+                            ctx.beginPath()
+                            ctx.arc(50,50,49,0,Math.PI*2)
+                            ctx.clip()
+                            ctx.drawImage(landscape,-60,-58,340,191)
+                        } else if (face.eclipseLayout) {
+                            for (const angle of [-66,66,-36,36,0]) {
+                                ctx.save()
+                                ctx.translate(50,70)
+                                ctx.rotate(angle*Math.PI/180)
+                                const petal = ctx.createLinearGradient(0,0,0,-52)
+                                petal.addColorStop(0,"#9d27ecff")
+                                petal.addColorStop(.5,"#bd346efa")
+                                petal.addColorStop(1,"#d1906bff")
+                                ctx.fillStyle = petal
+                                ctx.strokeStyle = "#90bcefff"
+                                ctx.lineWidth = .85
+                                ctx.beginPath()
+                                ctx.moveTo(0,0)
+                                const top = -52 + Math.abs(angle)*.26
+                                ctx.bezierCurveTo(-17,-8,-15,top+7,0,top)
+                                ctx.bezierCurveTo(15,top+7,17,-8,0,0)
+                                ctx.fill(); ctx.stroke()
+                                ctx.restore()
+                            }
+                        } else {
+                            ctx.beginPath()
+                            ctx.arc(50,38,12.5,0,Math.PI*2)
+                            ctx.moveTo(27,75)
+                            ctx.bezierCurveTo(29,48,71,48,73,75)
+                            ctx.strokeStyle = "#ffffff"
+                            ctx.lineWidth = 2.2
+                            ctx.lineCap = "round"
+                            ctx.stroke()
+                        }
+                    }
+                }
             }
             Loader {
                 objectName: "login-shared-credentials"
-                width: 320; height: 195
+                width: form.width - 40; height: 195
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: face.showAvatar ? 139 : 3
+                y: face.eclipseLayout || !face.showAvatar ? 3 : face.bloomLayout ? 192 : 139
                 sourceComponent: face.preview ? sample : face.signIn
                 focus: true
             }
@@ -257,8 +382,9 @@ Rectangle {
             padding: 11
             background: Rectangle {
                 radius: 10
-                color: powerButton.down ? Qt.alpha(face.ink,.2) : powerButton.hovered ? Qt.alpha(face.ink,.12) : Qt.alpha(face.base,.28)
-                border.color: powerButton.visualFocus ? face.tint : Qt.alpha(face.ink,.12)
+                color: powerButton.down ? Qt.alpha(face.ink,.2) : powerButton.hovered ? Qt.alpha(face.ink,.12)
+                       : face.fluent ? "transparent" : Qt.alpha(face.base,.28)
+                border.color: powerButton.visualFocus ? face.tint : face.fluent ? "transparent" : Qt.alpha(face.ink,.12)
             }
             onClicked: powerPopup.open()
         }
@@ -354,10 +480,16 @@ Rectangle {
         Item {
             Label {
                 text: face.previewName || "Luma"
-                width: parent.width; height: 44
-                horizontalAlignment: Text.AlignHCenter
+                x: face.nameInset
+                width: parent.width - x; height: face.eclipseLayout ? 34 : 44
+                horizontalAlignment: face.eclipseLayout ? Text.AlignLeft : Text.AlignHCenter
                 font.pixelSize: 27
-                font.weight: Font.DemiBold
+                font.weight: face.eclipseLayout || face.sunriseLayout ? Font.Normal : Font.DemiBold
+            }
+            Label {
+                visible: face.eclipseLayout
+                x: face.nameInset; y: 35; height: 19
+                text: "Local account"; color: face.soft
             }
             Rectangle {
                 y: 62; width: parent.width; height: 48; radius: 8
@@ -369,17 +501,22 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.right: parent.right; anchors.rightMargin: 5
                     height: 38; width: height; radius: 6
-                    color: face.solid
+                    color: face.fluent ? "transparent" : face.solid
                     Label { anchors.centerIn: parent; font.pixelSize: 23; text: "→"; color: "white" }
                 }
             }
-            Label { anchors.horizontalCenter: parent.horizontalCenter; y: 143; text: "Other user"; color: face.soft }
+            Label {
+                x: face.eclipseLayout ? 0 : (parent.width-width)/2
+                y: 143; text: face.fluent ? "Sign-in options" : "Other user"
+                color: face.fluent ? face.ink : face.soft
+            }
         }
     }
     Component {
         id: sampleFooter
         Item {
             Label {
+                visible: !face.fluent
                 anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
                 text: "Luma Eclipse   ▾"; font.pixelSize: 14
             }

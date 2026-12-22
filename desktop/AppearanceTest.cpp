@@ -798,6 +798,21 @@ class AppearanceTest : public QObject {
             if (name == "login") {
                 QTRY_VERIFY(item("login-editor"));
                 QTRY_VERIFY(item("login-apply"));
+                QTRY_VERIFY(item("login-preview"));
+                QCOMPARE(appearance.options().value("loginTemplate").toInt(),0);
+                const QList<int> placements{1,0,2};
+                for (int id = 1; id <= 3; ++id) {
+                    const auto card = QStringLiteral("login-template-%1").arg(id);
+                    QVERIFY(click(card));
+                    QTRY_COMPARE(appearance.options().value("loginTemplate").toInt(), id);
+                    QCOMPARE(appearance.options().value("loginLayout").toInt(), placements.at(id-1));
+                    QCOMPARE(appearance.options().value("loginClock").toBool(), id != 2);
+                    QTRY_COMPARE(item("login-preview")->property("templateId").toInt(), id);
+                    QTRY_VERIFY(item(card)->property("selected").toBool());
+                    QVERIFY(appearance.options().value("loginPicture").toString().isEmpty());
+                }
+                QVERIFY(appearance.undo());
+                QTRY_COMPARE(item("login-preview")->property("templateId").toInt(), 2);
             }
             if (name == "store") {
                 QTRY_VERIFY(item("appearance-store"));
@@ -931,7 +946,7 @@ int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     QQuickStyle::setStyle("Basic");
     QDir source(QStringLiteral(LUMA_QML_DIR));
-    for (const auto &file : source.entryList({"*.qml", "qmldir"}, QDir::Files)) {
+    for (const auto &file : source.entryList({"*.qml", "qmldir", "login-*.jpg"}, QDir::Files)) {
         if (!QFile::copy(source.filePath(file), temp.filePath(file)))
             return 1;
     }

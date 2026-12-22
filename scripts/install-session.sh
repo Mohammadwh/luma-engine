@@ -4,9 +4,9 @@ set -euo pipefail
 umask 022
 root="$(cd "$(dirname "$0")/.." && pwd)"
 stage="$(realpath -e "${1:-$root/build-session/stage}")"
-dest=/usr/local/lib/luma-0.14.0
+dest=/usr/local/lib/luma-0.14.1
 sessions=/usr/share/wayland-sessions
-entry="$sessions/luma-0.14.0.desktop"
+entry="$sessions/luma-0.14.1.desktop"
 if [[ $EUID != 0 ]]; then
     echo "Install as an administrator with sudo scripts/install-session.sh '$stage'" >&2
     exit 1
@@ -82,6 +82,12 @@ greeter=/usr/share/sddm/themes/luma-eclipse
 # a modified greeter or its user settings during a desktop upgrade.
 install_greeter=true
 refresh_greeter=()
+login_images=(login-eclipse.jpg login-bloom.jpg login-sunrise.jpg)
+for image in "${login_images[@]}"; do
+    test -s "$stage/share/luma/login/$image"
+    cmp -s "$stage/share/luma/login/$image" "$stage/share/luma/desktop/$image"
+done
+stock_greeter=true
 if [[ -e "$greeter" || -L "$greeter" ]]; then
     [[ -d "$greeter" && ! -L "$greeter" ]]
     install_greeter=false
@@ -92,8 +98,8 @@ for part in Main.qml LoginFace.qml metadata.desktop theme.conf wallpaper.png; do
         # Replace known, unmodified stock QML files as a matched pair.
         if [[ ${2:-} == --upgrade && ! -L "$greeter/$part" && -f "$greeter/$part" ]]; then
             digest=$(sha256sum "$greeter/$part" | cut -d' ' -f1)
-            if { [[ "$part" == Main.qml ]] && [[ "$digest" =~ ^(bb1ad276d36c567f99b6594cc17a83cd24993d643cf053a8b5c339fa5985609f|7cc77cfff0df816da6e8bd8d0a9dcd869ab32e65fedb14fb53a189facffcd758|22ac4f9b3d88dc4676b79ddb744917703b0c13ed0f2cf0d1dd1caa1a93a782ce|33bad8223d86f316dad6dd28ba691dde51031e137cc7122cb9e3759056dbebf5|e9f7d803d3022c2a65c8785cf1848f91a17f76986c15faa67ef2bdb67fdd4eca|41f3a97e38caf6445bd8b965e53c3375260928da0de987798738ac44ac9d51f2|f91d2ceefd1600c0e5f4bcb28896387933cf4b0df1c75e0388cbe59c24d682d6|18bb5c85cacf05771185a36f1d8e47e1e9a7b8f8e1a274692a14605bdf344aff)$ ]]; } ||
-               { [[ "$part" == LoginFace.qml ]] && [[ "$digest" =~ ^(80f0646fc6edb168c20ffe029a050b7874db6dcef6c342f194c2820d64b678ba|9ccf83e5bd824dda4c600d62b7cc2c10b4908d802afd54c37d7339ac141d7102)$ ]]; } ||
+            if { [[ "$part" == Main.qml ]] && [[ "$digest" =~ ^(bb1ad276d36c567f99b6594cc17a83cd24993d643cf053a8b5c339fa5985609f|7cc77cfff0df816da6e8bd8d0a9dcd869ab32e65fedb14fb53a189facffcd758|22ac4f9b3d88dc4676b79ddb744917703b0c13ed0f2cf0d1dd1caa1a93a782ce|33bad8223d86f316dad6dd28ba691dde51031e137cc7122cb9e3759056dbebf5|e9f7d803d3022c2a65c8785cf1848f91a17f76986c15faa67ef2bdb67fdd4eca|41f3a97e38caf6445bd8b965e53c3375260928da0de987798738ac44ac9d51f2|f91d2ceefd1600c0e5f4bcb28896387933cf4b0df1c75e0388cbe59c24d682d6|18bb5c85cacf05771185a36f1d8e47e1e9a7b8f8e1a274692a14605bdf344aff|6b37a048b6cfba0e418f2b24224b8c5d03d29c1053b5a4f579a910ed2c2debc1)$ ]]; } ||
+               { [[ "$part" == LoginFace.qml ]] && [[ "$digest" =~ ^(80f0646fc6edb168c20ffe029a050b7874db6dcef6c342f194c2820d64b678ba|9ccf83e5bd824dda4c600d62b7cc2c10b4908d802afd54c37d7339ac141d7102|4610bc2cbf0dd1a7c820080a01573f34ec853be95ccdee8cd01f0beff4d2b583)$ ]]; } ||
                { [[ "$part" == theme.conf ]] && [[ "$digest" == 36a1475a1c6bd20a33cf2af82e7f684c60ebec89761477c6f1bf733b49a2ef04 ]]; }; then
                 refresh_greeter+=("$part")
                 continue
@@ -102,6 +108,7 @@ for part in Main.qml LoginFace.qml metadata.desktop theme.conf wallpaper.png; do
         [[ ! -L "$greeter/$part" && -f "$greeter/$part" ]] && cmp -s "$stage/share/luma/login/$part" "$greeter/$part" || {
             if "$upgrade" || [[ -n $previous ]]; then
                 echo "Keeping customized greeter at $greeter ($part differs)." >&2
+                stock_greeter=false
                 refresh_greeter=()
                 break
             fi
@@ -110,6 +117,14 @@ for part in Main.qml LoginFace.qml metadata.desktop theme.conf wallpaper.png; do
         }
     fi
 done
+if "$stock_greeter" && ! "$install_greeter"; then
+    for image in "${login_images[@]}"; do
+        if [[ -L "$greeter/$image" || ( -e "$greeter/$image" && ! -f "$greeter/$image" ) ]]; then
+            echo "Unexpected sign-in asset at $greeter/$image." >&2
+            exit 1
+        fi
+    done
+fi
 test -x "$stage/bin/luma-login-theme"
 test -x "$stage/bin/luma-terminal"
 test -s "$stage/share/luma/desktop/luma.svg"
@@ -128,6 +143,9 @@ assets="$stage/share/luma/desktop"
 install -Dm644 "$stage/share/luma/lock/shell.qml" "$pending/share/luma/lock/shell.qml"
 install -m755 "$stage/bin/luma-terminal" "$stage/bin/luma-backgrounds" "$stage/bin/luma-login-theme" "$stage/bin/luma-store" "$pending/bin/"
 install -m644 "$assets/luma.svg" "$assets"/*.qml "$assets"/fonts.conf "$assets"/qmldir "$assets"/wallpaper.png "$pending/share/luma/desktop/"
+for image in "${login_images[@]}"; do
+    install -m644 "$assets/$image" "$pending/share/luma/desktop/"
+done
 install -d -m755 "$pending/share/luma/desktop/backgrounds"
 install -m644 "$assets"/backgrounds/*.webp "$pending/share/luma/desktop/backgrounds/"
 install -m644 "$assets"/{SceneShaders,SceneRenderer}.js "$pending/share/luma/desktop/"
@@ -223,8 +241,15 @@ if "$upgrade"; then
 fi
 mv -T "$pending" "$dest"
 if ! "$upgrade"; then install -m644 "$dest/share/luma/luma.desktop" "$entry"; fi
+if "$install_greeter"; then install -d -m755 "$greeter"; fi
+if "$stock_greeter"; then
+    for image in "${login_images[@]}"; do
+        if [[ ! -e "$greeter/$image" ]]; then
+            install -m644 "$stage/share/luma/login/$image" "$greeter/$image"
+        fi
+    done
+fi
 if "$install_greeter"; then
-    install -d -m755 "$greeter"
     install -m644 "$stage"/share/luma/login/{Main.qml,LoginFace.qml,metadata.desktop,theme.conf,wallpaper.png} "$greeter/"
 elif (( ${#refresh_greeter[@]} )); then
     # Back up all files before touching either, then replace atomically.
@@ -254,4 +279,4 @@ if [[ -f /var/lib/luma-update/schedule.json ]]; then
     "$dest/bin/luma-update" rebind >/dev/null || echo "Check the automatic update schedule in Settings." >&2
 fi
 if ! rmdir "$backup" 2>/dev/null; then echo "Previous files saved in $backup"; fi
-echo 'Luma (Eclipse 0.14.0) is now available in the session chooser.'
+echo 'Luma (Eclipse 0.14.1) is now available in the session chooser.'

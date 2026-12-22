@@ -57,7 +57,7 @@ Column {
         function onReady(spec) {
             if (page.active !== "store") return;
             if (spec.kind === "login") {
-                const options = Object.assign({},spec);
+                const options = Object.assign({},spec,{loginTemplate:0});
                 delete options.kind;
                 if (Theme.store.apply(options)) page.openGroup("login");
                 else page.storeError = "Could not save the login design.";
@@ -651,7 +651,7 @@ Column {
         width: parent.width
         spacing: 4
         Repeater {
-            model: page.current ? page.current.rows.filter(r => !r.key.startsWith("barStart") && !["barHeight","barFinish","iconPack"].includes(r.key) && ["color","choice","toggle","slider","font"].includes(r.kind)) : []
+            model: page.current ? page.current.rows.filter(r => !r.key.startsWith("barStart") && !["barHeight","barFinish","iconPack","loginTemplate"].includes(r.key) && ["color","choice","toggle","slider","font"].includes(r.kind)) : []
             PreferenceRow {
                 required property var modelData
                 field: modelData

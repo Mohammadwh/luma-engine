@@ -46,6 +46,35 @@ Item {
         }
         face.width=scene.width; face.height=scene.height; wait(50)
     }
+    function test_template_wallpapers() {
+        const files = ["login-eclipse.jpg", "login-bloom.jpg", "login-sunrise.jpg"]
+        const panel = findChild(face,"login-shared-form")
+        const backdrop = findChild(face,"login-backdrop")
+        verify(panel && backdrop)
+        for (const id of [1, 2, 3]) {
+            face.templateId = id
+            compare(face.showClock, id !== 2)
+            tryCompare(backdrop, "status", Image.Ready)
+            verify(backdrop.source.toString().endsWith("/" + files[id-1]))
+            for (const size of [[1920,1080],[480,640],[800,600]]) {
+                face.width = size[0]; face.height = size[1]
+                wait(25)
+                const a = panel.mapToItem(face,0,0)
+                const b = panel.mapToItem(face,panel.width,panel.height)
+                verify(a.x >= 0 && a.y >= 0 && b.x <= face.width && b.y <= face.height)
+                if (face.width === 1920) {
+                    if (id === 1) verify(b.x < face.width / 2)
+                    if (id === 2) verify(Math.abs(a.x+b.x-face.width) < 2)
+                    if (id === 3) verify(a.x > face.width / 2)
+                }
+            }
+        }
+        face.customWallpaper = true
+        compare(face.selectedWallpaper.toString(), face.wallpaper.toString())
+        face.customWallpaper = false
+        face.templateId = 0
+        face.width = scene.width; face.height = scene.height
+    }
     function test_power_confirmation() {
         const button = findChild(face,"login-shared-power")
         verify(button && button.enabled && button.visible)

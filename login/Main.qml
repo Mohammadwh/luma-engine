@@ -41,13 +41,15 @@ LoginFace {
     surface: colour("Surface", "#172533")
     style: value("Style", 2)
     placement: value("Layout", 2)
+    templateId: Number.isInteger(prefs.Template) && prefs.Template >= 0 && prefs.Template <= 3 ? prefs.Template : 0
+    customWallpaper: validOwner && prefs.Wallpaper === true
     dimming: value("Dimming", 80)
     showClock: flag("ShowClock")
     clock12: flag("Clock12")
     showPower: flag("ShowPower")
     showAvatar: flag("ShowAvatar")
     wallpaper: {
-        if (prefs.Wallpaper === true) return ownerPath + "background.jpg";
+        if (customWallpaper) return ownerPath + "background.jpg";
         const name = config.stringValue("Wallpaper");
         return Qt.resolvedUrl(/^[a-zA-Z0-9_-]+\.(jpg|jpeg|png)$/.test(name) ? name : "wallpaper.png");
     }
@@ -180,6 +182,11 @@ LoginFace {
                 if (manual) entry.forceActiveFocus();
                 else secret.forceActiveFocus();
             }
+            function switchAccount() {
+                entry.clear();
+                manual = !manual;
+                reset();
+            }
             function submit() {
                 if (screen.busy || !screen.validSession) return;
                 if (!loginName) { entry.forceActiveFocus(); return; }
@@ -197,12 +204,13 @@ LoginFace {
                 id: account
                 objectName: "accounts"
                 visible: !form.manual
-                width: parent.width; height: 44
+                x: screen.nameInset
+                width: parent.width - x; height: screen.eclipseLayout ? 34 : 44
                 textFormat: Text.PlainText
                 font.pixelSize: 27
-                font.weight: Font.DemiBold
+                font.weight: screen.eclipseLayout || screen.templateId === 3 ? Font.Normal : Font.DemiBold
                 color: screen.ink
-                horizontalAlignment: Text.AlignHCenter
+                horizontalAlignment: screen.eclipseLayout ? Text.AlignLeft : Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
                 readonly property int savedIndex: userModel.lastIndex >= 0 && userModel.lastIndex < userModel.count ? userModel.lastIndex : 0
@@ -214,6 +222,14 @@ LoginFace {
                     }
                 }
             }
+            Text {
+                visible: screen.eclipseLayout && !form.manual
+                x: screen.nameInset; y: 35
+                width: parent.width - x; height: 19
+                color: screen.soft
+                text: "Local account"
+                font.pixelSize: 15
+            }
             TextField {
                 id: entry
                 objectName: "login-name"
@@ -223,7 +239,8 @@ LoginFace {
                 Accessible.name: placeholderText
                 font.pixelSize: 17
                 leftPadding: 16
-                width: parent.width; height: 49
+                x: screen.nameInset
+                width: parent.width - x; height: 49
                 color: screen.ink
                 inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                 onTextEdited: secret.clear()
@@ -251,9 +268,13 @@ LoginFace {
                 Keys.onEscapePressed: clear()
                 background: Rectangle {
                     radius: 8; color: screen.field
-                    border.color: secret.activeFocus ? screen.tint : screen.line
+                    border.color: !screen.fluent && secret.activeFocus ? screen.tint : screen.line
                     border.width: 1
-                    Rectangle { anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; width: parent.width-16; height: 2; radius: 1; color: secret.activeFocus ? screen.tint : "transparent" }
+                    Rectangle {
+                        anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter
+                        width: parent.width - (screen.fluent ? 6 : 16); height: 2; radius: 1
+                        color: secret.activeFocus ? (screen.fluent ? screen.accent : screen.tint) : "transparent"
+                    }
                 }
             }
             AbstractButton {
@@ -267,7 +288,7 @@ LoginFace {
                 opacity: enabled ? 1 : .56
                 onClicked: form.submit()
                 background: Rectangle {
-                    color: enter.hovered ? Qt.lighter(screen.solid,1.18) : screen.solid
+                    color: enter.hovered ? Qt.lighter(screen.solid,1.18) : screen.fluent ? "transparent" : screen.solid
                     border.color: enter.visualFocus ? screen.ink : "transparent"
                     radius: 6
                 }
@@ -292,9 +313,62 @@ LoginFace {
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: 139; height: 38
                 quiet: true
-                visible: userModel.count > 0
+                visible: !screen.fluent && userModel.count > 0
                 text: form.manual ? "Back" : "Other user"
-                onClicked: { entry.clear(); form.manual = !form.manual; form.reset(); }
+                onClicked: form.switchAccount()
+            }
+            Action {
+                objectName: "sign-in-options"
+                visible: screen.fluent
+                x: screen.eclipseLayout ? -14 : (parent.width - width) / 2
+                y: 139; height: 38
+                quiet: true
+                text: "Sign-in options"
+                onClicked: options.open()
+            }
+            Popup {
+                id: options
+                objectName: "sign-in-menu"
+                x: 0; y: 34; width: form.width
+                padding: 12
+                height: choices.implicitHeight + 2 * padding
+                focus: true
+                modal: true
+                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                onOpened: sessionChoice.forceActiveFocus()
+                onClosed: {
+                    if (form.manual && !form.loginName) entry.forceActiveFocus()
+                    else secret.forceActiveFocus()
+                }
+                background: Rectangle {
+                    radius: 12; color: screen.base; border.color: screen.line
+                }
+                contentItem: Column {
+                    id: choices
+                    spacing: 6
+                    Text { text: "Desktop session"; font.pixelSize: 14; color: screen.soft }
+                    Picker {
+                        id: sessionChoice
+                        objectName: "template-sessions"
+                        width: parent.width
+                        model: sessionModel
+                        currentIndex: screen.sessionIndex
+                        Accessible.name: "Desktop session"
+                        onActivated: index => { screen.sessionIndex = index; options.close() }
+                    }
+                    Row {
+                        spacing: 6
+                        Action {
+                            visible: userModel.count > 0
+                            text: form.manual ? "Saved account" : "Other user"
+                            onClicked: { form.switchAccount(); options.close() }
+                        }
+                        Action {
+                            text: "Back"; quiet: true
+                            onClicked: options.close()
+                        }
+                    }
+                }
             }
         }
     }
@@ -306,6 +380,7 @@ LoginFace {
             enabled: !screen.busy
             Picker {
                 objectName: "sessions"
+                visible: !screen.fluent
                 width: Math.max(170,Math.min(282,parent.width-tray.width-12))
                 model: sessionModel
                 currentIndex: screen.sessionIndex
@@ -318,6 +393,7 @@ LoginFace {
                 spacing: 8
                 Action {
                     objectName: "keyboard"
+                    quiet: screen.fluent
                     text: screen.layoutName
                     width: 68
                     visible: !!text

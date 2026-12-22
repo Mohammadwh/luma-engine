@@ -18,7 +18,7 @@
 #include <unistd.h>
 
 namespace {
-const QString helper = QStringLiteral("/usr/local/lib/luma-0.14.0/bin/luma-login-theme");
+const QString helper = QStringLiteral("/usr/local/lib/luma-0.14.1/bin/luma-login-theme");
 const QString theme = QStringLiteral("/usr/share/sddm/themes/luma-eclipse/");
 const QString selection = QStringLiteral("/etc/sddm.conf.d/zz-luma.conf");
 const QByteArray marker = QByteArrayLiteral("# Managed by Luma login\n");
@@ -88,6 +88,9 @@ QByteArray LoginSettings::encoded(const QVariantMap &settings, bool custom) {
                          value.toBool() : QString::fromLatin1(key) != "Clock12");
     }
     obj.insert("Wallpaper", custom);
+    // A profile may select a packaged wallpaper by ID, never by path.
+    const auto id = QJsonValue::fromVariant(settings.value("Template")).toInt();
+    if (!custom && id >= 1 && id <= 3) obj.insert("Template", id);
     const auto enfield = settings.value("Enfield");
     if (custom && enfield.metaType().id() == QMetaType::Bool && enfield.toBool())
         obj.insert("Enfield", true);
@@ -240,7 +243,7 @@ void LoginSettings::runHelper(bool enable, const QByteArray &image) {
         }
     });
     if (enable && pending.value("Enfield").toBool()) {
-        proc->start("/usr/local/lib/luma-0.14.0/bin/luma-store",QStringList{"--activate-enfield"});
+        proc->start("/usr/local/lib/luma-0.14.1/bin/luma-store",QStringList{"--activate-enfield"});
         return;
     }
     proc->start("/usr/bin/pkexec",{"--disable-internal-agent",helper,enable ? "activate" : "restore"});

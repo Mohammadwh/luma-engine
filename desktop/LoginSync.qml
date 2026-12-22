@@ -9,6 +9,9 @@ QtObject {
     readonly property var service: typeof lumaLogin !== "undefined" ? lumaLogin : null
     readonly property var options: Theme.options
     readonly property bool follow: options.loginFollow ?? true
+    // A file picked by the user or a Store theme always takes precedence.
+    readonly property int templateId: !options.loginPicture && [1,2,3].includes(options.loginTemplate)
+                                     ? options.loginTemplate : 0
     readonly property color accent: follow ? Theme.accent : (options.loginAccent || "#2aabee")
     readonly property color surface: follow ? Theme.panel : Theme.surface(options.loginSurface || "#172533")
     readonly property color ink: follow ? Theme.text : "#f4f2ff"
@@ -24,7 +27,7 @@ QtObject {
     // Wallpaper is added only by the editor's explicit Apply button.
     readonly property string signature: JSON.stringify({
         Accent: accent.toString(), Surface: surface.toString(), Text: ink.toString(),
-        Layout: layout, Style: style, Dimming: dim, ShowClock: clockVisible,
+        Template: templateId, Layout: layout, Style: style, Dimming: dim, ShowClock: clockVisible,
         Clock12: twelveHour, ShowPower: powerVisible, ShowAvatar: avatarVisible
     })
     readonly property bool canSync: autoSync && !!service && service.active && service.owner && !service.busy

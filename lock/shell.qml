@@ -26,6 +26,8 @@ ShellRoot {
                 if (Number.isInteger(data[key]) && data[key] >= 0 && data[key] <= (key === "Dimming" ? 80 : 2))
                     values[numbers[key]] = data[key]
             }
+            if (Number.isInteger(data.Template) && data.Template >= 0 && data.Template <= 3)
+                values.templateId = data.Template
             const flags = {ShowClock: "showClock", ShowAvatar: "showAvatar", Clock12: "clock12", ShowPower: "showPower"}
             for (const key in flags) {
                 if (typeof data[key] === "boolean") values[flags[key]] = data[key]
@@ -33,6 +35,7 @@ ShellRoot {
             const poster = Quickshell.env("LUMA_LOCK_POSTER")
             if (data.Wallpaper === true && poster) {
                 values.wallpaper = poster
+                values.customWallpaper = true
                 values.enfield = data.Enfield === true
             }
         } catch (_) { /* The bundled face supplies readable defaults. */ }
@@ -154,14 +157,23 @@ ShellRoot {
                     readonly property var face: scene.item
                     Text {
                         text: shell.account
-                        width: parent.width; height: 44
+                        x: form.face?.nameInset ?? 0
+                        width: parent.width - x; height: form.face?.eclipseLayout ? 34 : 44
                         textFormat: Text.PlainText
                         font.pixelSize: 27
-                        font.weight: Font.DemiBold
+                        font.weight: form.face?.eclipseLayout || form.face?.templateId === 3 ? Font.Normal : Font.DemiBold
                         color: form.face?.ink ?? "#f4f2ff"
-                        horizontalAlignment: Text.AlignHCenter
+                        horizontalAlignment: form.face?.eclipseLayout ? Text.AlignLeft : Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
+                    }
+                    Text {
+                        visible: form.face?.eclipseLayout ?? false
+                        x: form.face?.nameInset ?? 0; y: 35
+                        width: parent.width - x; height: 19
+                        color: form.face?.soft ?? "#bcbdce"
+                        text: "Local account"
+                        font.pixelSize: 15
                     }
                     TextField {
                         id: password
@@ -186,9 +198,13 @@ ShellRoot {
                         background: Rectangle {
                             radius: 8
                             color: form.face?.field ?? "#0e1722"
-                            border.color: password.activeFocus ? (form.face?.tint ?? "#c8bafa") : (form.face?.line ?? "#38ffffff")
+                            border.color: !form.face?.fluent && password.activeFocus ? (form.face?.tint ?? "#c8bafa") : (form.face?.line ?? "#38ffffff")
                             border.width: 1
-                            Rectangle { anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; width: parent.width-16; height: 2; radius: 1; color: password.activeFocus ? (form.face?.tint ?? "#c8bafa") : "transparent" }
+                            Rectangle {
+                                anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter
+                                width: parent.width - (form.face?.fluent ? 6 : 16); height: 2; radius: 1
+                                color: password.activeFocus ? (form.face?.fluent ? form.face.accent : form.face?.tint ?? "#c8bafa") : "transparent"
+                            }
                         }
                     }
                     AbstractButton {
@@ -200,7 +216,8 @@ ShellRoot {
                         hoverEnabled: true
                         onClicked: { password.forceActiveFocus(); shell.submit(password) }
                         background: Rectangle {
-                            color: enter.hovered ? Qt.lighter(form.face?.solid ?? "#2aabee", 1.18) : (form.face?.solid ?? "#2aabee")
+                            color: enter.hovered ? Qt.lighter(form.face?.solid ?? "#2aabee", 1.18)
+                                                 : form.face?.fluent ? "transparent" : (form.face?.solid ?? "#2aabee")
                             border.color: enter.visualFocus ? "white" : "transparent"
                             radius: 6
                         }
@@ -213,7 +230,7 @@ ShellRoot {
                     }
                     Text {
                         y: 118; width: parent.width
-                        horizontalAlignment: Text.AlignHCenter
+                        horizontalAlignment: form.face?.eclipseLayout ? Text.AlignLeft : Text.AlignHCenter
                         textFormat: Text.PlainText
                         text: shell.notice || "Unlock session"
                         color: shell.notice && !shell.checking ? "#ffbec5" : (form.face?.soft ?? "#bcbdce")
@@ -226,6 +243,7 @@ ShellRoot {
                 Text {
                     text: "Win + Space   ·   Keyboard layout"
                     verticalAlignment: Text.AlignVCenter
+                    horizontalAlignment: scene.item?.fluent ? Text.AlignRight : Text.AlignLeft
                     color: scene.item?.ink ?? "#f4f2ff"
                     font.pixelSize: 15
                 }

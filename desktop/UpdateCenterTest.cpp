@@ -29,7 +29,7 @@ class UpdateCenterTest final : public QObject {
                 property bool busy: false
                 property string operation: ""
                 property string notice: ""
-                property string revision: "0.14.0"
+                property string revision: "0.14.1"
                 property string latest: "v1.0.0"
                 property bool available: true
                 property bool canRollback: true

@@ -2,12 +2,12 @@ name: Arch Linux desktop
 on:
   push:
     branches: ['**']
-    tags: ['v0.14.0']
+    tags: ['v0.14.1']
   pull_request:
   workflow_dispatch:
     inputs:
       draft_tag:
-        description: "Optional draft release tag (e.g. v0.14.0)"
+        description: "Optional draft release tag (e.g. v0.14.1)"
         type: string
         required: false
 permissions:
@@ -38,25 +38,31 @@ jobs:
           python scripts/test-update.py
           test -x /usr/bin/checkupdates
           test -s build-session/stage/share/luma/desktop/UpdateCenter.qml
+          for image in login-eclipse.jpg login-bloom.jpg login-sunrise.jpg; do
+            cmp "desktop/$image" "build-session/stage/share/luma/login/$image"
+          done
           python scripts/test-widget-service.py
           scripts/install-session.sh
           grep -Fxq 'Current=luma-eclipse' /etc/sddm.conf.d/zz-luma.conf
-          test -x /usr/local/lib/luma-0.14.0/bin/luma-software
-          test ! -e /usr/share/wayland-sessions/luma-software-0.14.0.desktop
-          test -x /usr/local/lib/luma-0.14.0/bin/luma-auth
-          test -x /usr/local/lib/luma-0.14.0/bin/luma-update
-          test -x /usr/local/lib/luma-0.14.0/bin/luma-widget-service
-          test -s /usr/local/lib/luma-0.14.0/share/luma/desktop/SceneRenderer.js
-          test -s /usr/local/lib/luma-0.14.0/share/luma/desktop/interactive/prism-tide/prism.obj
+          test -x /usr/local/lib/luma-0.14.1/bin/luma-software
+          test ! -e /usr/share/wayland-sessions/luma-software-0.14.1.desktop
+          test -x /usr/local/lib/luma-0.14.1/bin/luma-auth
+          test -x /usr/local/lib/luma-0.14.1/bin/luma-update
+          test -x /usr/local/lib/luma-0.14.1/bin/luma-widget-service
+          test -s /usr/local/lib/luma-0.14.1/share/luma/desktop/SceneRenderer.js
+          test -s /usr/local/lib/luma-0.14.1/share/luma/desktop/interactive/prism-tide/prism.obj
           test -x /usr/bin/parec
           test -x /usr/bin/whisper-cli
           test -x /usr/bin/ddcutil
-          test -s /usr/local/lib/luma-0.14.0/share/luma/desktop/Authorize.qml
+          test -s /usr/local/lib/luma-0.14.1/share/luma/desktop/Authorize.qml
           echo '[General]' > /usr/share/sddm/themes/luma-eclipse/theme.conf.user
           rm /etc/sddm.conf.d/zz-luma.conf
           scripts/install-session.sh build-session/stage --upgrade
           test ! -e /etc/sddm.conf.d/zz-luma.conf
           grep -Fxq '[General]' /usr/share/sddm/themes/luma-eclipse/theme.conf.user
+          for image in login-eclipse.jpg login-bloom.jpg login-sunrise.jpg; do
+            cmp "desktop/$image" "/usr/share/sddm/themes/luma-eclipse/$image"
+          done
           test -x "$(sed -n 's/^TryExec=//p' desktop/luma.desktop)"
           python -c "import dbus,gi,PIL"
 
@@ -144,21 +150,21 @@ jobs:
             if grep -q 'not found' <<<"$libs"; then echo "$libs"; exit 1; fi
           done
           grep -Fxq 'Current=luma-eclipse' /etc/sddm.conf.d/zz-luma.conf
-          test ! -e /usr/share/wayland-sessions/luma-software-0.14.0.desktop
-          test -x /usr/local/lib/luma-0.14.0/bin/luma-auth
-          test -x /usr/local/lib/luma-0.14.0/bin/luma-update
-          test -x /usr/local/lib/luma-0.14.0/bin/luma-widget-service
-          test -s /usr/local/lib/luma-0.14.0/share/luma/desktop/SceneRenderer.js
-          test -s /usr/local/lib/luma-0.14.0/share/luma/desktop/interactive/prism-tide/prism.obj
+          test ! -e /usr/share/wayland-sessions/luma-software-0.14.1.desktop
+          test -x /usr/local/lib/luma-0.14.1/bin/luma-auth
+          test -x /usr/local/lib/luma-0.14.1/bin/luma-update
+          test -x /usr/local/lib/luma-0.14.1/bin/luma-widget-service
+          test -s /usr/local/lib/luma-0.14.1/share/luma/desktop/SceneRenderer.js
+          test -s /usr/local/lib/luma-0.14.1/share/luma/desktop/interactive/prism-tide/prism.obj
           test -x /usr/bin/parec
           test -x /usr/bin/whisper-cli
           test -x /usr/bin/ddcutil
-          test -s /usr/local/lib/luma-0.14.0/share/luma/desktop/Authorize.qml
+          test -s /usr/local/lib/luma-0.14.1/share/luma/desktop/Authorize.qml
 
   release:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft_tag != '') ||
-      (github.event_name == 'push' && github.ref == 'refs/tags/v0.14.0' && github.event.created)
+      (github.event_name == 'push' && github.ref == 'refs/tags/v0.14.1' && github.event.created)
     needs: verify-runtime
     runs-on: ubuntu-latest
     permissions:
@@ -183,4 +189,4 @@ jobs:
           fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${options[@]}" \
             --title "Luma Eclipse $TAG · Arch Linux x86_64" \
-            --notes "Luma 0.14.0 adds a shared sign-in and lock screen, a blue Fluent theme with new Files icons and GTK controls, and improved Steam notifications. Manage display-only widgets from Settings. Luma Wallpaper adds automatic paging and compact Workshop controls. Updates combines Arch and Luma checks with verified package downloads. Includes the tested Arch x86_64 binary and SHA-256 checksum."
+            --notes "Choose Eclipse Night, Blue Bloom or Sunrise in Settings → Personalization → Login screen. Each template includes a bundled wallpaper, a live preview and native sign-in and unlock controls. Existing customizations are preserved. Includes the Arch Linux x86_64 installer and SHA-256 checksum."

@@ -13,6 +13,11 @@ Column {
     readonly property bool owner: !!backend?.active && !!backend.owner
     readonly property string picture: Theme.options.loginPicture || ""
     readonly property bool enfield: picture.endsWith("/luma/store/login/enfield/background.jpg")
+    readonly property var templates: [
+        { title:"Eclipse Night", layout:1, style:1, clock:true, detail:"Left · eclipse" },
+        { title:"Blue Bloom", layout:0, style:1, clock:false, detail:"Centered · blue ribbon" },
+        { title:"Sunrise", layout:2, style:0, clock:true, detail:"Right · mountain lake" }
+    ]
     readonly property var presets: [
         { title: "Eclipse", detail: "Glass · centered", settings: {loginStyle:0,loginLayout:0,loginDim:24,loginClock:true,loginAvatar:true} },
         { title: "Focus", detail: "Minimal · left", settings: {loginStyle:1,loginLayout:1,loginDim:42,loginClock:false,loginAvatar:false} },
@@ -20,7 +25,17 @@ Column {
     ]
     LoginSync { id: spec; autoSync: false }
 
+    function applyTemplate(index) {
+        const design = templates[index];
+        Theme.store.apply({
+            loginTemplate:index+1, loginPicture:"", loginFollow:false,
+            loginAccent:"#2aabee", loginSurface:"#172533", loginDim:4,
+            loginLayout:design.layout, loginStyle:design.style,
+            loginClock:design.clock, loginAvatar:true
+        });
+    }
     function pictureName() {
+        if (spec.templateId) return templates[spec.templateId-1].title;
         if (enfield) return "Enfield · Poster";
         if (!picture) return "Eclipse wallpaper";
         const name = picture.split("/").pop();
@@ -39,7 +54,7 @@ Column {
         acceptLabel: "Choose"
         currentFolder: Core.StandardPaths.writableLocation(Core.StandardPaths.PicturesLocation)
         nameFilters: ["Pictures (*.jpg *.jpeg *.png *.webp *.JPG *.JPEG *.PNG *.WEBP)"]
-        onAccepted: Theme.store.apply({loginPicture:selectedFile.toString()})
+        onAccepted: Theme.store.apply({loginPicture:selectedFile.toString(),loginTemplate:0})
     }
 
     component Detail: QuickLabel {
@@ -70,6 +85,8 @@ Column {
                 objectName: "login-preview"
                 anchors.fill: parent
                 anchors.margins: 1
+                templateId: spec.templateId
+                customWallpaper: !!editor.picture
                 accent: spec.accent
                 surface: spec.surface
                 ink: spec.ink
@@ -106,8 +123,10 @@ Column {
                     Accessible.name: text + " · " + modelData.detail
                     Accessible.selected: chosen
                     hoverEnabled: true
-                    readonly property bool chosen: !editor.enfield && Object.keys(modelData.settings).every(k => Theme.options[k] === modelData.settings[k])
-                    onClicked: Theme.store.apply(editor.enfield ? Object.assign({},modelData.settings,{loginPicture:""}) : modelData.settings)
+                    readonly property bool chosen: !spec.templateId && !editor.enfield &&
+                                                   Object.keys(modelData.settings).every(k => Theme.options[k] === modelData.settings[k])
+                    onClicked: Theme.store.apply(Object.assign({},modelData.settings,{loginTemplate:0},
+                                                               editor.enfield ? {loginPicture:""} : {}))
                     background: Rectangle {
                         radius: 8
                         color: preset.chosen ? Qt.alpha(Theme.selection,.36) : preset.hovered ? Theme.hover : "#0affffff"
@@ -158,6 +177,84 @@ Column {
         }
     }
 
+    QuickLabel {
+        width: editor.width
+        text: "Sign-in templates"
+        font.weight: Font.DemiBold
+    }
+    Row {
+        id: designs
+        objectName: "appearance-loginTemplate"
+        width: editor.width
+        spacing: editor.compact ? 6 : 10
+        Repeater {
+            model: editor.templates
+            AbstractButton {
+                id: design
+                required property int index
+                required property var modelData
+                readonly property bool selected: spec.templateId === index+1
+                objectName: "login-template-" + (index+1)
+                text: modelData.title
+                Accessible.name: text + " · " + modelData.detail
+                Accessible.selected: selected
+                activeFocusOnTab: true
+                hoverEnabled: true
+                width: (designs.width - designs.spacing*2)/3
+                height: thumbnail.height + caption.implicitHeight + 22
+                padding: 5
+                onClicked: editor.applyTemplate(index)
+                Keys.onReturnPressed: clicked()
+                ToolTip.visible: hovered && caption.truncated
+                ToolTip.text: text
+                background: Rectangle {
+                    radius: 9
+                    border.color: design.visualFocus ? Theme.text : design.selected ? Theme.tint : Theme.line
+                    border.width: design.selected || design.visualFocus ? 2 : 1
+                    color: design.selected ? Qt.alpha(Theme.selection,.36) : design.hovered ? Theme.hover : "#0affffff"
+                }
+                contentItem: Item {
+                    // Use the real presentation in preview mode. No sign-in
+                    // components, power actions or password fields are created.
+                    LoginFace {
+                        id: thumbnail
+                        width: parent.width
+                        height: Math.max(1,Math.round(width*9/16))
+                        enabled: false
+                        templateId: design.index+1
+                        placement: design.modelData.layout
+                        style: design.modelData.style
+                        showClock: design.modelData.clock
+                        clock12: spec.twelveHour
+                        dimming: 4
+                        previewName: face.previewName
+                        ink: "#ffffff"
+                    }
+                    QuickLabel {
+                        id: caption
+                        anchors.top: thumbnail.bottom
+                        anchors.topMargin: 6
+                        width: parent.width
+                        text: design.text
+                        horizontalAlignment: Text.AlignHCenter
+                        font.pixelSize: Theme.px(editor.compact ? 12 : 13)
+                        font.weight: design.selected ? Font.DemiBold : Font.Medium
+                        color: design.selected ? Theme.tint : Theme.text
+                    }
+                    Rectangle {
+                        visible: design.selected
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 4
+                        width: 19; height: 19; radius: 10
+                        color: Theme.tint
+                        Icon { anchors.centerIn: parent; size: 13; name: "check"; color: Theme.base }
+                    }
+                }
+            }
+        }
+    }
+
     Card {
         height: pictureRow.height+20
         Flow {
@@ -181,8 +278,8 @@ Column {
                 id: clear
                 objectName: "login-default"
                 text: "Use default"
-                enabled: !!editor.picture
-                onClicked: Theme.store.apply({loginPicture:""})
+                enabled: !!editor.picture || spec.templateId !== 0
+                onClicked: Theme.store.apply({loginPicture:"", loginTemplate:0})
             }
         }
     }
