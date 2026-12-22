@@ -88,8 +88,8 @@ Item {
             return overlay.atTop ? 12 + overlay.free : parent.height - height - 12 - overlay.free;
         }
         width: Math.min(parent.width - 20 - (overlay.vertical ? overlay.free : 0), overlay.tray || overlay.quick ? (item ? item.implicitWidth : 254) : overlay.start ? (item ? item.implicitWidth : 618) : overlay.tasks ? 335 : overlay.calendar ? 346
-                        : overlay.clipboard ? 410 : overlay.contextMenu ? 292 : 430)
-        height: Math.min(parent.height - 24 - (overlay.vertical ? 0 : overlay.free), overlay.powerOpen ? 238 : overlay.start ? (item ? item.implicitHeight : 678)
+                        : overlay.clipboard ? 410 : overlay.contextMenu ? 292 : overlay.powerOpen ? (item ? item.implicitWidth : 350) : 430)
+        height: Math.min(parent.height - 24 - (overlay.vertical ? 0 : overlay.free), overlay.powerOpen ? (item ? item.implicitHeight : 221) : overlay.start ? (item ? item.implicitHeight : 678)
                          : overlay.workspaces ? 470 : overlay.notificationsOpen ? 554 : overlay.tasks || overlay.tray || overlay.quick || overlay.contextMenu ? (item ? item.implicitHeight : 96)
                          : overlay.calendar ? 365 : overlay.assist ? (item ? item.implicitHeight : 384) : overlay.clipboard ? 530 : 326)
         focus: true

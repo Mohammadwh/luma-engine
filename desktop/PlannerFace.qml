@@ -1,11 +1,10 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 
-// Desktop checkbox actions use original list indices even after sorting.
+// Visual task state only. Changes are made in PlannerOptions in Settings.
 Item {
     id: face
     required property var spec
-    signal taskToggled(int row)
     required property color accent
     required property color bright
     property bool preview: false
@@ -119,18 +118,6 @@ Item {
                     visible: !!row.modelData.done
                     name: "check"; size: 12; color: Theme.base
                 }
-            }
-            MouseArea {
-                objectName: "widget-check-" + row.index
-                enabled: visible
-                visible: !face.preview && face.kind === "todo"
-                x: -5; width: 30; height: row.height
-                cursorShape: Qt.PointingHandCursor
-                Accessible.role: Accessible.CheckBox
-                Accessible.name: row.modelData.title
-                Accessible.checked: !!row.modelData.done
-                Accessible.onPressAction: if (enabled) face.taskToggled(row.modelData.slot)
-                onClicked: face.taskToggled(row.modelData.slot)
             }
             Ink {
                 x: face.agenda ? 13 : 26

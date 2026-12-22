@@ -4,7 +4,7 @@ use smithay::{
     desktop::Window,
     input::pointer::Focus,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Rectangle, SERIAL_COUNTER},
+    utils::{Logical, Point, Rectangle, SERIAL_COUNTER},
     wayland::{
         compositor::with_states,
         seat::WaylandFocus,
@@ -22,7 +22,7 @@ use smithay::{
         xwayland_shell::{XWaylandShellHandler, XWaylandShellState},
     },
     xwayland::{
-        xwm::{Reorder, ResizeEdge as X11ResizeEdge, WmWindowProperty, XwmId},
+        xwm::{Reorder, ResizeEdge as X11ResizeEdge, WmWindowProperty, WmWindowType, XwmId},
         X11Surface, X11Wm, XwmHandler,
     },
 };
@@ -63,6 +63,102 @@ fn initial_fullscreen(display: u32, window: &X11Surface) -> Option<bool> {
     Some(found)
 }
 
+// X11 applications do not see Wayland's exclusive layer zones. Advertise a
+// desktop work area and constrain notification popups which ignore that hint.
+fn notification_rect(window: &X11Surface) -> bool {
+    window.window_type() == Some(WmWindowType::Notification)
+}
+
+// Steam's Chromium popups can be exposed as ordinary override-redirect
+// windows. Restrict the fallback to compact, corner-aligned Steam surfaces
+// that actually overlap a reserved edge; leave in-app menus alone.
+fn steam_corner_popup(window: &X11Surface, rect: Rectangle<i32, Logical>, screen: Rectangle<i32, Logical>, area: Rectangle<i32, Logical>) -> bool {
+    let steam = [window.class(), window.instance()].iter().any(|s| s.eq_ignore_ascii_case("steam") || s.eq_ignore_ascii_case("steamwebhelper"));
+    window.is_override_redirect() && steam
+        && !matches!(window.window_type(), Some(WmWindowType::Tooltip | WmWindowType::DropdownMenu))
+        && corner_overlap(rect, screen, area)
+}
+
+fn corner_overlap(rect: Rectangle<i32, Logical>, screen: Rectangle<i32, Logical>, area: Rectangle<i32, Logical>) -> bool {
+    if rect.size.w < 120 || rect.size.h < 32 || rect.size.w > 700 || rect.size.h > 320
+        || rect.intersection(screen).is_none() || rect.intersection(area) == Some(rect) {
+        return false;
+    }
+    let right = rect.loc.x + rect.size.w;
+    let bottom = rect.loc.y + rect.size.h;
+    let screen_right = screen.loc.x + screen.size.w;
+    let screen_bottom = screen.loc.y + screen.size.h;
+    let near_x = (rect.loc.x - screen.loc.x).abs() <= 48 || (right - screen_right).abs() <= 48;
+    let near_y = (rect.loc.y - screen.loc.y).abs() <= 48 || (bottom - screen_bottom).abs() <= 48;
+    let joins_x = (area.loc.x > screen.loc.x && rect.loc.x < area.loc.x)
+        || (area.loc.x + area.size.w < screen_right && right > area.loc.x + area.size.w);
+    let joins_y = (area.loc.y > screen.loc.y && rect.loc.y < area.loc.y)
+        || (area.loc.y + area.size.h < screen_bottom && bottom > area.loc.y + area.size.h);
+    (near_x && joins_y) || (near_y && joins_x)
+}
+
+fn safe_toast_location(rect: Rectangle<i32, Logical>, area: Rectangle<i32, Logical>) -> Point<i32, Logical> {
+    // Do not move a popup already inside the usable area. Otherwise leave an
+    // extra gap to the taskbar, without resizing the client's own surface.
+    if rect.intersection(area) == Some(rect) {
+        return rect.loc;
+    }
+    let inset_x = 8.min(((area.size.w - rect.size.w) / 2).max(0));
+    let inset_y = 8.min(((area.size.h - rect.size.h) / 2).max(0));
+    let inset = Rectangle::new(
+        (area.loc.x + inset_x, area.loc.y + inset_y).into(),
+        (area.size.w - inset_x * 2, area.size.h - inset_y * 2).into(),
+    );
+    crate::policy::fit(rect.loc, rect.size, inset)
+}
+
+// Called on each frame. A failed X11 write can leave a partial result,
+// so invalidate the last success and retry without blocking each frame.
+fn publish_workarea<T: Copy + Eq, E>(
+    last: &mut Option<T>,
+    retry: &mut Option<std::time::Instant>,
+    now: std::time::Instant,
+    key: T,
+    send: impl FnOnce() -> Result<(), E>,
+) -> Result<(), E> {
+    if *last == Some(key) || retry.is_some_and(|deadline| now < deadline) {
+        return Ok(());
+    }
+    *last = None;
+    *retry = Some(now + std::time::Duration::from_secs(1));
+    send()?;
+    *last = Some(key);
+    *retry = None;
+    Ok(())
+}
+
+fn ewmh_workarea(display: u32, area: [u32; 4], count: u8, current: u8) -> Result<(), Box<dyn std::error::Error>> {
+    use x11rb::{connection::Connection, protocol::xproto::{AtomEnum, ConnectionExt, PropMode}, wrapper::ConnectionExt as _};
+    let (conn, screen) = x11rb::connect(Some(&format!(":{display}")))?;
+    let root = conn.setup().roots[screen].root;
+    let atom = |name: &[u8]| -> Result<u32, Box<dyn std::error::Error>> {
+        Ok(conn.intern_atom(false, name)?.reply()?.atom)
+    };
+    let work = atom(b"_NET_WORKAREA")?;
+    let supported = atom(b"_NET_SUPPORTED")?;
+    let desktops = atom(b"_NET_NUMBER_OF_DESKTOPS")?;
+    let active = atom(b"_NET_CURRENT_DESKTOP")?;
+    let areas = area.repeat(count as usize);
+    conn.change_property32(PropMode::REPLACE, root, work, AtomEnum::CARDINAL, &areas)?.check()?;
+    // Publish read-only workspace status so clients can select the relevant
+    // four-item work-area entry. Do not claim unsupported desktop requests.
+    conn.change_property32(PropMode::REPLACE, root, desktops, AtomEnum::CARDINAL, &[count as u32])?.check()?;
+    conn.change_property32(PropMode::REPLACE, root, active, AtomEnum::CARDINAL, &[current as u32])?.check()?;
+    let supported_reply = conn.get_property(false, root, supported, AtomEnum::ATOM, 0, 1024)?.reply()?;
+    let mut atoms: Vec<u32> = supported_reply.value32().into_iter().flatten().collect();
+    if !atoms.contains(&work) {
+        atoms.push(work);
+        conn.change_property32(PropMode::REPLACE, root, supported, AtomEnum::ATOM, &atoms)?.check()?;
+    }
+    conn.flush()?;
+    Ok(())
+}
+
 fn owns_grab(window: &X11Surface, focus: &PointerFocusTarget) -> bool {
     match focus {
         PointerFocusTarget::X11Surface(x11) => x11 == window,
@@ -79,7 +175,7 @@ impl<BackendData: Backend> XWaylandShellHandler for AnvilState<BackendData> {
     }
 
     fn surface_associated(&mut self, _: XwmId, _: WlSurface, window: X11Surface) {
-        if !window.is_override_redirect() {
+        if !window.is_override_redirect() && !notification_rect(&window) {
             // This hook can run before the first Wayland buffer is committed.
             self.handle.insert_idle(move |state| {
                 if let Some(element) = state.x11_element(&window) {
@@ -99,22 +195,25 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
     fn new_override_redirect_window(&mut self, _xwm: XwmId, _window: X11Surface) {}
 
     fn map_window_request(&mut self, xwm: XwmId, window: X11Surface) {
-        let fullscreen = window.is_fullscreen()
+        let notification = notification_rect(&window);
+        let fullscreen = !notification && (window.is_fullscreen()
             || self.output_sized_game(&window)
             || self
                 .xdisplay
                 .and_then(|d| initial_fullscreen(d, &window))
-                .unwrap_or(false);
+                .unwrap_or(false));
         if let Err(err) = window.set_mapped(true) {
             warn!(%err, "Could not map X11 window");
             return;
         }
         let element = WindowElement(Window::new_x11_window(window.clone()));
-        element.set_ssd(!window.is_decorated());
+        element.set_ssd(!notification && !window.is_decorated());
         // No Wayland buffer may exist yet. Use the X client's dimensions,
         // never the hit-test bbox (which includes our invisible resize grips).
         let mut rect = window.geometry();
-        if let Some(area) = self.window_area(&element) {
+        if notification {
+            rect.loc = self.notification_location(&window, rect);
+        } else if let Some(area) = self.window_area(&element) {
             let header = if window.is_decorated() {
                 0
             } else {
@@ -130,7 +229,7 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
             let _ = window.set_mapped(false);
             return;
         }
-        self.space.map_element(element, rect.loc, true);
+        self.space.map_element(element, rect.loc, !notification);
         // Initial EWMH state may precede mapping. SDL also uses fixed-size
         // borderless windows without sending an EWMH client message.
         if fullscreen {
@@ -139,7 +238,7 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
     }
 
     fn mapped_override_redirect_window(&mut self, _xwm: XwmId, window: X11Surface) {
-        let location = window.geometry().loc;
+        let location = self.notification_location(&window, window.geometry());
         let window = WindowElement(Window::new_x11_window(window));
         self.space.map_element(window, location, false);
     }
@@ -157,6 +256,7 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
 
     fn disconnected(&mut self, _xwm: XwmId) {
         self.xdisplay = None;
+        self.x11_workarea = None;
         warn!("Xwayland disconnected, continuing with native Wayland");
     }
 
@@ -164,8 +264,8 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
         &mut self,
         _xwm: XwmId,
         window: X11Surface,
-        _x: Option<i32>,
-        _y: Option<i32>,
+        x: Option<i32>,
+        y: Option<i32>,
         w: Option<u32>,
         h: Option<u32>,
         _reorder: Option<Reorder>,
@@ -182,6 +282,17 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
         if let Some(h) = h {
             geo.size.h = h.clamp(1, u16::MAX as u32) as i32;
         }
+        if notification_rect(&window) {
+            if let Some(x) = x { geo.loc.x = x; }
+            if let Some(y) = y { geo.loc.y = y; }
+            geo.loc = self.notification_location(&window, geo);
+            if window.configure(geo).is_ok() {
+                if let Some(element) = self.x11_element(&window) {
+                    self.space.map_element(element, geo.loc, false);
+                }
+            }
+            return;
+        }
         let _ = window.configure(geo);
     }
 
@@ -196,7 +307,8 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
         // from an earlier resize must not move it back during a drag.
         if window.is_override_redirect() {
             if let Some(element) = self.x11_element(&window) {
-                self.space.map_element(element, geometry.loc, false);
+                let location = self.notification_location(&window, geometry);
+                self.space.map_element(element, location, false);
             }
         }
     }
@@ -392,6 +504,50 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
 }
 
 impl<BackendData: Backend> AnvilState<BackendData> {
+    fn notification_location(&self, window: &X11Surface, rect: Rectangle<i32, Logical>) -> Point<i32, Logical> {
+        let output = self.space.outputs().filter_map(|o| {
+            let screen = self.space.output_geometry(o)?;
+            let overlap = rect.intersection(screen)?;
+            Some((o, screen, i64::from(overlap.size.w) * i64::from(overlap.size.h)))
+        }).max_by_key(|(_, _, pixels)| *pixels);
+        let Some((output, screen, _)) = output else { return rect.loc; };
+        let Some(area) = crate::policy::work_area(&self.space, output) else { return rect.loc; };
+        if notification_rect(window) || steam_corner_popup(window, rect, screen, area) {
+            return safe_toast_location(rect, area);
+        }
+        rect.loc
+    }
+
+    pub(crate) fn sync_x11_workarea(&mut self) {
+        if self.xwm.is_none() { return; }
+        let Some(display) = self.xdisplay else { return; };
+        // EWMH only provides one rectangle per desktop, so publish the
+        // bounding area for all monitors and enforce each output separately
+        // when mapping an actual notification.
+        let Some(area) = self.space.outputs()
+            .filter_map(|o| crate::policy::work_area(&self.space, o))
+            .reduce(|a, b| a.merge(b)) else { return; };
+        let scale = std::env::var("ANVIL_XWAYLAND_SCALE").ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.).unwrap_or(1.);
+        let px = |v: i32| (f64::from(v) * scale).round().max(0.) as u32;
+        let x = px(area.loc.x);
+        let y = px(area.loc.y);
+        let values = [x, y, px(area.loc.x + area.size.w).saturating_sub(x), px(area.loc.y + area.size.h).saturating_sub(y)];
+        let count = self.desk_count();
+        let current = self.desk_number().saturating_sub(1);
+        let key = (display, values, count, current);
+        if let Err(err) = publish_workarea(
+            &mut self.x11_workarea,
+            &mut self.x11_workarea_retry,
+            std::time::Instant::now(),
+            key,
+            || ewmh_workarea(display, values, count, current),
+        ) {
+            warn!(%err, "Could not publish X11 desktop work area");
+        }
+    }
+
     fn game_output(&self, window: &X11Surface) -> Option<smithay::output::Output> {
         let size = window.min_size()?;
         if window.max_size() != Some(size) {
@@ -560,5 +716,52 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.pointer
             .clone()
             .set_grab(self, grab, SERIAL_COUNTER.next_serial(), Focus::Clear);
+    }
+}
+
+#[cfg(test)]
+mod toast_tests {
+    use super::*;
+    fn r(x:i32,y:i32,w:i32,h:i32) -> Rectangle<i32,Logical> {
+        Rectangle::new((x,y).into(),(w,h).into())
+    }
+    #[test]
+    fn retries_failed_workarea_writes_and_caches_only_success() {
+        let now = std::time::Instant::now();
+        let mut last = Some(1);
+        let mut retry = None;
+        assert!(publish_workarea(&mut last, &mut retry, now, 2, || Err(())).is_err());
+        assert_eq!(last, None);
+        publish_workarea(&mut last, &mut retry, now, 2, || -> Result<(), ()> { panic!() }).unwrap();
+        let later = now + std::time::Duration::from_secs(2);
+        publish_workarea(&mut last, &mut retry, later, 2, || Ok::<_, ()>(())).unwrap();
+        assert_eq!(last, Some(2));
+        assert_eq!(retry, None);
+        publish_workarea(&mut last, &mut retry, later, 2, || -> Result<(), ()> { panic!() }).unwrap();
+    }
+
+    #[test]
+    fn moves_popups_clear_of_every_taskbar_edge() {
+        let screen = r(1920,0,1920,1080);
+        for (area, popup, expected) in [
+            (r(1920,0,1920,1024),r(3500,1000,320,80),(3500,936)),
+            (r(1920,56,1920,1024),r(3500,0,320,80),(3500,64)),
+            (r(1976,0,1864,1080),r(1920,995,320,80),(1984,992)),
+            (r(1920,0,1864,1080),r(3520,995,320,80),(3456,992)),
+        ] {
+            assert!(corner_overlap(popup, screen, area));
+            assert_eq!(safe_toast_location(popup,area),expected.into());
+        }
+    }
+    #[test]
+    fn ordinary_menus_and_already_safe_popups_are_unchanged() {
+        let screen = r(0,0,1920,1080);
+        let area = r(0,0,1920,1024);
+        let safe = r(1580,900,320,80);
+        assert!(!corner_overlap(safe,screen,area));
+        assert_eq!(safe_toast_location(safe,area),safe.loc);
+        assert!(!corner_overlap(r(700,1000,320,80),screen,area));
+        assert!(!corner_overlap(r(0,0,1920,1080),screen,area));
+        assert!(!corner_overlap(r(1850,1050,60,25),screen,area));
     }
 }

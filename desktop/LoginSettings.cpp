@@ -1,5 +1,6 @@
 #include "LoginSettings.h"
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
@@ -17,7 +18,7 @@
 #include <unistd.h>
 
 namespace {
-const QString helper = QStringLiteral("/usr/local/lib/luma-0.13.0/bin/luma-login-theme");
+const QString helper = QStringLiteral("/usr/local/lib/luma-0.14.0/bin/luma-login-theme");
 const QString theme = QStringLiteral("/usr/share/sddm/themes/luma-eclipse/");
 const QString selection = QStringLiteral("/etc/sddm.conf.d/zz-luma.conf");
 const QByteArray marker = QByteArrayLiteral("# Managed by Luma login\n");
@@ -30,6 +31,15 @@ QByteArray config(const QString &key) {
 }
 QByteArray profileBytes(const QByteArray &json) {
     return QByteArrayLiteral("[General]\nAppearance=") + json.toPercentEncoding() + '\n';
+}
+bool checkedAsset(const QString &file, qint64 size, const QByteArray &digest) {
+    const QFileInfo info(file);
+    if (info.isSymLink() || !info.isFile() || info.ownerId() != 0 ||
+        (info.permissions() & (QFile::WriteGroup | QFile::WriteOther)) || info.size() != size)
+        return false;
+    QFile asset(file);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    return asset.open(QIODevice::ReadOnly) && hash.addData(&asset) && hash.result().toHex() == digest;
 }
 bool sharedPhoto() {
     return QFileInfo(path("background.jpg")).size() > 0;
@@ -66,8 +76,8 @@ QByteArray LoginSettings::encoded(const QVariantMap &settings, bool custom) {
         const auto value = settings.value(name).toString();
         obj.insert(name, hex.match(value).hasMatch() ? value.toLower() : fallback);
     };
-    color("Accent", "#733ed0");
-    color("Surface", "#151327");
+    color("Accent", "#2aabee");
+    color("Surface", "#172533");
     color("Text", "#ffffff");
     obj.insert("Layout", qBound(0, settings.value("Layout",0).toInt(), 2));
     obj.insert("Style", qBound(0, settings.value("Style",0).toInt(), 2));
@@ -78,7 +88,9 @@ QByteArray LoginSettings::encoded(const QVariantMap &settings, bool custom) {
                          value.toBool() : QString::fromLatin1(key) != "Clock12");
     }
     obj.insert("Wallpaper", custom);
-    if (custom && settings.value("Enfield").toBool()) obj.insert("Enfield", true);
+    const auto enfield = settings.value("Enfield");
+    if (custom && enfield.metaType().id() == QMetaType::Bool && enfield.toBool())
+        obj.insert("Enfield", true);
     return QJsonDocument(obj).toJson(QJsonDocument::Compact);
 }
 
@@ -165,12 +177,23 @@ void LoginSettings::apply(const QVariantMap &settings) {
     const auto url = settings.value("Wallpaper").toString();
     if (url.isEmpty()) return owner() ? save({}) : runHelper(true);
     auto image = std::make_shared<QByteArray>();
-    auto *worker = QThread::create([url,image]{ *image = photo(url); });
-    connect(worker,&QThread::finished,this,[this,image]{
+    const auto enfield = settings.value("Enfield");
+    const bool motion = enfield.metaType().id() == QMetaType::Bool && enfield.toBool();
+    pending.insert("Enfield", motion);
+    auto ready = std::make_shared<bool>(!motion);
+    auto *worker = QThread::create([url,image,ready,motion]{
+        *image = photo(url);
+        // Reuse the helper's fixed Enfield 1.0.1 assets only when intact.
+        if (motion && !image->isEmpty()) {
+            *ready = checkedAsset("/var/lib/luma-login/bg.mp4", 10860752,
+                                  "9243c65e9d201565df02d4588614707b7d9a2be75721242c635d1863302c4a74") &&
+                     checkedAsset("/var/lib/luma-login/Orbitron-VariableFont_wght.ttf", 38548,
+                                  "46eefc7084fd9abffd87547c47f729b6071c7f7a8d5af281266bb09e5461c435");
+        }
+    });
+    connect(worker,&QThread::finished,this,[this,image,ready]{
         if (image->isEmpty()) return done("Choose a local PNG, JPEG or WebP picture under 64 MB.");
-        const bool ready = QFileInfo("/var/lib/luma-login/bg.mp4").size() == 10860752 &&
-                           QFileInfo("/var/lib/luma-login/Orbitron-VariableFont_wght.ttf").size() == 38548;
-        if (owner() && (!pending.value("Enfield").toBool() || ready)) save(*image);
+        if (owner() && *ready) save(*image);
         else runHelper(true,*image);
     });
     connect(worker,&QThread::finished,worker,&QObject::deleteLater);
@@ -217,7 +240,7 @@ void LoginSettings::runHelper(bool enable, const QByteArray &image) {
         }
     });
     if (enable && pending.value("Enfield").toBool()) {
-        proc->start("/usr/local/lib/luma-0.13.0/bin/luma-store",QStringList{"--activate-enfield"});
+        proc->start("/usr/local/lib/luma-0.14.0/bin/luma-store",QStringList{"--activate-enfield"});
         return;
     }
     proc->start("/usr/bin/pkexec",{"--disable-internal-agent",helper,enable ? "activate" : "restore"});

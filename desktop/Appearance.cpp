@@ -166,7 +166,7 @@ QVariantMap normalized(const QVariantMap &in) {
     const QFileInfo image(file);
     const bool custom = !file.isEmpty() && image.isAbsolute() && !file.contains(QChar::Null)
                         && image.isFile() && image.isReadable();
-    QVariantMap out{{"accent", accent.isValid() ? accent.name() : QStringLiteral("#733ed0")},
+    QVariantMap out{{"accent", accent.isValid() ? accent.name() : QStringLiteral("#2aabee")},
             {"palette", number("palette", 0, 0, 7)},
             {"opacity", number("opacity", 98, 82, 100)},
             {"radius", number("radius", 9, 0, 18)},

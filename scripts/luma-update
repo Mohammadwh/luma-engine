@@ -21,7 +21,7 @@ SESSIONS = Path("/usr/share/wayland-sessions")
 SERVICE = Path("/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.luma.service")
 REPO = "Mohammadwh/luma-engine"
 LATEST = "https://api.github.com/repos/" + REPO + "/releases/latest"
-VERSION = "0.13.0"
+VERSION = "0.14.0"
 MAX = 256 * 1024**2
 
 
@@ -192,11 +192,41 @@ def incomplete_check(tmp):
     return rows, f"Could not refresh {pending}. Showing cached data for those repositories. Retry before upgrading."
 
 
+PACKAGE_LIMIT = 10 * 1024**2
+PACKAGE_FORMAT = "LUMA-PKG|%r|%n|%s|%v"
+
+
+def package_plan(output):
+    """Return (repository/name, bytes left to download, package version)."""
+    rows = []
+    seen = set()
+    for line in output.splitlines():
+        if not line.startswith("LUMA-PKG|"):
+            continue
+        fields = line.split("|")
+        require(len(fields) == 5 and all(re.fullmatch(r"[A-Za-z0-9@+_.-]+", x) for x in fields[1:3])
+                and re.fullmatch(r"[0-9]{1,20}", fields[3]) and fields[4].strip(),
+                "Invalid pacman transaction plan.")
+        target = fields[1] + "/" + fields[2]
+        require(target not in seen, "Duplicate package in transaction plan.")
+        seen.add(target)
+        rows.append((target, int(fields[3]), fields[4]))
+    return sorted(rows, key=lambda row: (-row[1], row[0]))
+
+
+def format_size(size):
+    if size == 0:
+        return "cached"
+    if size >= 1024**2:
+        return f"{size / 1024**2:.1f} MiB"
+    return f"{size / 1024:.0f} KiB"
+
+
 def packages():
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="luma-check-") as tmp:
+        env = dict(os.environ, LC_ALL="C", PATH="/usr/bin", CHECKUPDATES_DB=tmp)
         try:
-            check = sp.run(["/usr/bin/checkupdates"], capture_output=True,
-                           env=dict(os.environ, LC_ALL="C", PATH="/usr/bin", CHECKUPDATES_DB=tmp),
+            check = sp.run(["/usr/bin/checkupdates"], capture_output=True, env=env,
                            timeout=150, text=True, errors="replace")
         except FileNotFoundError:
             raise ValueError("Install pacman-contrib and fakeroot to check for Arch updates.") from None
@@ -207,7 +237,22 @@ def packages():
             lines, warning = incomplete_check(tmp)
         else:
             lines = check.stdout.splitlines() if check.returncode == 0 else []
-    rows = [line.strip().replace(" -> ", " → ")[:320] for line in lines if line.strip()]
+        rows = [line.strip().replace(" -> ", " → ")[:320] for line in lines if line.strip()]
+        # Read the same disposable repository DB; never refresh the installed
+        # system database during a Settings preview.
+        if rows:
+            try:
+                plan = sp.run(["/usr/bin/pacman", "-Sup", "--dbpath", tmp, "--color", "never",
+                               "--noconfirm", "--print-format", PACKAGE_FORMAT],
+                              capture_output=True, text=True, errors="replace", env=env, timeout=40)
+                require(plan.returncode == 0, "Package sizes unavailable.")
+                sizes = {target.split("/", 1)[1]: size for target, size, _ in package_plan(plan.stdout)}
+                require(sizes, "Package sizes unavailable.")
+                rows.sort(key=lambda row: (-sizes.get(row.split()[0], -1), row.split()[0]))
+                rows = [row + "  ·  " + format_size(sizes[row.split()[0]]) if row.split()[0] in sizes
+                        else row + "  ·  size unavailable" for row in rows]
+            except (ValueError, OSError, sp.SubprocessError):
+                warning = (warning + " " if warning else "") + "Could not determine all download sizes."
     n = len(rows)
     return dict(count=n, packages=rows[:300], incomplete=bool(warning), message=warning or (
         "Arch packages are up to date." if not n else
@@ -217,18 +262,94 @@ def packages():
 PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
 
 
-def upgrade():
-    require(not PACMAN_LOCK.exists(), "Pacman is busy. Finish the other transaction first.")
-    # No package arguments, forced overwrites, partial sync or automatic reboot.
-    result = sp.run(["/usr/bin/pacman", "-Syu", "--needed", "--noconfirm"],
-                    stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.PIPE, text=True, errors="replace")
+def pacman_run(args, capture=False):
+    # A download batch ends its options with --. Any flags after that become
+    # package names, including the flags shared by interactive and timed runs.
+    result = sp.run(["/usr/bin/pacman", "--color", "never", "--noconfirm", *args],
+                    stdin=sp.DEVNULL, stdout=sp.PIPE if capture else sp.DEVNULL,
+                    stderr=sp.PIPE, text=True, errors="replace", env=dict(os.environ, LC_ALL="C"))
     if result.returncode:
         errors = [line for line in result.stderr.splitlines() if line.startswith("error:")]
-        detail = errors[-1][:220] if errors else "Review /var/log/pacman.log and run pacman -Syu in a terminal."
+        detail = errors[-1][:220] if errors else "Review /var/log/pacman.log and retry."
         if "synchronize all databases" in detail:
             detail = "One or more repositories are unavailable. Check the mirrors and try again."
         raise ValueError("Arch upgrade failed. " + detail)
+    return result.stdout or ""
+
+
+def parallel_config(directory):
+    # pacman-conf resolves Include files and preserves repository URLs, signature
+    # policy, architecture, cache and sandbox settings. Only concurrency changes.
+    config = sp.check_output(["/usr/bin/pacman-conf"], text=True, env=dict(os.environ, LC_ALL="C"))
+    require(config.startswith("[options]"), "Cannot read pacman configuration.")
+    options, *repos = config.split("\n[")
+    require(not re.search(r"^XferCommand\s*=", options, re.M),
+            "The configured external pacman downloader does not support managed parallel downloads.")
+    options = re.sub(r"^ParallelDownloads\s*=.*$", "", options, flags=re.M)
+    path = Path(directory) / "pacman.conf"
+    path.write_text(options.rstrip() + "\nParallelDownloads = 6\n" +
+                    "".join("[" + repo + "\n" for repo in repos))
+    return str(path)
+
+
+def download_batches(plan):
+    """Larger packages run alone; all smaller files share bounded parallelism."""
+    ordered = sorted(plan, key=lambda row: (-row[1], row[0]))
+    large = [[target] for target, size, _ in ordered if size >= PACKAGE_LIMIT]
+    small = [target for target, size, _ in ordered if 0 < size < PACKAGE_LIMIT]
+    return large + ([small] if small else [])
+
+
+def progress(message):
+    print("LUMA_PROGRESS:" + message, file=sys.stderr, flush=True)
+
+
+def upgrade():
+    require(not PACMAN_LOCK.exists(), "Pacman is busy. Finish the other transaction first.")
+    # Refresh as a full sysupgrade plan. Downloads are cache-only, never partial
+    # installations; the last command performs a single dependency-checked
+    # upgrade for all repositories, retaining pacman's signature verification.
+    progress("Refreshing repositories and preparing the full upgrade…")
+    plan = package_plan(pacman_run(["-Syup", "--needed", "--print-format", PACKAGE_FORMAT], capture=True))
+    batches = download_batches(plan)
+    if batches:
+        with tempfile.TemporaryDirectory(prefix="luma-pacman-") as tmp:
+            config = parallel_config(tmp)
+            size_by_target = {target: size for target, size, _ in plan}
+            for index, batch in enumerate(batches, 1):
+                description = (batch[0] + " · " + format_size(size_by_target[batch[0]])) if len(batch) == 1 else f"{len(batch)} small packages in parallel"
+                progress(f"Downloading group {index}/{len(batches)} · {description}")
+                require(not PACMAN_LOCK.exists(), "Pacman is busy. Retry the upgrade.")
+                pacman_run(["-Swdd", "--config", config, "--", *batch])
+        # Do not install if another transaction changed the plan or if a
+        # download did not land in the configured cache.
+        remaining = package_plan(pacman_run(["-Sup", "--needed", "--print-format", PACKAGE_FORMAT], capture=True))
+        require({(target, version) for target, _, version in remaining}
+                == {(target, version) for target, _, version in plan}
+                and all(size == 0 for _, size, _ in remaining),
+                "The repository plan changed or a download is missing. Retry updates before installing.")
+    require(not PACMAN_LOCK.exists(), "Pacman is busy. Finish the other transaction first.")
+    progress("Verifying packages and installing the full Arch upgrade…")
+    pacman_run(["-Su", "--needed"])
     return "Arch upgrade completed. A restart may be needed."
+
+
+def update_all():
+    # Complete the Arch transaction first: the desktop release may need new
+    # runtime dependencies. Report partial success instead of hiding it.
+    arch = upgrade()
+    try:
+        progress("Checking the Luma desktop release…")
+        tag, asset = select(json.loads(fetch(LATEST, 2**20)))
+        newer = parts(tag) > parts(installed())
+        if newer:
+            progress("Downloading and verifying Luma " + tag + "…")
+        luma = apply(tag, asset) if newer else "Luma is up to date."
+        return dict(archUpdated=True, lumaUpdated=newer, lumaMessage=luma, message=arch + " " + luma)
+    except (ValueError, OSError, sp.SubprocessError, KeyError, TypeError, tarfile.TarError) as error:
+        detail = str(error)[:220] if isinstance(error, ValueError) else "Could not install or check the desktop release."
+        return dict(archUpdated=True, lumaUpdated=False, lumaError=True, lumaMessage=detail,
+                    message=arch + " Luma update failed: " + detail)
 
 
 DATA = Path("/var/lib/luma-update")
@@ -476,6 +597,8 @@ def main(args):
             return pause(args[1])
         if args == ["scheduled"]:
             return scheduled()
+        if args == ["update-all"]:
+            return update_all()
         if args == ["upgrade"]:
             return dict(message=upgrade())
         if args == ["rollback"]:

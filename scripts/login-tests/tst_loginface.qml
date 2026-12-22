@@ -1,0 +1,67 @@
+import QtQuick
+import QtTest
+import "../../desktop" as Luma
+
+Item {
+    id: scene
+    width: 800; height: 600
+    Component { id: form; Item {} }
+    Luma.LoginFace {
+        id: face
+        width: scene.width; height: scene.height
+        wallpaper: ""
+        signIn: form
+        powerActions: [{id:"suspend",label:"Sleep",icon:"moon"},{id:"hibernate",label:"Hibernate",icon:"hibernate"},{id:"reboot",label:"Restart",icon:"restart"},{id:"poweroff",label:"Shut down",icon:"power"}]
+    }
+    TestCase {
+    id: test
+    name: "SharedLoginFace"
+    when: windowShown
+    SignalSpy { id: requests; target: face; signalName: "powerRequested" }
+    function init() { requests.clear() }
+    function test_motion_is_optional() {
+        const loader = findChild(face, "login-motion")
+        verify(loader && !loader.active && !loader.enabled)
+        const preview = Qt.createComponent(Qt.resolvedUrl("../../desktop/Enfield.qml"))
+        tryVerify(() => preview.status !== Component.Loading)
+        compare(preview.status, Component.Ready, preview.errorString())
+        face.signIn = null
+        face.enfield = true
+        verify(face.preview && !loader.active)
+        face.enfield = false
+        face.signIn = form
+        verify(!face.preview && !loader.active)
+    }
+    function test_geometry() {
+        let panel = findChild(face,"login-shared-form")
+        let field = findChild(face,"login-shared-credentials")
+        verify(panel && field)
+        for (const dimensions of [[960,720],[480,640],[1920,1080]]) {
+            face.width = dimensions[0]; face.height = dimensions[1]
+            wait(30)
+            const origin = panel.mapToItem(face,0,0)
+            const bottom = panel.mapToItem(face,panel.width,panel.height)
+            verify(origin.x >= 0 && origin.y >= 0)
+            verify(bottom.x <= face.width && bottom.y <= face.height)
+        }
+        face.width=scene.width; face.height=scene.height; wait(50)
+    }
+    function test_power_confirmation() {
+        const button = findChild(face,"login-shared-power")
+        verify(button && button.enabled && button.visible)
+        wait(50)
+        mouseClick(button)
+        const popup = findChild(face,"login-power-menu")
+        tryVerify(() => popup.visible)
+        const reboot = findChild(popup.contentItem,"login-power-reboot")
+        verify(reboot)
+        mouseClick(reboot)
+        compare(requests.count,0)
+        verify(reboot.text.indexOf("Confirm") === 0)
+        mouseClick(reboot)
+        tryCompare(requests,"count",1)
+        compare(requests.signalArguments[0][0],"reboot")
+        tryVerify(() => !popup.visible)
+    }
+}
+}

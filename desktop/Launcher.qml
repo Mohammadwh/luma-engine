@@ -116,24 +116,16 @@ Rectangle {
     readonly property var shown: home ? pinned : results
     readonly property bool menuPinned: !!menuApp && pinned.some(item => item.id === menuApp.id)
     readonly property var commands: {
-        if (menu === "power")
-            return [
-                {
-                    id: "logout",
-                    label: "Log out",
-                    symbol: "logout"
-                },
-                {
-                    id: "poweroff",
-                    label: "Shut down",
-                    symbol: "power"
-                },
-                {
-                    id: "reboot",
-                    label: "Restart",
-                    symbol: "restart"
-                }
-            ];
+        if (menu === "power") {
+            const entries = []
+            if (desk.canSuspend === true) entries.push({id:"suspend",label:"Sleep",symbol:"moon"})
+            if (desk.canHibernate === true) entries.push({id:"hibernate",label:"Hibernate",symbol:"hard-drive"})
+            entries.push({id:"poweroff",label:"Shut down",symbol:"power"},
+                         {id:"reboot",label:"Restart",symbol:"restart"},
+                         {id:"lock",label:"Lock",symbol:"lock"},
+                         {id:"logout",label:"Log out",symbol:"logout"})
+            return entries
+        }
         if (menu === "start")
             return [
                 { id: "apps", label: "All apps", symbol: "grid" },
@@ -144,6 +136,7 @@ Rectangle {
             return [
                 { id: "account", label: "Account settings", symbol: "user" },
                 { id: "copyUser", label: "Copy user name", symbol: "copy" },
+                { id: "lock", label: "Lock", symbol: "lock" },
                 { id: "logout", label: "Log out", symbol: "logout" }
             ];
         if (menu !== "app")
@@ -245,8 +238,8 @@ Rectangle {
         menuX = pos.x;
         menuY = pos.y;
         menuApp = app;
-        menuIndex = 0;
         menu = type || (app ? "app" : "power");
+        menuIndex = menu === "power" ? -1 : 0;
         popover.forceActiveFocus();
     }
     function closeMenu() {
@@ -274,6 +267,8 @@ Rectangle {
             appActions.copyText(app.name);
         else if (id === "copyUser")
             appActions.copyText(user);
+        else if (id === "lock")
+            desk.lockSession();
         else
             desk.openPower(id);
     }
@@ -837,21 +832,21 @@ Rectangle {
         objectName: "launcher-popover"
         visible: !!launcher.menu
         readonly property bool powerMenu: launcher.menu === "power"
-        width: Math.min(launcher.width - 20, powerMenu ? 174 : 205)
-        height: popupColumn.height + 10
+        width: Math.min(launcher.width - 20, powerMenu ? 218 : 205)
+        height: popupColumn.height + 12
         x: powerMenu ? footer.x + power.x + power.width - width : Math.max(10, Math.min(launcher.width - width - 10, launcher.menuX))
-        y: powerMenu ? footer.y - height + 2 : Math.max(10, Math.min(launcher.height - height - 10, launcher.menuY))
-        radius: 10
-        color: Qt.lighter(Theme.panel, 1.28)
+        y: powerMenu ? Math.max(8, footer.y - height - 7) : Math.max(10, Math.min(launcher.height - height - 10, launcher.menuY))
+        radius: 12
+        color: Qt.lighter(Theme.panel, 1.13)
         border.color: Theme.rim
         Keys.onPressed: event => {
             const n = launcher.commands.length;
             if (event.key === Qt.Key_Down || event.key === Qt.Key_Tab)
                 launcher.menuIndex = (launcher.menuIndex + 1) % n;
             else if (event.key === Qt.Key_Up || event.key === Qt.Key_Backtab)
-                launcher.menuIndex = (launcher.menuIndex + n - 1) % n;
+                launcher.menuIndex = launcher.menuIndex < 0 ? n - 1 : (launcher.menuIndex + n - 1) % n;
             else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                if (!event.isAutoRepeat)
+                if (!event.isAutoRepeat && launcher.menuIndex >= 0 && launcher.menuIndex < n)
                     launcher.perform(launcher.commands[launcher.menuIndex].id);
             } else
                 return;
@@ -859,9 +854,10 @@ Rectangle {
         }
         Column {
             id: popupColumn
-            x: 5
-            y: 5
-            width: parent.width - 10
+            x: 6
+            y: 6
+            width: parent.width - 12
+            spacing: popover.powerMenu ? 2 : 0
             Repeater {
                 model: launcher.commands
                 ButtonBase {
@@ -871,9 +867,19 @@ Rectangle {
                     objectName: "launcher-" + modelData.id
                     text: modelData.label
                     width: popupColumn.width
-                    height: 39
+                    height: popover.powerMenu ? 40 : 39
                     focusPolicy: Qt.NoFocus
                     selected: launcher.menuIndex === index
+                    background: Rectangle {
+                        radius: 7
+                        color: command.down ? Qt.alpha(Theme.text,.16) : command.hovered || command.selected ? Qt.alpha(Theme.text,.08) : "transparent"
+                        Rectangle {
+                            visible: command.selected
+                            anchors.left: parent.left; anchors.leftMargin: 3
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 3; height: 18; radius: 1.5; color: Theme.tint
+                        }
+                    }
                     contentItem: Item {
                         Icon {
                             name: command.modelData.symbol

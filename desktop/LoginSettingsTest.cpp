@@ -20,11 +20,20 @@ private slots:
         const auto out = QJsonDocument::fromJson(bytes).object();
         QCOMPARE(out.size(),11);
         QCOMPARE(out.value("Accent").toString(),QString("#2c509b"));
-        QCOMPARE(out.value("Surface").toString(),QString("#151327"));
+        QCOMPARE(out.value("Surface").toString(),QString("#172533"));
         QCOMPARE(out.value("Layout").toInt(),2);
         QCOMPARE(out.value("Dimming").toInt(),0);
         QVERIFY(out.value("Wallpaper").toBool());
         QVERIFY(!out.value("ShowPower").toBool());
+    }
+    void enfieldOptIn() {
+        const auto profile = [](const QVariant &value, bool withPicture) {
+            return QJsonDocument::fromJson(LoginSettings::encoded({{"Enfield", value}}, withPicture)).object();
+        };
+        QVERIFY(profile(true, true).value("Enfield").toBool());
+        QVERIFY(!profile(false, true).contains("Enfield"));
+        QVERIFY(!profile(true, false).contains("Enfield"));
+        QVERIFY(!profile(QStringLiteral("true"), true).contains("Enfield"));
     }
     void image() {
         QTemporaryDir dir;

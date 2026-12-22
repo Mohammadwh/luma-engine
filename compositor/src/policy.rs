@@ -130,7 +130,7 @@ impl WindowElement {
         if self
             .0
             .x11_surface()
-            .is_some_and(|w| w.is_override_redirect())
+            .is_some_and(|w| w.is_override_redirect() || w.window_type() == Some(smithay::xwayland::xwm::WmWindowType::Notification))
         {
             return false;
         }

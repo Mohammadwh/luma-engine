@@ -101,7 +101,7 @@ class LumaUpdate final : public QObject {
             start(op, {op});
         else if (op == "install" && available())
             start(op, {op, tag}, true);
-        else if (op == "upgrade" || (op == "rollback" && canRollback()))
+        else if (op == "upgrade" || (op == "update-all" && (available() || packageCount() > 0)) || (op == "rollback" && canRollback()))
             start(op, {op}, true);
     }
 
@@ -185,14 +185,33 @@ class LumaUpdate final : public QObject {
         connect(process, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError e) {
             if (e == QProcess::FailedToStart) finish(-1);
         });
-        process->setStandardErrorFile(QProcess::nullDevice());
+        if (command == "update-all" || command == "upgrade") {
+            connect(process, &QProcess::readyReadStandardError, this,
+                    [this, process, buffer = QByteArray()]() mutable {
+                buffer += process->readAllStandardError();
+                while (buffer.contains('\n')) {
+                    const int end = buffer.indexOf('\n');
+                    const auto line = buffer.left(end);
+                    buffer.remove(0, end + 1);
+                    if (line.startsWith("LUMA_PROGRESS:")) {
+                        note = QString::fromUtf8(line.mid(14)).left(240);
+                        emit changed();
+                    }
+                }
+                if (buffer.size() > 8192) buffer.clear();
+            });
+        } else {
+            process->setStandardErrorFile(QProcess::nullDevice());
+        }
         process->start(program, args);
     }
     void complete(const QString &command, int code, const QJsonObject &result) {
         QString message = result.value("message").toString();
         const bool ok = code == 0 && !result.isEmpty();
         if (message.isEmpty())
-            message = code == 126 ? "Authorization cancelled." : "Unable to complete the update request.";
+            message = code == 126 ? "Authorization cancelled." :
+                code == 127 && transaction ? "Administrator authorization unavailable. Check the Luma authentication service." :
+                "Unable to complete the update request.";
         const bool background = action == "daily";
         if (command == "status" || command == "schedule" || command == "pause") {
             if (ok && validSchedule(result)) {
@@ -243,10 +262,15 @@ class LumaUpdate final : public QObject {
                 newer = false;
                 releaseNote = message;
             }
-            if (ok && command == "upgrade") {
+            if (ok && (command == "upgrade" || command == "update-all")) {
                 count = -1;
                 rows.clear();
-                archNote = message;
+                archNote = "Arch upgrade completed. Check again for new packages.";
+            }
+            if (ok && command == "update-all") {
+                if (result.value("lumaUpdated").toBool()) switched = true;
+                if (!result.value("lumaError").toBool()) newer = false;
+                releaseNote = result.value("lumaMessage").toString(message);
             }
         }
         transaction.reset();

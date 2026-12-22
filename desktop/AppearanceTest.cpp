@@ -34,6 +34,11 @@ QQuickItem *findItem(QQuickItem *item, const QString &name) {
 class AppearanceTest : public QObject {
     Q_OBJECT
   private slots:
+    void defaultBlue() {
+        Appearance store;
+        QVERIFY(store.reset());
+        QCOMPARE(store.options().value("accent").toString(), QString("#2aabee"));
+    }
     void switchMovies() {
         Appearance store;
         QVERIFY(store.reset());

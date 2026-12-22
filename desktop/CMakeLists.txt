@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(LumaDesktop VERSION 0.13.0 LANGUAGES C CXX)
+project(LumaDesktop VERSION 0.14.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -74,6 +74,13 @@ if(BUILD_TESTING)
     if(QML_TEST_RUNNER)
         add_test(NAME LumaAuthorization COMMAND "${QML_TEST_RUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/auth-tests")
         set_tests_properties(LumaAuthorization PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+        add_test(NAME SharedLoginFace COMMAND "${QML_TEST_RUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/login-tests")
+        set_tests_properties(SharedLoginFace PROPERTIES TIMEOUT 20 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+        add_test(NAME WallpaperPagination COMMAND "${QML_TEST_RUNNER}"
+            -import "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/wallpaper-tests/imports"
+            -input "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/wallpaper-tests")
+        set_tests_properties(WallpaperPagination PROPERTIES TIMEOUT 20
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/wallpaper-test-config")
     endif()
     add_executable(FileTest FileTest.cpp)
     target_link_libraries(FileTest PRIVATE luma-files Qt6::Core Qt6::Gui)

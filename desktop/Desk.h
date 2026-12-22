@@ -35,6 +35,8 @@ class Desk : public QObject {
     Q_PROPERTY(QString popup READ popup NOTIFY popupChanged)
     Q_PROPERTY(bool runMode READ runMode NOTIFY popupChanged)
     Q_PROPERTY(bool powerBusy READ powerBusy NOTIFY powerChanged)
+    Q_PROPERTY(bool canSuspend READ canSuspend NOTIFY powerCapabilitiesChanged)
+    Q_PROPERTY(bool canHibernate READ canHibernate NOTIFY powerCapabilitiesChanged)
     Q_PROPERTY(QString powerError READ powerError NOTIFY powerChanged)
     Q_PROPERTY(int visibleApps READ visibleApps NOTIFY workspaceChanged)
     Q_PROPERTY(int workspace READ workspace NOTIFY workspaceChanged)
@@ -98,6 +100,9 @@ class Desk : public QObject {
     int workspace() const { return number; }
     QString popup() const { return panel; }
     bool powerBusy() const { return powerPending; }
+    bool canSuspend() const { return suspendAvailable; }
+    bool canHibernate() const { return hibernateAvailable; }
+    Q_INVOKABLE void lockSession();
     QString powerError() const { return powerMessage; }
     Q_INVOKABLE bool available(const QString &id) const { return catalog && catalog->available(id); }
     Q_INVOKABLE void launch(const QString &id);
@@ -125,6 +130,7 @@ class Desk : public QObject {
     void layoutChanged();
     void popupChanged();
     void powerChanged();
+    void powerCapabilitiesChanged();
     void launchNotice(const QString &message);
     void fixLayoutRequested(quint32 token);
     void captureResult(const QByteArray &packet);
@@ -137,6 +143,7 @@ class Desk : public QObject {
     QString speechMode, speechNotice;
     bool sendMessage(const QByteArray &text);
     void setPowerState(bool busy, const QString &error = {});
+    void runSystemPower(const QString &action);
     quint32 noticeTicket = 0;
     QStringList pendingTargets;
     void activateTrayItem();
@@ -170,5 +177,7 @@ class Desk : public QObject {
     QByteArray taskPacket;
     void readTasks(const QByteArray &packet);
     bool powerPending = false;
+    bool suspendAvailable = false, hibernateAvailable = false;
+    QString pendingSleep;
     QString powerMessage;
 };

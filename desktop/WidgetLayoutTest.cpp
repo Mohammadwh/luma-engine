@@ -24,6 +24,8 @@ class WidgetStore final : public QObject {
   public:
     QVariantMap options{{"wallpaperMode",1},{"barHeight",48},{"barEdge",2}};
     int changes = 0;
+    int contextMenus = 0;
+    Q_INVOKABLE void contextMenu(const QString &, const QPoint &) { ++contextMenus; }
     QStringList fullscreenOutputs;
     Q_INVOKABLE bool apply(const QVariantMap &patch) {
         options.insert("desktopWidgets",LumaWidgets::normalize(patch.value("desktopWidgets")));
@@ -154,15 +156,13 @@ class WidgetLayoutTest final : public QObject {
         QTRY_VERIFY(item("widget-add-clock")->isEnabled());
     }
 
-    void desktopActions() {
+    void desktopWidgetsAreDisplayOnly() {
         QQmlEngine engine;
         WidgetStore service;
         service.options["material"] = false;
-        const auto select = [&](QString kind) {
-            const QVariantList cards{QVariantMap{{"kind",kind},{"text","Original"}}};
-            service.apply({{"desktopWidgets",cards}});
-        };
-        select("text");
+        QVariantList hosted;
+        for (const auto &face : nativeFaces()) hosted << face;
+        engine.rootContext()->setContextProperty("lumaFaces",hosted);
         engine.rootContext()->setContextProperty("desk",&service);
         engine.rootContext()->setContextProperty("lumaAppearance",&service);
         QQuickView desktop(&engine,nullptr);
@@ -172,57 +172,40 @@ class WidgetLayoutTest final : public QObject {
         QCOMPARE(desktop.status(), QQuickView::Ready);
         desktop.show();
         QVERIFY(QTest::qWaitForWindowExposed(&desktop));
-        auto window = []() -> QQuickWindow * {
+        const auto kinds = QStringLiteral("text todo weather media system controls").split(' ') + nativeFaces().keys();
+        for (const auto &kind : kinds) {
+            const QVariantList cards{QVariantMap{{"kind",kind},{"text","Original"},{"x",.5},{"y",.4}}};
+            service.apply({{"desktopWidgets",cards}});
+            auto *tile = findItem(desktop.rootObject(),"widget-desktop-0");
+            QTRY_VERIFY(tile);
+            QVERIFY(!tile->isEnabled());
+            auto *face = findItem(tile,"widget-face-" + kind);
+            QTRY_VERIFY(face);
+            QTRY_COMPARE(face->property("status").toInt(),1);
+            QVERIFY(!findItem(tile,"widget-open-0"));
+            QVERIFY(!findItem(tile,"widget-check-0"));
+            auto *outline = findItem(tile,"widget-desktop-outline-0");
+            QVERIFY(outline && !outline->isVisible());
+            const auto at = tile->mapToScene(tile->boundingRect().center()).toPoint();
+            const int edits = service.changes;
+            const int menus = service.contextMenus;
+            const QVariant before = service.options.value("desktopWidgets");
+            QTest::mouseMove(&desktop, at);
+            QTest::mouseClick(&desktop, Qt::LeftButton, {},at);
+            QTest::mouseClick(&desktop, Qt::RightButton, {},at);
+            QCOMPARE(service.contextMenus,menus+1);
+            QTest::mousePress(&desktop, Qt::LeftButton, {},at);
+            QTest::mouseMove(&desktop,at+QPoint(20,20));
+            QTest::mouseRelease(&desktop,Qt::LeftButton,{},at+QPoint(20,20));
+            QCOMPARE(service.changes,edits);
+            QCOMPARE(service.options.value("desktopWidgets"),before);
+            QVERIFY(!outline->isVisible());
             for (auto *w : QGuiApplication::topLevelWindows())
-                if (w->isVisible() && w->objectName()=="desktop-widget-actions")
-                    return qobject_cast<QQuickWindow *>(w);
-            return nullptr;
-        };
-        auto open = [&] {
-            auto *tile = findItem(desktop.rootObject(),"widget-open-0");
-            QVERIFY(tile && tile->isEnabled());
-            QTest::mouseClick(&desktop, Qt::LeftButton, {},
-                              tile->mapToScene(tile->boundingRect().center()).toPoint());
-            QTRY_VERIFY(window());
-        };
-        auto control = [&](const QString &name) -> QQuickItem * {
-            return window() ? findItem(window()->contentItem(), name) : nullptr;
-        };
-        auto saved = [&] {
-            return service.options["desktopWidgets"].toList().at(0).toMap();
-        };
-        open();
-        QTRY_VERIFY(control("widget-direct-note"));
-        control("widget-direct-note")->setProperty("text",QStringLiteral("Updated"));
-        QVERIFY(QMetaObject::invokeMethod(control("widget-direct-save"),"clicked"));
-        QTRY_COMPARE(saved()["text"].toString(),QStringLiteral("Updated"));
-        QTRY_VERIFY(!window());
-        select("todo");
-        open();
-        QTRY_VERIFY(control("widget-planner-title"));
-        control("widget-planner-title")->setProperty("text",QStringLiteral("Create"));
-        QVERIFY(QMetaObject::invokeMethod(control("widget-planner-add"),"clicked"));
-        QTRY_VERIFY(control("widget-task-title-0"));
-        control("widget-task-title-0")->setProperty("text",QStringLiteral("Rename"));
-        QVERIFY(QMetaObject::invokeMethod(control("widget-task-title-0"),"editingFinished"));
-        QTRY_COMPARE(saved()["tasks"].toList().value(0).toMap()["title"].toString(),QStringLiteral("Rename"));
-        QVERIFY(QMetaObject::invokeMethod(control("widget-task-toggle-0"),"clicked"));
-        QTRY_VERIFY(saved()["tasks"].toList().value(0).toMap()["done"].toBool());
-        auto *check = findItem(desktop.rootObject(),"widget-check-0");
-        QVERIFY(check && check->isEnabled());
-        QTest::mouseClick(&desktop, Qt::LeftButton, {},
-                          check->mapToScene(check->boundingRect().center()).toPoint());
-        QTRY_VERIFY(!saved()["tasks"].toList().value(0).toMap()["done"].toBool());
-        // An old editor must not overwrite a replacement after a layout change.
-        select("clock");
-        QVERIFY(QMetaObject::invokeMethod(control("widget-planner-delete-0"),"clicked"));
-        QCOMPARE(saved()["kind"].toString(), QStringLiteral("clock"));
-        QVERIFY(!window()->property("problem").toString().isEmpty());
-        window()->close();
-        QTRY_VERIFY(!window());
-        // Fullscreen tears down only visual widgets. Resume recreates their subscriptions.
-        select("system");
+                QVERIFY(w == &desktop || !w->isVisible());
+        }
+        service.apply({{"desktopWidgets",QVariantList{QVariantMap{{"kind","system"}}}}});
         QTRY_VERIFY(findItem(desktop.rootObject(), "widget-face-system"));
+        // Fullscreen still tears down visual widgets and resumes subscriptions.
         service.setProperty("fullscreenOutputs",QStringList{"*"});
         QTRY_VERIFY(!findItem(desktop.rootObject(), "widget-face-system"));
         service.setProperty("fullscreenOutputs",QStringList{});

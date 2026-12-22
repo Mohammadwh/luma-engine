@@ -36,9 +36,9 @@ LoginFace {
             if (data && typeof data === "object" && !Array.isArray(data)) prefs = data;
         } catch (_) { /* Keep installed defaults for malformed or incomplete data. */ }
     }
-    accent: colour("Accent", "#733ed0")
+    accent: colour("Accent", "#2aabee")
     ink: colour("Text", "#f4f2ff")
-    surface: colour("Surface", "#1c1b31")
+    surface: colour("Surface", "#172533")
     style: value("Style", 2)
     placement: value("Layout", 2)
     dimming: value("Dimming", 80)
@@ -83,7 +83,7 @@ LoginFace {
             verticalAlignment: Text.AlignVCenter
         }
         background: Rectangle {
-            radius: 12
+            radius: 8
             color: button.down ? screen.solid : button.hovered ? Qt.tint(screen.base,"#28ffffff")
                    : button.quiet ? "transparent" : Qt.alpha(screen.base,.84)
             border.color: button.visualFocus ? screen.tint : button.quiet ? "transparent" : screen.line
@@ -123,7 +123,7 @@ LoginFace {
             visible: pick.count > 1
         }
         background: Rectangle {
-            radius: 12
+            radius: 8
             color: pick.hovered || pick.down ? Qt.tint(screen.base,"#28ffffff")
                    : Qt.alpha(screen.base,.84)
             border.color: pick.visualFocus ? screen.tint : screen.line
@@ -146,19 +146,26 @@ LoginFace {
             }
         }
     }
-    // Only the packaged component can receive SDDM's authentication context.
-    // If a multimedia dependency is missing, the standard greeter stays usable.
-    Loader {
-        id: live
-        anchors.fill: parent
-        z: 100
-        active: screen.validOwner && screen.prefs.Enfield === true
-        source: "file:///usr/local/lib/luma-0.13.0/share/luma/desktop/Enfield.qml"
-        focus: status === Loader.Ready
-        onLoaded: { item.poster = screen.wallpaper; item.focusField() }
+    // The profile can opt into the packaged Enfield layer, never a path.
+    enfield: validOwner && prefs.Wallpaper === true && prefs.Enfield === true
+    powerEnabled: !screen.busy
+    powerActions: {
+        const actions = []
+        if (sddm.canSuspend) actions.push({id:"suspend",label:"Sleep",icon:"moon"})
+        if (typeof sddm.canHibernate !== "undefined" && sddm.canHibernate)
+            actions.push({id:"hibernate",label:"Hibernate",icon:"hibernate"})
+        if (sddm.canPowerOff) actions.push({id:"poweroff",label:"Shut down",icon:"power"})
+        if (sddm.canReboot) actions.push({id:"reboot",label:"Restart",icon:"restart"})
+        return actions
     }
-    Component { id: emptyPanel; Item {} }
-    signIn: live.status === Loader.Ready ? emptyPanel : normalLogin
+    onPowerRequested: action => {
+        if (screen.busy) return
+        if (action === "suspend" && sddm.canSuspend) sddm.suspend()
+        else if (action === "hibernate" && typeof sddm.canHibernate !== "undefined" && sddm.canHibernate) sddm.hibernate()
+        else if (action === "poweroff" && sddm.canPowerOff) sddm.powerOff()
+        else if (action === "reboot" && sddm.canReboot) sddm.reboot()
+    }
+    signIn: normalLogin
     Component {
         id: normalLogin
         Item {
@@ -192,7 +199,7 @@ LoginFace {
                 visible: !form.manual
                 width: parent.width; height: 44
                 textFormat: Text.PlainText
-                font.pixelSize: 28
+                font.pixelSize: 27
                 font.weight: Font.DemiBold
                 color: screen.ink
                 horizontalAlignment: Text.AlignHCenter
@@ -222,14 +229,14 @@ LoginFace {
                 onTextEdited: secret.clear()
                 onAccepted: secret.forceActiveFocus()
                 background: Rectangle {
-                    radius: 12; color: screen.field
+                    radius: 8; color: screen.field
                     border.color: entry.activeFocus ? screen.tint : screen.line
                 }
             }
             TextField {
                 id: secret
                 objectName: "login-password"
-                y: 66; width: parent.width; height: 49
+                y: 62; width: parent.width; height: 48
                 leftPadding: 16; rightPadding: 52
                 placeholderText: "Password"
                 placeholderTextColor: screen.soft
@@ -243,16 +250,17 @@ LoginFace {
                 onAccepted: form.submit()
                 Keys.onEscapePressed: clear()
                 background: Rectangle {
-                    radius: 12; color: screen.field
+                    radius: 8; color: screen.field
                     border.color: secret.activeFocus ? screen.tint : screen.line
-                    border.width: secret.activeFocus ? 2 : 1
+                    border.width: 1
+                    Rectangle { anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; width: parent.width-16; height: 2; radius: 1; color: secret.activeFocus ? screen.tint : "transparent" }
                 }
             }
             AbstractButton {
                 id: enter
                 objectName: "sign-in"
-                x: parent.width-width-6; y: secret.y+6
-                width: 37; height: 37
+                x: parent.width-width-5; y: secret.y+5
+                width: 38; height: 38
                 Accessible.name: "Sign in"
                 enabled: screen.validSession && !!form.loginName
                 hoverEnabled: true
@@ -261,7 +269,7 @@ LoginFace {
                 background: Rectangle {
                     color: enter.hovered ? Qt.lighter(screen.solid,1.18) : screen.solid
                     border.color: enter.visualFocus ? screen.ink : "transparent"
-                    radius: 9
+                    radius: 6
                 }
                 contentItem: Text {
                     text: screen.busy ? "…" : "→"
@@ -271,7 +279,7 @@ LoginFace {
             }
             Text {
                 objectName: "login-feedback"
-                y: 122; width: parent.width
+                y: 118; width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 text: !screen.validSession ? "No desktop sessions found" :
                       form.denied ? "Sign-in failed. Please try again." :
@@ -282,7 +290,7 @@ LoginFace {
             Action {
                 objectName: "toggle-account"
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: 143; height: 38
+                y: 139; height: 38
                 quiet: true
                 visible: userModel.count > 0
                 text: form.manual ? "Back" : "Other user"
@@ -290,7 +298,7 @@ LoginFace {
             }
         }
     }
-    footer: live.status === Loader.Ready ? emptyPanel : normalFooter
+    footer: normalFooter
     Component {
         id: normalFooter
         Item {
@@ -316,53 +324,6 @@ LoginFace {
                     enabled: screen.availableLayouts.length > 1
                     Accessible.name: "Keyboard layout"
                     onClicked: keyboard.currentLayout = (keyboard.currentLayout + 1) % screen.availableLayouts.length
-                }
-                Action {
-                    id: powerButton
-                    objectName: "power"
-                    text: "Power"
-                    visible: screen.showPower && (sddm.canPowerOff || sddm.canReboot || sddm.canSuspend)
-                    onClicked: power.open()
-                }
-            }
-            Popup {
-                id: power
-                x: tools.width - width
-                y: -height - 10
-                width: 213; height: actions.height + 16
-                padding: 8
-                focus: true
-                onClosed: confirmation = ""
-                property string confirmation: ""
-                background: Rectangle { radius: 16; color: screen.base; border.color: screen.line }
-                Column {
-                    id: actions
-                    width: parent.width
-                    spacing: 3
-                    Action {
-                        width: parent.width; quiet: true
-                        visible: sddm.canSuspend
-                        text: "Sleep"
-                        onClicked: { power.close(); sddm.suspend(); }
-                    }
-                    Action {
-                        width: parent.width; quiet: true
-                        visible: sddm.canReboot
-                        text: power.confirmation === "restart" ? "Confirm restart" : "Restart"
-                        onClicked: {
-                            if (power.confirmation !== "restart") power.confirmation = "restart";
-                            else { power.close(); sddm.reboot(); }
-                        }
-                    }
-                    Action {
-                        width: parent.width; quiet: true
-                        visible: sddm.canPowerOff
-                        text: power.confirmation === "off" ? "Confirm shut down" : "Shut down"
-                        onClicked: {
-                            if (power.confirmation !== "off") power.confirmation = "off";
-                            else { power.close(); sddm.powerOff(); }
-                        }
-                    }
                 }
             }
         }

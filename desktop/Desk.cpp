@@ -19,6 +19,10 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QProcess>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QCryptographicHash>
 #include <cstdio>
 #include <sys/socket.h>
@@ -109,6 +113,20 @@ Desk::Desk(bool shell) {
         if (QCoreApplication::arguments().contains("--settings"))
             layouts = readLayouts(layoutCatalog());
         return;
+    }
+    // Query capabilities without blocking the desktop or requesting privileges.
+    for (const auto &method : {QStringLiteral("CanSuspend"), QStringLiteral("CanHibernate")}) {
+        const auto call = QDBusMessage::createMethodCall("org.freedesktop.login1",
+            "/org/freedesktop/login1", "org.freedesktop.login1.Manager", method);
+        auto *watch = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(call, 3000), this);
+        connect(watch, &QDBusPendingCallWatcher::finished, this, [this, method](auto *done) {
+            const QDBusPendingReply<QString> reply = *done;
+            const bool allowed = !reply.isError() && reply.value() == "yes";
+            if (method == "CanSuspend") suspendAvailable = allowed;
+            else hibernateAvailable = allowed;
+            done->deleteLater();
+            emit powerCapabilitiesChanged();
+        });
     }
     previewLeave.setInterval(310);
     previewLeave.setSingleShot(true);
@@ -261,6 +279,10 @@ Desk::Desk(bool shell) {
                         commandMode = run;
                         toggle("launcher");
                     } else if (msg[0] == '!') {
+                        if (!pendingSleep.isEmpty()) {
+                            const auto action = std::exchange(pendingSleep, QString());
+                            runSystemPower(action);
+                        }
                         if (panel == "voice" || panel == "emoji" || panel == "accessibility") toggle(panel);
                     } else if (msg[0] == 'u') toggle("accessibility");
                     else if (msg[0] == 'h') toggle("voice");
@@ -362,7 +384,7 @@ void Desk::setInputPreferences(const QVariantMap &saved) {
     const auto bytes = QByteArray("K") + options.value("shortcutKeys").toString().toLatin1()
         + (options.value("edgeSnap", true).toBool() ? '1' : '0')
         + (options.value("focusFollowsMouse").toBool() ? '1' : '0')
-        + options.value("accent", "#733ed0").toString().mid(1,6).toLatin1()
+        + options.value("accent", "#2aabee").toString().mid(1,6).toLatin1()
         + (options.value("smartLanguage", true).toBool() ? '1' : '0');
     pendingInput = bytes == inputPacket ? QByteArray() : bytes;
     // Effects::parse validates this protocol as one unit. Send a new packet
@@ -562,13 +584,40 @@ void Desk::powerAction(const QString &action) {
             finish();
         return;
     }
-    if (action != "reboot" && action != "poweroff")
+    const bool sleeping = action == "suspend" || action == "hibernate";
+    if (action != "reboot" && action != "poweroff" && !sleeping)
         return;
+    if ((action == "suspend" && !suspendAvailable) ||
+        (action == "hibernate" && !hibernateAvailable)) {
+        setPowerState(false, "This action is not supported by the current system.");
+        return;
+    }
     if (qgetenv("LUMA_NATIVE_SESSION") != "1" || qgetenv("LUMA_PRIVATE_PREVIEW") == "1") {
-        setPowerState(false, "Restart and shut down are unavailable in a preview session.");
+        setPowerState(false, "System power actions are unavailable in a preview session.");
         return;
     }
 
+    if (sleeping) {
+        // Never suspend an unlocked session. The compositor acknowledges the
+        // lock only after the secure lock surface is presented.
+        setPowerState(true);
+        pendingSleep = action;
+        if (!sendMessage("lock")) {
+            pendingSleep.clear();
+            setPowerState(false, "Could not lock the session.");
+            return;
+        }
+        QTimer::singleShot(15000, this, [this, action] {
+            if (pendingSleep == action) {
+                pendingSleep.clear();
+                setPowerState(false, "Could not secure the session. Sleep was cancelled.");
+            }
+        });
+        return;
+    }
+    runSystemPower(action);
+}
+void Desk::runSystemPower(const QString &action) {
     setPowerState(true);
     auto *process = new QProcess(this);
     process->setStandardInputFile(QProcess::nullDevice());
@@ -685,11 +734,21 @@ QString Desk::userName() const { return qEnvironmentVariable("USER", QDir::home(
 
 void Desk::openPower(const QString &action) {
     if (powerPending || panel != "launcher" ||
-        (action != "logout" && action != "reboot" && action != "poweroff"))
+        (action != "logout" && action != "reboot" && action != "poweroff" &&
+         !(action == "suspend" && suspendAvailable) && !(action == "hibernate" && hibernateAvailable)))
         return;
     choice = action;
     panel = "power";
     emit popupChanged();
+}
+
+void Desk::lockSession() {
+    if (!catalog || powerPending) return;
+    if (sendMessage("lock")) {
+        if (!panel.isEmpty()) toggle(panel);
+    } else {
+        emit launchNotice("Could not lock the session");
+    }
 }
 
 void Desk::showDesktop() {

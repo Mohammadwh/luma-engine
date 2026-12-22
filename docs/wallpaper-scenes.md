@@ -1,4 +1,4 @@
-# Interactive scenes in Luma 0.13
+# Interactive scenes in Luma 0.14
 
 Open **Luma Wallpaper → Live Wallpaper → Web & Scene → Prism Tide**. Move the pointer across the preview, play music and click **React to system audio**. Choose **Set wallpaper** to use the same scene on the desktop. **Tidal Glass** demonstrates the Web audio callback. **Moonlit Pines** demonstrates the native 2D renderer.
 

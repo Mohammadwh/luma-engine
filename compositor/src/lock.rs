@@ -28,6 +28,11 @@ thread_local! { static SCREEN: RefCell<Option<Screen>> = const {RefCell::new(Non
 pub fn active() -> bool {
     SCREEN.with_borrow(Option::is_some)
 }
+// A lock request does not become secure until all required surfaces were
+// presented and the protocol's locked acknowledgement was delivered.
+pub fn secure() -> bool {
+    SCREEN.with_borrow(|s| s.as_ref().is_some_and(|screen| screen.confirmation.is_none()))
+}
 pub fn surface(output: &Output) -> Option<LockSurface> {
     SCREEN.with_borrow(|s| {
         s.as_ref()?

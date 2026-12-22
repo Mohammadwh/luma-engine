@@ -53,6 +53,30 @@ DesktopWindow {
         return suffix > 0 && suffix < name.length - 1 ? name.slice(0, suffix) : name;
     }
 
+    component PlaceIcon: Item {
+        id: placeArt
+        required property string name
+        property int size: 24
+        property color fallbackColor: Theme.text
+        implicitWidth: size
+        implicitHeight: size
+        Image {
+            id: packArt
+            anchors.fill: parent
+            source: Theme.placeIcon(placeArt.name)
+            sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
+            fillMode: Image.PreserveAspectFit
+            visible: status === Image.Ready
+        }
+        Icon {
+            anchors.centerIn: parent
+            name: placeArt.name
+            size: placeArt.size
+            color: placeArt.fallbackColor
+            visible: !packArt.source.toString() || packArt.status === Image.Error
+        }
+    }
+
     component GroupHeading: AbstractButton {
         id: titleButton
         required property int amount
@@ -1309,10 +1333,11 @@ DesktopWindow {
                         }
                         contentItem: RowLayout {
                             spacing: 14
-                            Icon {
+                            PlaceIcon {
+                                objectName: "files-place-this-pc-icon"
                                 Layout.leftMargin: rail.narrow ? 11 : 24
-                                name: "monitor"; size: 20
-                                color: root.pc ? Theme.text : Theme.tint
+                                name: "monitor"
+                                fallbackColor: root.pc ? Theme.text : Theme.tint
                             }
                             LabelText { text: pcPlace.text; Layout.fillWidth: true }
                         }
@@ -1346,23 +1371,10 @@ DesktopWindow {
                             }
                             contentItem: RowLayout {
                                 spacing: 14
-                                Item {
-                                    Layout.preferredWidth: 20
-                                    Layout.preferredHeight: 20
+                                PlaceIcon {
+                                    objectName: "files-place-icon-" + location.modelData.path
                                     Layout.leftMargin: rail.narrow ? 11 : 24
-                                    Image {
-                                        anchors.fill: parent
-                                        source: Theme.icon("folder")
-                                        sourceSize.width: 42
-                                        fillMode: Image.PreserveAspectFit
-                                        visible: location.modelData.icon === "folder"
-                                    }
-                                    Icon {
-                                        name: location.modelData.icon
-                                        visible: name !== "folder"
-                                        size: 20
-                                        color: Theme.text
-                                    }
+                                    name: location.modelData.icon || "folder"
                                 }
                                 LabelText {
                                     text: location.modelData.label
@@ -1417,11 +1429,11 @@ DesktopWindow {
                             }
                             contentItem: RowLayout {
                                 spacing: 11
-                                Icon {
+                                PlaceIcon {
+                                    objectName: "files-drive-icon-" + drive.modelData.path
                                     name: "hard-drive"
-                                    size: rail.narrow ? 21 : 27
+                                    size: rail.narrow ? 24 : 28
                                     Layout.leftMargin: rail.narrow ? 4 : 19
-                                    color: Theme.text
                                 }
                                 ColumnLayout {
                                     spacing: 7

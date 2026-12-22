@@ -1,0 +1,6 @@
+[X-GNOME-Metatheme]
+Name=LumaEclipse
+Type=X-GNOME-Metatheme
+Comment=Luma Eclipse GTK theme
+Encoding=UTF-8
+GtkTheme=LumaEclipse

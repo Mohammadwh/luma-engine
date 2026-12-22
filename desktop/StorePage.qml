@@ -718,7 +718,7 @@ Item {
                             text: preview.theme ? "Replaces custom surface and accent colors. Your wallpaper and layout stay the same. Use Undo in Personalization to restore your colors."
                                 : preview.localLogin ? "Opens this style in the login editor. Choose Apply login screen to enable it for everyone."
                                 : details.info.kind === "login" && details.info.rawId === "enfield"
-                                ? "Enfield includes a looping video, clock, animated petals and password controls. Choose Apply login screen in Settings to enable it for everyone."
+                                ? "Enfield plays a looping video with animated petals behind Luma’s sign-in and lock screens. Settings previews the still image. Choose Apply login screen to enable playback."
                                 : details.info.kind === "login" ? "Get style imports the background as a still image and applies the colors in the login editor. Animations play in the Store only."
                                 : "Adds a native Luma widget. Customize it in Desktop widgets."
                                   + (details.info.summary && details.info.summary !== details.info.description ? "\n"+details.info.summary : "")

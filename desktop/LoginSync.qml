@@ -9,8 +9,8 @@ QtObject {
     readonly property var service: typeof lumaLogin !== "undefined" ? lumaLogin : null
     readonly property var options: Theme.options
     readonly property bool follow: options.loginFollow ?? true
-    readonly property color accent: follow ? Theme.accent : (options.loginAccent || "#733ed0")
-    readonly property color surface: follow ? Theme.panel : Theme.surface(options.loginSurface || "#1c1b31")
+    readonly property color accent: follow ? Theme.accent : (options.loginAccent || "#2aabee")
+    readonly property color surface: follow ? Theme.panel : Theme.surface(options.loginSurface || "#172533")
     readonly property color ink: follow ? Theme.text : "#f4f2ff"
     readonly property int layout: options.loginLayout ?? 0
     readonly property int style: options.loginStyle ?? 0

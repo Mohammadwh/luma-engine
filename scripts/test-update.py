@@ -13,17 +13,17 @@ from unittest.mock import patch, Mock
 
 module = runpy.run_path(str(Path(__file__).with_name("luma-update")))
 api = module["main"].__globals__
-name = "luma-0.13.0-arch-x86_64.tar.zst"
+name = "luma-0.14.0-arch-x86_64.tar.zst"
 asset = dict(name=name, state="uploaded", size=1024, digest="sha256:"+"0"*64,
-             browser_download_url=f"https://github.com/Mohammadwh/luma-engine/releases/download/v0.13.0/{name}")
+             browser_download_url=f"https://github.com/Mohammadwh/luma-engine/releases/download/v0.14.0/{name}")
 
 
 class UpdateTests(unittest.TestCase):
     def test_version_and_channel(self):
         version = api["parts"]
-        self.assertGreater(version("v0.13.0"), version("v0.10.3-r4"))
-        self.assertGreater(version("v0.13.0-r12"), version("v0.13.0-r2"))
-        meta = dict(tag_name="v0.13.0", draft=False, prerelease=False, assets=[asset])
+        self.assertGreater(version("v0.14.0"), version("v0.10.3-r4"))
+        self.assertGreater(version("v0.14.0-r12"), version("v0.14.0-r2"))
+        meta = dict(tag_name="v0.14.0", draft=False, prerelease=False, assets=[asset])
         self.assertEqual(api["select"](meta)[1], asset)
         for changes in [dict(tag_name="main"), dict(draft=True), dict(prerelease=True),
                         dict(assets=[asset,asset]), dict(assets=[dict(asset,digest="")]),
@@ -50,7 +50,7 @@ class UpdateTests(unittest.TestCase):
     def test_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            current, previous = base/"luma-0.13.0", base/"luma-0.10.3"
+            current, previous = base/"luma-0.14.0", base/"luma-0.10.3"
             current.mkdir()
             (current/"PREVIOUS").write_text(previous.name)
             service = base/"service"
@@ -79,7 +79,7 @@ class ScheduleTests(unittest.TestCase):
         self.clock = datetime(2026, 12, 21, 8, 10).timestamp()
         self.system = patch.dict(api, DATA=self.data, UNITS=self.units, SYSTEMD=self.base,
                                  PACMAN_LOCK=self.base / "lock", systemctl=self.control,
-                                 ROOT=self.base / "luma-0.13.0", SESSIONS=self.base, time=Mock())
+                                 ROOT=self.base / "luma-0.14.0", SESSIONS=self.base, time=Mock())
         self.system.start()
         self.addCleanup(self.system.stop)
         api["time"].time.return_value = self.clock
@@ -95,7 +95,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertFalse(result["autoPackages"])
         self.assertIn("OnCalendar=Fri *-*-* 23:17:00", (self.units / "luma-auto-update.timer").read_text())
         self.assertIn("Persistent=true", (self.units / "luma-auto-update.timer").read_text())
-        self.assertIn("/luma-0.13.0/bin/luma-update scheduled", (self.units / "luma-auto-update.service").read_text())
+        self.assertIn("/luma-0.14.0/bin/luma-update scheduled", (self.units / "luma-auto-update.service").read_text())
         self.control.assert_any_call("enable", "luma-auto-update.timer")
         self.control.assert_any_call("restart", "luma-auto-update.timer")
         self.assertEqual(api["schedule"](["1","1","1","0","8","09"])["nextRun"], "2026-12-22 08:09")
@@ -173,21 +173,99 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(custom.read_bytes(), original)
 
     def test_package_preview_and_full_transaction(self):
-        with patch.object(subprocess,"run") as run:
-            run.return_value = subprocess.CompletedProcess([],0,"foo 1 -> 2\nbar 3 -> 4\n","")
+        check = subprocess.CompletedProcess([],0,"foo 1 -> 2\nbar 3 -> 4\n","")
+        plan = subprocess.CompletedProcess([],0,"LUMA-PKG|core|foo|2000|2-1\nLUMA-PKG|extra|bar|50000000|2-1\n","")
+        with patch.object(subprocess,"run",side_effect=[check,plan]) as run:
             response = api["main"](["packages"])
-            self.assertEqual(response["packages"], ["foo 1 → 2","bar 3 → 4"])
+            self.assertEqual(response["packages"], ["bar 3 → 4  ·  47.7 MiB","foo 1 → 2  ·  2 KiB"])
             self.assertEqual(response["count"],2)
-            self.assertEqual(run.call_args.args[0], ["/usr/bin/checkupdates"])
-            self.assertTrue(run.call_args.kwargs["env"]["CHECKUPDATES_DB"].startswith("/tmp/luma-check-"))
-            run.return_value = subprocess.CompletedProcess([],2,"","")
+            self.assertEqual(run.call_args_list[0].args[0], ["/usr/bin/checkupdates"])
+            self.assertTrue(run.call_args_list[0].kwargs["env"]["CHECKUPDATES_DB"].startswith("/tmp/luma-check-"))
+        with patch.object(subprocess,"run",return_value=subprocess.CompletedProcess([],2,"","")):
             self.assertEqual(api["packages"]()["count"],0)
-            run.return_value = subprocess.CompletedProcess([],0,"","")
+        fixture = ("LUMA-PKG|core|small|1024|2-1\nLUMA-PKG|core|big|30000000|2-1\n"
+                   "LUMA-PKG|extra|medium|10485760|2-1\nLUMA-PKG|core|tiny|500|2-1\n"
+                   "LUMA-PKG|core|cached|0|2-1\n")
+        cached = "\n".join("LUMA-PKG|" + target.replace("/", "|") + "|0|" + version
+                           for target, _, version in api["package_plan"](fixture))
+        pacman = Mock(side_effect=[fixture,"","","",cached,""])
+        with patch.dict(api, pacman_run=pacman, parallel_config=lambda _: "/fixture.conf"):
             api["upgrade"]()
-            self.assertEqual(run.call_args.args[0], ["/usr/bin/pacman","-Syu","--needed","--noconfirm"])
-            (self.base / "lock").touch()
-            with self.assertRaises(ValueError):
+            commands = [call.args[0] for call in pacman.call_args_list]
+            self.assertEqual(commands[0][0],"-Syup")
+            self.assertEqual(commands[1][-1:],["core/big"])
+            self.assertEqual(commands[2][-1:],["extra/medium"])
+            self.assertEqual(commands[3][-2:],["core/small","core/tiny"])
+            self.assertEqual(commands[4][0],"-Sup")
+            self.assertEqual(commands[5],["-Su","--needed"])
+            self.assertTrue(all(cmd[0] == "-Swdd" for cmd in commands[1:4]))
+        pacman = Mock(side_effect=[fixture,"","","",fixture])
+        with patch.dict(api, pacman_run=pacman, parallel_config=lambda _: "/fixture.conf"):
+            with self.assertRaisesRegex(ValueError, "download is missing"):
                 api["upgrade"]()
+            self.assertFalse(any(call.args[0][0]=="-Su" for call in pacman.call_args_list))
+        (self.base / "lock").touch()
+        with self.assertRaises(ValueError):
+            api["upgrade"]()
+
+    def test_pacman_download_argv_and_recheck(self):
+        # Exercise pacman_run itself so options cannot slip into the target list.
+        plan = "LUMA-PKG|core|example|4521|1:2-3"
+        cached = plan.replace("|4521|", "|0|")
+        def success(output):
+            return subprocess.CompletedProcess([], 0, output, "")
+        with patch.dict(api, parallel_config=lambda _: "/fixture.conf"), \
+             patch.object(subprocess, "run", side_effect=[success(out) for out in
+                                                         (plan, "", cached, "")]) as run:
+            api["upgrade"]()
+            commands = [call.args[0] for call in run.call_args_list]
+            download = commands[1]
+            self.assertEqual(download[download.index("--")+1:], ["core/example"])
+            self.assertEqual(download[:download.index("--")],
+                             ["/usr/bin/pacman", "--color", "never", "--noconfirm",
+                              "-Swdd", "--config", "/fixture.conf"])
+            self.assertIn("-Sup", commands[2])
+            self.assertEqual(commands[-1][-2:], ["-Su", "--needed"])
+
+        for changed in ("", cached.replace("core", "extra"), cached.replace("1:2-3", "1:2-4")):
+            with self.subTest(changed=changed), patch.dict(api, parallel_config=lambda _: "/fixture.conf"), \
+                 patch.object(subprocess, "run", side_effect=[success(plan), success(""), success(changed)]) as run:
+                with self.assertRaisesRegex(ValueError, "plan changed"):
+                    api["upgrade"]()
+                self.assertFalse(any("-Su" in call.args[0] for call in run.call_args_list))
+
+    def test_failed_prefetch_stops_before_install_and_luma(self):
+        plan = subprocess.CompletedProcess([], 0, "LUMA-PKG|core|test|1024|1.2", "")
+        failed = subprocess.CompletedProcess([], 1, "", "error: download failed")
+        with patch.dict(api, parallel_config=lambda _: "/fixture.conf", fetch=Mock(side_effect=AssertionError)), \
+             patch.object(subprocess, "run", side_effect=[plan, failed]) as run:
+            with self.assertRaisesRegex(ValueError, "download failed"):
+                api["update_all"]()
+            self.assertEqual(run.call_count, 2)
+
+    def test_combined_updates_report_partial_success(self):
+        run = Mock(return_value="Arch complete.")
+        install = Mock(return_value="Luma installed.")
+        with patch.dict(api, upgrade=run, apply=install, installed=lambda: "v0.12.0",
+                        fetch=lambda *a: "{}",
+                        select=lambda _: ("v0.14.0",asset)):
+            result = api["update_all"]()
+            self.assertTrue(result["archUpdated"] and result["lumaUpdated"])
+            install.assert_called_once_with("v0.14.0",asset)
+        with patch.dict(api, upgrade=run, fetch=Mock(side_effect=ValueError("Offline"))):
+            result = api["update_all"]()
+            self.assertTrue(result["archUpdated"] and result["lumaError"])
+            self.assertFalse(result["lumaUpdated"])
+
+    def test_download_config_preserves_signature_policy(self):
+        conf = "[options]\nSigLevel = Required DatabaseOptional\nParallelDownloads = 1\n[core]\nServer = https://example.test/core\n"
+        with patch.object(subprocess,"check_output",return_value=conf):
+            path = Path(api["parallel_config"](self.base))
+            contents = path.read_text()
+            self.assertIn("ParallelDownloads = 6",contents)
+            self.assertIn("SigLevel = Required DatabaseOptional",contents)
+            self.assertIn("Server = https://example.test/core",contents)
+            self.assertNotIn("ParallelDownloads = 1",contents)
 
     def test_incomplete_check_warns_about_cached_source(self):
         sync = self.base / "temp/sync"

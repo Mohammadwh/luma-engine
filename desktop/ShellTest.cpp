@@ -314,10 +314,21 @@ class ShellTest : public QObject {
                 const auto point = button->mapToScene(button->boundingRect().center()).toPoint();
                 QTest::mouseMove(&bar, point);
                 QTRY_VERIFY(bar.rootObject()->property("hoveringTray").toBool());
-                QTRY_VERIFY(fill() && outline());
-                QCOMPARE(halo->property("radius").toReal(), 7.);
+                QTRY_VERIFY(fill() && !outline());
+                QVERIFY(halo->property("radius").toReal() <= 8.);
+                QVERIFY(halo->width() <= 24.);
+                QVERIFY(halo->height() <= 24.);
                 QVERIFY(halo->width() > 2 * halo->property("radius").toReal());
                 QVERIFY(halo->height() > 2 * halo->property("radius").toReal());
+                // The visible hover capsule must stay inside the hit target,
+                // leaving a clear gap from the outer taskbar/window edge.
+                QVERIFY(halo->width() < button->width());
+                QVERIFY(halo->height() < button->height());
+                const auto haloOrigin = halo->mapToItem(button, QPointF(0, 0));
+                QVERIFY(haloOrigin.x() > 0);
+                QVERIFY(haloOrigin.y() > 0);
+                QVERIFY(haloOrigin.x() + halo->width() < button->width());
+                QVERIFY(haloOrigin.y() + halo->height() < button->height());
                 QVERIFY(click(&bar, id));
                 const auto flyout = service->property("popup").toString();
                 if (button != language) QVERIFY(!flyout.isEmpty());
@@ -828,6 +839,9 @@ class ShellTest : public QObject {
         QTest::newRow("logout") << QStringLiteral("logout");
         QTest::newRow("reboot") << QStringLiteral("reboot");
         QTest::newRow("poweroff") << QStringLiteral("poweroff");
+        QTest::newRow("suspend") << QStringLiteral("suspend");
+        QTest::newRow("hibernate") << QStringLiteral("hibernate");
+        QTest::newRow("lock") << QStringLiteral("lock");
     }
 
     void powerMenu() {
@@ -843,6 +857,9 @@ class ShellTest : public QObject {
                 property string powerChoice: ""
                 function openPower(id) { powerChoice = id; popup = "power" }
                 property bool powerBusy: false
+                property bool canSuspend: true
+                property bool canHibernate: true
+                function lockSession() { requested = "lock"; calls++ }
                 property string powerError: ""
                 property string requested: ""
                 property int calls: 0
@@ -867,6 +884,12 @@ class ShellTest : public QObject {
         QVERIFY(click(&overlay, "launcher-power"));
         QCOMPARE(service->property("popup").toString(), QStringLiteral("launcher"));
         QVERIFY(click(&overlay, QStringLiteral("launcher-") + action));
+        if (action == "lock") {
+            QCOMPARE(service->property("requested").toString(), action);
+            QCOMPARE(service->property("calls").toInt(), 1);
+            QVERIFY(service->property("popup").toString() != "power");
+            return;
+        }
         QCOMPARE(service->property("popup").toString(), QStringLiteral("power"));
         QCOMPARE(service->property("powerChoice").toString(), action);
         const QString button = QStringLiteral("power-") + action;
@@ -874,6 +897,12 @@ class ShellTest : public QObject {
         auto *cancel = findItem(overlay.contentItem(), "power-cancel");
         QVERIFY(cancel);
         QTRY_VERIFY(cancel->hasActiveFocus());
+        if (action == "hibernate" || action == "suspend") {
+            auto *title = findItem(overlay.contentItem(), "power-title");
+            QVERIFY(title);
+            QCOMPARE(title->property("text").toString(), action == "hibernate"
+                     ? QStringLiteral("Hibernate this computer?") : QStringLiteral("Put this computer to sleep?"));
+        }
         QTest::keyClick(&overlay, Qt::Key_Return);
         QVERIFY(click(&overlay, button));
         QTest::keyClick(&overlay, Qt::Key_Escape);

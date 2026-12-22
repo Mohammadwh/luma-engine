@@ -190,22 +190,26 @@ Item {
         // Keep the whole hit area even when the visible highlight is smaller.
         background: Item {
             anchors.fill: parent
-            anchors.margins: bar.shape === 3 ? 1 : 0
+            // Status glyphs sit close to the outer edge of the tray. Keep their
+            // hover surface inset so it never merges with the taskbar/window rim.
+            anchors.margins: button.statusControl ? 4 : bar.shape === 3 ? 1 : 0
             Rectangle {
                 objectName: button.objectName + "-highlight"
                 anchors.centerIn: parent
                 readonly property bool hot: button.hovered && !status.dragged
-                readonly property bool minimal: button.statusControl && bar.statusStyle === 2 && !Theme.contrast
-                width: button.roundHighlight ? Math.min(parent.width, parent.height) : parent.width
-                height: button.roundHighlight ? width : button.statusControl ? Math.min(parent.height, 34) : parent.height
-                radius: button.roundHighlight ? width / 2 : button.statusControl ? [7, 6, 5, 9][bar.statusStyle] : bar.buttonRadius
+                width: button.statusControl ? Math.max(0, Math.min(parent.width, button.width > bar.statusWidth ? button.width - 12 : 24))
+                     : button.roundHighlight ? Math.min(parent.width, parent.height) : parent.width
+                height: button.statusControl ? Math.max(0, Math.min(parent.height, 24))
+                      : button.roundHighlight ? width : parent.height
+                radius: button.statusControl ? Math.min(8, height / 2, width / 2)
+                      : button.roundHighlight ? width / 2 : bar.buttonRadius
                 color: button.statusControl && status.dragged === button ? Theme.panel
                      : button.down ? Qt.lighter(bar.activeFill, 1.15) : button.selected ? bar.activeFill
                      : !hot ? "transparent" : button.statusControl && !Theme.contrast
                      ? Qt.alpha(bar.ink, [.10,.16,.07,.14][bar.statusStyle])
                      : bar.shape === 3 ? Qt.tint(Theme.barColor, Theme.hover) : Theme.hover
                 border.color: button.visualFocus ? bar.accent :
-                              (button.statusControl ? hot && !minimal : button.selected) ? Theme.line : "transparent"
+                              (!button.statusControl && button.selected) ? Theme.line : "transparent"
                 Behavior on color {
                     ColorAnimation { duration: Theme.ms(button.statusControl ? 120 : 110); easing.type: Easing.OutCubic }
                 }

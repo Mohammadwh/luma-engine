@@ -2,11 +2,10 @@ pragma ComponentBehavior: Bound
 import QtQuick
 
 // The settings canvas and desktop share the same visual components. Only
-// live desktop faces subscribe to data. WidgetLayer handles desktop editing.
+// live desktop faces subscribe to data. The face itself is display-only.
 Item {
     id: face
     required property var spec
-    signal taskToggled(int row)
     property bool preview: false
     readonly property var resolved: WidgetCatalog.resolved(spec)
     readonly property var detail: WidgetCatalog.byKey[spec?.kind]
@@ -152,7 +151,6 @@ Item {
         id: plannerCard
         PlannerFace {
             spec: face.resolved; preview: face.preview; bright: face.bright; accent: face.accent
-            onTaskToggled: row => face.taskToggled(row)
         }
     }
     Component {

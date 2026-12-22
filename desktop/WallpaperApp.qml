@@ -19,6 +19,8 @@ DesktopWindow {
     readonly property bool useSteam: liveSource === "steam"
     readonly property bool useWeb: liveSource === "web"
     readonly property bool webActive: tab === 0 && useWeb
+    readonly property bool livelyActive: tab === 0 && !useWeb && !useSteam
+    property bool autoPagingPaused: false
     property bool workshopOpen: false
     readonly property bool exploring: workshopOpen && !viewing
     function openImport(file) {
@@ -56,6 +58,22 @@ DesktopWindow {
         const revision = hub.revision
         return hub.entries(album)
     }
+    // WallpaperHub clears its catalog for a new search and appends each later
+    // page. Keep a stable item model so the GridView never resets on a page.
+    ListModel {
+        id: liveCatalog
+        dynamicRoles: true
+    }
+    function syncLiveCatalog() {
+        const rows = hub.items
+        if (rows.length < liveCatalog.count) liveCatalog.clear()
+        for (let i = liveCatalog.count; i < rows.length; ++i)
+            liveCatalog.append({wallpaper: rows[i]})
+    }
+    function cancelLoading() {
+        autoPagingPaused = true
+        hub.cancel()
+    }
     function notice(text) {
         toast = text
         dismiss.restart()
@@ -83,6 +101,7 @@ DesktopWindow {
     function search() {
         grid.positionViewAtBeginning()
         hub.cancel()
+        autoPagingPaused = false
         if (steamActive) steam.refresh()
         else if (!webActive) hub.search(query.text,false)
     }
@@ -105,7 +124,18 @@ DesktopWindow {
         search()
     }
     onViewingChanged: if (!viewing) toast = ""
-    onActiveChanged: if (started && active && tab === 1 && !viewing) inbox.refresh()
+    onActiveChanged: {
+        if (!started || !active || viewing || exploring) return
+        if (tab === 1) inbox.refresh()
+        else if (steamActive && !steam.busy) steam.refresh()
+    }
+    // Detect newly downloaded subscriptions without selecting a directory.
+    Timer {
+        interval: 20000; repeat: true
+        running: root.steamActive && root.visible && root.active && !root.viewing && !root.exploring &&
+                 !root.steam.busy
+        onTriggered: root.steam.refresh()
+    }
     onChoicesChanged: if (!choices.includes(album)) album = "Saved"
     onAlbumChanged: if (started) grid.positionViewAtBeginning()
     Shortcut {
@@ -139,6 +169,7 @@ DesktopWindow {
     }
     Connections {
         target: root.hub
+        function onCatalogChanged() { root.syncLiveCatalog() }
         function onDownloaded() { root.notice("Downloaded to Saved") }
         function onSavedNow() { sheet.showList() }
         function onApplied() { root.notice("Wallpaper set") }
@@ -275,12 +306,28 @@ DesktopWindow {
             }
             Item { Layout.fillWidth: true }
             QuickButton {
+                objectName: "wall-public-workshop"
+                visible: root.steamActive && root.steam.clientInstalled && root.steam.knownAccount
+                text: "Public browser"
+                hint: "Browse Workshop inside Luma"
+                glyph: root.compact ? "globe" : ""
+                framed: root.compact
+                onClicked: { root.hub.cancel(); root.workshopOpen = true }
+            }
+            QuickButton {
                 objectName: "wall-source-site"
-                text: root.useSteam ? "Browse Workshop" : root.useWeb ? "Open project…" : "Visit website ↗"
+                text: root.useSteam ? (root.steam.clientInstalled && root.steam.knownAccount ? "Steam Workshop" : "Browse Workshop") : root.useWeb ? "Open project…" : "Visit website ↗"
                 primary: root.useSteam || root.useWeb
-                glyph: root.compact && !primary ? "link" : ""
+                glyph: !root.compact ? "" : !primary ? "link" :
+                       root.useSteam && root.steam.clientInstalled && root.steam.knownAccount ? "link" : ""
+                hint: root.useSteam && glyph === "link" ? "Open Steam Workshop in Steam" : text
                 onClicked: {
-                    if (root.useSteam) { root.hub.cancel(); root.workshopOpen = true }
+                    if (root.useSteam) {
+                        root.hub.cancel()
+                        if (root.steam.clientInstalled && root.steam.knownAccount &&
+                            Qt.openUrlExternally("steam://url/SteamWorkshopPage/431960")) return
+                        root.workshopOpen = true
+                    }
                     else if (root.useWeb) picker.open()
                     else if (!Qt.openUrlExternally("https://livelywallpaper.app/live-wallpapers/"))
                         root.notice("Could not open the browser.")
@@ -319,7 +366,7 @@ DesktopWindow {
                 visible: !root.useSteam
                 text: root.hub.busy ? "Cancel" : "Search"
                 framed: true; implicitHeight: 40
-                onClicked: root.hub.busy ? root.hub.cancel() : root.search()
+                onClicked: root.hub.busy ? root.cancelLoading() : root.search()
             }
             Item { Layout.fillWidth: true }
             QuickButton {
@@ -430,25 +477,61 @@ DesktopWindow {
                 readonly property int columns: Math.max(1, Math.min(5, Math.floor(width / Theme.px(247))))
                 cellWidth: Math.floor((width-3) / columns)
                 cellHeight: Math.round((cellWidth - 20) * 9 / 16) + 50
-                model: root.results
+                model: root.livelyActive ? liveCatalog : root.results
                 keyNavigationEnabled: true
                 ScrollBar.vertical: ScrollBar {}
                 Keys.onReturnPressed: if (currentIndex >= 0) root.preview(currentIndex)
+
+                // Prefetch one row before the end, including when a short
+                // initial page fits entirely inside the window.
+                readonly property bool nearEnd: height > 0 &&
+                    contentY + height >= originY + contentHeight - cellHeight
+                readonly property bool canLoadNext: root.started && root.livelyActive &&
+                    home.visible && root.visible && root.visibility !== Window.Minimized &&
+                    !picker.visible && !sheet.visible && root.hub.more &&
+                    !root.hub.busy && !root.hub.error && !root.autoPagingPaused
+                function scheduleNext() {
+                    if (!root.started) return
+                    if (canLoadNext && nearEnd) nextPage.restart()
+                    else nextPage.stop()
+                }
+                onNearEndChanged: scheduleNext()
+                onCanLoadNextChanged: scheduleNext()
+                Timer {
+                    id: nextPage
+                    interval: 150
+                    onTriggered: {
+                        if (grid.canLoadNext && grid.nearEnd)
+                            root.hub.search(query.text, true)
+                    }
+                }
                 footer: Item {
-                    width: grid.width; height: more.visible ? 60 : 0
+                    width: grid.width
+                    height: root.livelyActive && root.hub.more ? 60 : 0
+                    visible: height > 0
+                    Row {
+                        anchors.centerIn: parent; spacing: 8
+                        visible: root.hub.busy
+                        BusyIndicator { width: 24; height: 24; running: parent.visible }
+                        QuickLabel { text: "Loading more wallpapers…"; anchors.verticalCenter: parent.verticalCenter; color: Theme.muted }
+                    }
                     QuickButton {
-                        id: more
+                        objectName: "wall-retry-page"
                         anchors.centerIn: parent
-                        visible: root.tab === 0 && !root.useWeb && !root.useSteam && root.hub.more
-                        text: root.hub.busy ? "Loading…" : "Load more"
-                        framed: true; enabled: !root.hub.busy
-                        onClicked: root.hub.search(query.text,true)
+                        visible: !root.hub.busy && (!!root.hub.error || root.autoPagingPaused)
+                        text: root.hub.error ? "Retry" : "Resume loading"
+                        framed: true
+                        onClicked: {
+                            root.autoPagingPaused = false
+                            root.hub.search(query.text, true)
+                        }
                     }
                 }
                 delegate: AbstractButton {
                     id: card
                     required property int index
-                    required property var modelData
+                    required property var model
+                    readonly property var modelData: (root.livelyActive ? model.wallpaper : model.modelData) || ({})
                     objectName: "wall-card-" + index
                     width: grid.cellWidth - 14; height: grid.cellHeight - 13
                     hoverEnabled: true
@@ -540,7 +623,19 @@ DesktopWindow {
                     visible: root.steamActive && !root.loading && !root.steam.items.length
                     width: parent.width; horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap; color: Theme.muted; font.pixelSize: Theme.px(13)
-                    text: "Browse the public Workshop here, or choose a Steam library for video, Web and Scene projects."
+                    text: "Luma reads Steam downloads directly; signing in and subscribing are handled by the official Steam client."
+                }
+                QuickButton {
+                    visible: root.steamActive && !root.loading && !root.steam.items.length
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: root.steam.clientInstalled ? "Open Steam Workshop" : "Get Steam"
+                    primary: true
+                    onClicked: {
+                        const url = root.steam.clientInstalled
+                            ? "steam://url/SteamWorkshopPage/431960" : "https://store.steampowered.com/about/"
+                        if (!Qt.openUrlExternally(url))
+                            root.notice("Could not open Steam. Launch the official client and sign in.")
+                    }
                 }
                 QuickButton {
                     visible: root.tab === 0 && !root.useWeb && !root.useSteam && !root.hub.busy

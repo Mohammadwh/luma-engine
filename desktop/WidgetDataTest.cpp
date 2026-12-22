@@ -1,4 +1,7 @@
 #include "WidgetData.h"
+#include "WidgetLayout.h"
+#include <QQuickView>
+#include <QPointer>
 #include <QGuiApplication>
 #include <QColor>
 #include <QQmlComponent>
@@ -10,6 +13,20 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QFile>
+
+class EditorFixture final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantMap options READ options CONSTANT)
+  public:
+    QVariantMap options() const {
+        QVariantList cards;
+        for (const auto *kind : {"ryoku_iiAiChat", "ryoku_iiEmailInbox",
+                                 "ryoku_iiEasyeffectsPresetPortrait", "ryoku_iiWaterReminder"})
+            cards << QVariantMap{{"kind",kind}};
+        return {{"desktopWidgets",LumaWidgets::normalize(cards)}};
+    }
+    Q_INVOKABLE bool hasTool(const QString &name) const { return name == "effects"; }
+};
 
 class WidgetDataTest final : public QObject {
     Q_OBJECT
@@ -73,36 +90,62 @@ class WidgetDataTest final : public QObject {
         QVERIFY(data.jobs.isEmpty());
     }
 
-    void nativePanelClicks() {
+    void editorActions() {
         WidgetData data;
+        EditorFixture fixture;
         QQmlEngine engine;
-        QQmlComponent card(&engine,QUrl::fromLocalFile(QStringLiteral(LUMA_QML_DIR "/NativeCard.qml")));
-        QVERIFY2(card.isReady(),qPrintable(card.errorString()));
-        for (const QString kind : {"ai_chat","email_inbox","easyeffects_preset_portrait","music"}) {
-            QQuickWindow scene;
-            scene.resize(290,150);
-            const bool isMedia=kind=="music";
-            std::unique_ptr<QObject> owner(card.createWithInitialProperties({
-                {"dataSource",QVariant::fromValue(static_cast<QObject *>(&data))},
-                {"width",290},{"height",150},{"ink",QColor(Qt::cyan)},{"preview",false},
-                {"info",QVariantMap{{"id",kind},{"name",kind}}},
-                {"spec",QVariantMap{{"kind",isMedia?"media":"action"}}}}));
-            QVERIFY2(owner,qPrintable(card.errorString()));
-            auto *tile=qobject_cast<QQuickItem *>(owner.get());
-            QVERIFY(tile);
-            tile->setParentItem(scene.contentItem());
-            scene.show();
-            QVERIFY(QTest::qWaitForWindowExposed(&scene));
-            QTest::mouseClick(&scene, isMedia?Qt::RightButton:Qt::LeftButton,Qt::NoModifier,QPoint(45,50));
-            const auto popup=[&]{return qobject_cast<QWindow *>(tile->property("popup").value<QObject *>());};
-            QTRY_VERIFY_WITH_TIMEOUT(popup() && popup()->isVisible(),2000);
-            if (kind=="email_inbox") {
-                QTRY_VERIFY_WITH_TIMEOUT(data.jobs.isEmpty(),5000);
-                QVERIFY(popup()->property("warning").toString().isEmpty());
-            }
-            popup()->close();
-            QTRY_VERIFY_WITH_TIMEOUT(!popup(),2000);
+        engine.rootContext()->setContextProperty("widgetData",&data);
+        engine.rootContext()->setContextProperty("lumaFaces",nativeCatalog());
+        engine.rootContext()->setContextProperty("lumaAppearance",&fixture);
+        engine.rootContext()->setContextProperty("controls",&fixture);
+        QQuickView view(&engine,nullptr);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.resize(1440,1100);
+        view.setSource(QUrl::fromLocalFile(QStringLiteral(LUMA_QML_DIR "/WidgetEditor.qml")));
+        QCOMPARE(view.status(),QQuickView::Ready);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        auto *editor = view.rootObject();
+        auto click = [&](const QString &name) {
+            QTRY_VERIFY2(findItem(editor,name),qPrintable(name));
+            auto *button = findItem(editor,name);
+            QTRY_VERIFY(button->isVisible() && button->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(button,"clicked"));
+        };
+        auto panel = [](const QString &service) -> QWindow * {
+            for (auto *window : QGuiApplication::topLevelWindows())
+                if (window->objectName() == "widget-panel-" + service && window->isVisible())
+                    return window;
+            return nullptr;
+        };
+        // All three actions share the same inspector, but never the same window.
+        click("widget-action-run");
+        QTRY_VERIFY(panel("chat"));
+        QPointer<QWindow> chat = panel("chat");
+        editor->setProperty("current",1);
+        click("widget-action-run");
+        QTRY_VERIFY(panel("mail"));
+        QTRY_VERIFY_WITH_TIMEOUT(data.jobs.isEmpty(),5000);
+        QVERIFY(panel("mail")->property("warning").toString().isEmpty());
+        editor->setProperty("current",2);
+        click("widget-action-run");
+        QTRY_VERIFY(panel("effects"));
+        editor->setProperty("current",0);
+        click("widget-action-run");
+        QVERIFY(chat);
+        QCOMPARE(panel("chat"),chat.data());
+        for (const auto *name : {"mail","chat","effects"}) {
+            QVERIFY(panel(name));
+            panel(name)->close();
+            QTRY_VERIFY(!panel(name));
         }
+        QTRY_VERIFY(chat.isNull());
+        editor->setProperty("current",3);
+        const int count = data.hydration.value("count").toInt();
+        click("widget-water-log");
+        QTRY_COMPARE(data.hydration.value("count").toInt(),count+1);
+        click("widget-water-undo");
+        QTRY_COMPARE(data.hydration.value("count").toInt(),count);
     }
 
     void widgetPreferences() {
@@ -199,7 +242,21 @@ class WidgetDataTest final : public QObject {
         QVariantMap player{{"PlaybackStatus","Playing"},{"CanControl",true},{"CanPause",true},{"CanGoNext",true}};
         data.setTrack(player,"org.mpris.MediaPlayer2.test");
         QVERIFY(data.mediaActions().isEmpty());
+        player.insert("Metadata",QVariantMap{{"xesam:title","Sample song"}});
         data.setTrack(player,":1.12345");
+        QQuickItem *lyrics = nullptr;
+        for (auto *item : panel->childItems()) {
+            if (item->property("text").toString()=="Lyrics") {
+                lyrics = item;
+                break;
+            }
+        }
+        QVERIFY(lyrics && lyrics->isEnabled() && lyrics->property("text").toString()=="Lyrics");
+        QVERIFY(QMetaObject::invokeMethod(lyrics,"clicked"));
+        const auto popup = [&]{ return qobject_cast<QWindow *>(panel->property("popup").value<QObject *>()); };
+        QTRY_VERIFY(popup() && popup()->isVisible());
+        popup()->close();
+        QTRY_VERIFY(!popup());
         QVERIFY(data.mediaActions().contains("PlayPause"));
         QVERIFY(data.mediaActions().contains("Next"));
         QVERIFY(!data.mediaActions().contains("Previous"));

@@ -200,6 +200,10 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub xwm: Option<X11Wm>,
     #[cfg(feature = "xwayland")]
     pub xdisplay: Option<u32>,
+    #[cfg(feature = "xwayland")]
+    pub(crate) x11_workarea: Option<(u32, [u32; 4], u8, u8)>,
+    #[cfg(feature = "xwayland")]
+    pub(crate) x11_workarea_retry: Option<std::time::Instant>,
 
     #[cfg(feature = "debug")]
     pub renderdoc: Option<renderdoc::RenderDoc<renderdoc::V141>>,
@@ -496,10 +500,10 @@ delegate_xdg_activation!(@<BackendData: Backend + 'static> AnvilState<BackendDat
 impl<BackendData: Backend> XdgDecorationHandler for AnvilState<BackendData> {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
         use xdg_decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
-        // Qt and Chromium clients negotiating an unspecified xdg decoration
-        // receive the Luma caption. Explicit client-side requests still win.
+        // The toolkit owns its native title bar unless it explicitly requests
+        // server-side decorations. Do not substitute Luma chrome for CSD.
         toplevel.with_pending_state(|state| {
-            state.decoration_mode = Some(Mode::ServerSide);
+            state.decoration_mode = Some(Mode::ClientSide);
         });
     }
     fn request_mode(&mut self, toplevel: ToplevelSurface, mode: DecorationMode) {
@@ -519,7 +523,7 @@ impl<BackendData: Backend> XdgDecorationHandler for AnvilState<BackendData> {
     fn unset_mode(&mut self, toplevel: ToplevelSurface) {
         use xdg_decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
         toplevel.with_pending_state(|state| {
-            state.decoration_mode = Some(Mode::ServerSide);
+            state.decoration_mode = Some(Mode::ClientSide);
         });
 
         if toplevel.is_initial_configure_sent() {
@@ -787,6 +791,10 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             xwm: None,
             #[cfg(feature = "xwayland")]
             xdisplay: None,
+            #[cfg(feature = "xwayland")]
+            x11_workarea: None,
+            #[cfg(feature = "xwayland")]
+            x11_workarea_retry: None,
             #[cfg(feature = "debug")]
             renderdoc: renderdoc::RenderDoc::new().ok(),
             show_window_preview: false,
@@ -866,6 +874,9 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     info!(display_number, "Xwayland ready");
                     data.xwm = Some(wm);
                     data.xdisplay = Some(display_number);
+                    data.x11_workarea = None;
+                    data.x11_workarea_retry = None;
+                    data.sync_x11_workarea();
                 }
                 XWaylandEvent::Error => {
                     data.xdisplay = None;

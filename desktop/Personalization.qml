@@ -112,7 +112,7 @@ Column {
     Shortcut { sequence: "Alt+Left"; enabled: !page.overview; onActivated: page.back() }
     Shortcut { sequence: "Ctrl+F"; onActivated: { if (storeLoader.item) storeLoader.item.find(); else if (page.active === "widgets") widgets.find(); else { page.home(); search.forceActiveFocus(); } } }
     Shortcut { sequence: "Ctrl+Z"; enabled: Theme.store && Theme.store.canUndo && !search.activeFocus && page.active !== "profiles" && !picker.opened; onActivated: Theme.store.undo() }
-    readonly property var colors: [["Iris", "#733ed0"], ["Indigo", "#5149cc"], ["Ocean", "#226ccc"], ["Lagoon", "#037a98"], ["Jade", "#087860"], ["Fern", "#49772f"], ["Amber", "#b15819"], ["Coral", "#c63f50"], ["Peony", "#bc3579"], ["Slate", "#637388"]]
+    readonly property var colors: [["Telegram Blue", "#2aabee"], ["Iris", "#733ed0"], ["Indigo", "#5149cc"], ["Ocean", "#226ccc"], ["Lagoon", "#037a98"], ["Jade", "#087860"], ["Fern", "#49772f"], ["Amber", "#b15819"], ["Coral", "#c63f50"], ["Peony", "#bc3579"], ["Slate", "#637388"]]
 
     function setOption(key, value) {
         const change = {};

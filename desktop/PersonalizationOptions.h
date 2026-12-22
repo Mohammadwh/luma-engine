@@ -53,8 +53,8 @@ inline const QList<Section> &sections() {
             {"rotationEnabled","Slideshow","legacy",{}},
             {"rotationPeriod","Change picture every","legacy",{}},
             choice("wallpaperFit","Picture fit", {"Fill","Fit","Stretch","Center","Tile"}),
-            color("desktopColor","Background color","#111024"),
-            color("gradientColor","Gradient end","#472284"),
+            color("desktopColor","Background color","#0e1722"),
+            color("gradientColor","Gradient end","#215681"),
             choice("gradientDirection","Direction",{"Vertical","Horizontal"}),
             toggle("wallpaperAudio","React to system audio",false),
             slider("dim","Dimming",0,0,70,"%")

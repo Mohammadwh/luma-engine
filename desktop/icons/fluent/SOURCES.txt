@@ -83,7 +83,7 @@ line-battery.svg  battery_7_24_regular.svg
 line-power.svg  power_24_regular.svg
 line-logout.svg  sign_out_24_regular.svg
 line-restart.svg  arrow_counterclockwise_24_regular.svg
-app-folder.svg  document_folder_24_color.svg
+app-folder.svg  Original Luma golden tabbed folder
 app-photos.svg  image_48_color.svg
 app-gear.svg  settings_48_color.svg
 app-planet.svg  planet_32_color.svg
@@ -95,3 +95,11 @@ app-mail.svg  mail_48_color.svg
 app-browser.svg  globe_24_color.svg
 app-archive.svg  box_48_filled.svg
 app-wallpaper.svg  design_ideas_48_color.svg
+app-monitor.svg  Original Luma colored location artwork
+app-home.svg  Original Luma colored location artwork
+app-file.svg  Original Luma colored location artwork
+app-download.svg  Original Luma colored location artwork
+app-image.svg  Original Luma colored location artwork
+app-grid.svg  Original Luma colored location artwork
+app-hard-drive.svg  Original Luma colored location artwork
+app-video-camera.svg  Original Luma colored location artwork

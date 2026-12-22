@@ -77,7 +77,7 @@ int main(int argc, char **argv) {
     if (webCapable) WallpaperWeb::initialize();
     QGuiApplication app(argc, argv);
     QFile release(QCoreApplication::applicationDirPath()+"/../RELEASE");
-    QString version = "0.13.0";
+    QString version = "0.14.0";
     if (release.open(QIODevice::ReadOnly)) {
         const QString stamp = QString::fromLatin1(release.read(48)).trimmed();
         if (stamp.startsWith("v" + version + "-r") && stamp.mid(version.size() + 3).toUInt() > 0) version = stamp.mid(1);

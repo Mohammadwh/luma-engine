@@ -8,7 +8,7 @@ QtObject {
     readonly property int palette: options.palette ?? 0
     // title, surface, accent, floating panels
     readonly property var palettes: [
-        ["Eclipse", "#111024", "#733ed0", "#1c1b31"],
+        ["Eclipse", "#0e1722", "#2aabee", "#172533"],
         ["Midnight", "#0d1523", "#226ccc", "#1a2538"],
         ["Graphite", "#17181c", "#637388", "#25262b"],
         ["Forest", "#0e1c1b", "#087860", "#1b2f2d"],
@@ -29,7 +29,7 @@ QtObject {
     readonly property color panel: surface(options.panelColor || preset[3])
     readonly property bool contrast: options.highContrast ?? false
     readonly property color line: contrast ? "#70dae2f4" : "#29ccc9e1"
-    readonly property color accent: options.accent ?? "#733ed0"
+    readonly property color accent: options.accent ?? preset[2]
     readonly property color folder: options.folderColor || accent
     readonly property color text: contrast ? "#ffffff" : "#f4f2ff"
     readonly property color muted: contrast ? "#e1e5ee" : "#bcbfce"
@@ -89,6 +89,14 @@ QtObject {
     }
 
     function icon(name) { return packIcon(name, iconPack); }
+
+    // Place artwork uses the same pack and content ID as application icons.
+    // Keep the legacy Luma glyphs available when the Original pack is selected.
+    function placeIcon(name) {
+        if (iconPack === 1 || typeof lumaIconKeys === "undefined")
+            return name === "folder" ? icon("folder") : "";
+        return "image://lumaaccent/app/" + packToken(iconPack) + "/" + name;
+    }
 
     function packIcon(name, pack) {
         return themedIcon(Qt.resolvedUrl("icons/" + name + ".svg"), pack);

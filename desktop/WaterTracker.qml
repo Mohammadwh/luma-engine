@@ -26,21 +26,10 @@ Item {
             color: card.bright
             height: 18
         }
-        Row {
-            spacing: 7
-            QuickLabel {
-                height: 35; width: card.width-140
-                font.pixelSize: 19; font.weight: Font.DemiBold
-                text: card.count+" / "+card.goal+" glasses"
-            }
-            QuickButton {
-                text: "−"; hint: "Undo a glass"; enabled: !card.preview && card.count>0; framed: true
-                onClicked: card.provider.updateWater(-1,false)
-            }
-            QuickButton {
-                text: "+"; hint: "Log one glass"; enabled: !card.preview && card.count<99; primary: true
-                onClicked: card.provider.updateWater(1,false)
-            }
+        QuickLabel {
+            height: 35; width: parent.width
+            font.pixelSize: 23; font.weight: Font.DemiBold
+            text: card.count+" / "+card.goal+" glasses"
         }
         Rectangle {
             width: parent.width; color: Theme.line; radius: 4; height: 7

@@ -529,6 +529,8 @@ pub fn run_winit() {
         if result.is_err() {
             state.running.store(false, Ordering::SeqCst);
         } else {
+            #[cfg(feature = "xwayland")]
+            state.sync_x11_workarea();
             state.space.refresh();
             state.popups.cleanup();
             display_handle.flush_clients().unwrap();

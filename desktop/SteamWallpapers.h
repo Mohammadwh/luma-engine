@@ -19,10 +19,12 @@
 // can become a wallpaper. A scene's animated poster is never its main media.
 class SteamWallpapers final : public QObject {
     Q_OBJECT
-    Q_PROPERTY(QVariantList items READ items NOTIFY changed)
+    Q_PROPERTY(QVariantList items READ items NOTIFY itemsChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QString message READ message NOTIFY changed)
     Q_PROPERTY(QUrl folder READ folder NOTIFY changed)
+    Q_PROPERTY(bool clientInstalled READ clientInstalled NOTIFY changed)
+    Q_PROPERTY(bool knownAccount READ knownAccount NOTIFY changed)
 public:
     explicit SteamWallpapers(QObject *parent = nullptr)
         : QObject(parent), settings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
@@ -40,6 +42,8 @@ public:
     bool busy() const { return scanning; }
     QString message() const { return status; }
     QUrl folder() const { return selected; }
+    bool clientInstalled() const { return installedClient; }
+    bool knownAccount() const { return rememberedAccount; }
 
     Q_INVOKABLE void choose(const QUrl &url) {
         if (!SteamProject::local(url) || !QFileInfo(url.toLocalFile()).isDir()) {
@@ -61,7 +65,6 @@ public:
     Q_INVOKABLE void refresh() {
         const auto token = ++generation;
         pool.clear();
-        rows.clear();
         scanning = true;
         status = "Looking for local Wallpaper Engine projects…";
         emit changed();
@@ -69,9 +72,13 @@ public:
             const auto result = scan(path, token);
             QMetaObject::invokeMethod(this, [this, token, result] {
                 if (token != generation) return;
+                const bool different = rows != result.rows;
                 rows = result.rows;
                 status = result.message;
+                installedClient = result.installed;
+                rememberedAccount = result.account;
                 scanning = false;
+                if (different) emit itemsChanged();
                 emit changed();
             }, Qt::QueuedConnection);
         });
@@ -80,20 +87,24 @@ public:
     static QVariantMap forVideo(const QUrl &url) { return SteamProject::forVideo(url); }
 
 signals:
+    void itemsChanged();
     void changed();
 
 private:
     static constexpr int maxProjects = 4096;
     static constexpr int maxJson = 1024 * 1024;
-    struct Result { QVariantList rows; QString message; };
+    struct Result { QVariantList rows; QString message; bool installed = false; bool account = false; };
 
-    static QStringList autoPaths() {
+    static QStringList clientPaths() {
         const auto home = QDir::homePath();
-        const QStringList clients{QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/Steam",
+        return QStringList{QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/Steam",
                                   home + "/.local/share/Steam", home + "/.steam/steam", home + "/.steam/root",
                                   home + "/.var/app/com.valvesoftware.Steam/.local/share/Steam"};
+    }
+
+    static QStringList autoPaths() {
         QStringList libraries;
-        for (const auto &client : clients) {
+        for (const auto &client : clientPaths()) {
             const auto base = QFileInfo(client + "/steamapps").canonicalFilePath();
             if (base.isEmpty() || libraries.contains(base)) continue;
             libraries << base;
@@ -125,6 +136,20 @@ private:
     Result scan(const QUrl &path, quint64 token) const {
         const auto paths = path.isEmpty() ? autoPaths() : QStringList{manualPath(path)};
         Result result;
+        result.installed = !QStandardPaths::findExecutable("steam").isEmpty();
+        for (const auto &client : clientPaths()) {
+            if (QFileInfo(client + "/steamapps").isDir() || QFileInfo(client + "/steam.sh").isFile())
+                result.installed = true;
+            // A local profile indicates an account was used, not that its
+            // current online session is authenticated. Never inspect tokens.
+            QFile users(client + "/config/loginusers.vdf");
+            if (QFileInfo(users).isFile() && users.size() <= maxJson &&
+                users.open(QIODevice::ReadOnly)) {
+                static const QRegularExpression account(QStringLiteral(R"rx("7656119[0-9]{10}"\s*\{)rx"));
+                if (account.match(QString::fromUtf8(users.read(maxJson))).hasMatch())
+                    result.account = true;
+            }
+        }
         QSet<QString> visited;
         int total = 0;
         auto add = [&](const QString &dir) {
@@ -155,10 +180,18 @@ private:
             return a.toMap().value("name").toString().compare(b.toMap().value("name").toString(), Qt::CaseInsensitive) < 0;
         });
         const auto count = result.rows.size();
-        if (visited.isEmpty())
-            result.message = path.isEmpty() ? "No local Wallpaper Engine library found." : "The selected library is unavailable.";
+        if (!path.isEmpty() && visited.isEmpty())
+            result.message = "The selected library is unavailable.";
+        else if (!count && !result.installed)
+            result.message = "Steam was not detected. Install Steam and sign in to use Wallpaper Engine Workshop.";
+        else if (!count && !result.account)
+            result.message = "Sign in to Steam, install Wallpaper Engine (using Proton if needed), and subscribe to wallpapers in its Workshop. Downloads will appear here automatically.";
+        else if (!count)
+            result.message = "No downloaded Workshop wallpapers yet. Open Steam, confirm you are signed in, and subscribe to Wallpaper Engine items.";
         else
             result.message = count == 1 ? "1 local wallpaper" : QString("%1 local wallpapers").arg(count);
+        if (count && path.isEmpty() && !result.account)
+            result.message += " · Sign in to Steam for new subscriptions.";
         if (total > count) result.message += QString(" • %1 unsupported or invalid projects").arg(total - count);
         if (total >= maxProjects) result.message += QString(" • Scan limited to %1 projects").arg(maxProjects);
         return result;
@@ -168,7 +201,7 @@ private:
     QUrl selected;
     QVariantList rows;
     QString status;
-    bool scanning = false;
+    bool scanning = false, installedClient = false, rememberedAccount = false;
     QThreadPool pool;
     std::atomic<quint64> generation{0};
 };

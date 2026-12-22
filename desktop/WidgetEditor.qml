@@ -430,7 +430,7 @@ Column {
                     color: Theme.muted
                     wrapMode: Text.Wrap
                     text: editor.full ? "All 16 slots are in use. Remove a widget to add another."
-                        : "Drag a card or use the arrow keys to position it. Widgets stay locked on the desktop."
+                        : "Drag a card or use the arrow keys to position it. Desktop widgets are display-only. Edit them here."
                 }
             }
             Rectangle {
@@ -593,10 +593,105 @@ Column {
                     Loader {
                         width: parent.width
                         visible: active && height > 0
-                        readonly property string family: WidgetCatalog.family(editor.active?.kind)
+                        readonly property string family: editor.optionsSpec.kind === "action" ? "Action" : WidgetCatalog.family(editor.active?.kind)
                         active: !!family
-                        sourceComponent: ({Capture: captureOptions, Media: mediaOptions, Photo: photoOptions, System: systemOptions, Planner: plannerOptions, Decor: decorOptions, Feed: feedOptions})[family] || null
+                        sourceComponent: ({Action: actionOptions, Capture: captureOptions, Media: mediaOptions, Photo: photoOptions, System: systemOptions, Planner: plannerOptions, Decor: decorOptions, Feed: feedOptions})[family] || null
                     }
+                }
+            }
+        }
+    }
+    // The inspector's Loader is shared by every action card. Keep one window
+    // per service so switching cards cannot reopen an unrelated private panel.
+    readonly property var panels: ({})
+    Component { id: chatWindow; ChatSidebar {} }
+    Component { id: mailWindow; WidgetInbox {} }
+    Component { id: effectWindow; EffectPresets {} }
+    function openPanel(name, factory, provider, quick) {
+        if (!provider) return
+        if (!panels[name]) {
+            const properties = {provider:provider,transientParent:null,objectName:"widget-panel-" + name}
+            if (name === "effects") properties.quick = quick
+            const win = factory.createObject(editor,properties)
+            if (!win) return
+            panels[name] = win
+            win.closing.connect(function() {
+                delete editor.panels[name]
+                win.destroy()
+            })
+            win.show()
+            if (name === "mail") win.refresh()
+        }
+        panels[name].showNormal()
+        panels[name].requestActivate()
+    }
+    Component {
+        id: actionOptions
+        Column {
+            id: actionSettings
+            spacing: 8
+            readonly property string key: editor.optionsSpec.faceId || ""
+            readonly property var quick: typeof controls !== "undefined" ? controls : null
+            readonly property var provider: typeof widgetData !== "undefined" ? widgetData : null
+            readonly property bool effects: key === "easy_effects_pill" || key.startsWith("easyeffects_")
+            readonly property bool launcher: ["search_pill","android_search_bar"].includes(key)
+            readonly property bool capture: key === "screen_record_pill"
+            readonly property bool quickPanel: key === "quick_actions"
+            readonly property bool mail: key.startsWith("email_inbox")
+            readonly property bool chat: key === "ai_chat"
+            readonly property bool toggler: ["wifi_pill","bluetooth_pill","mic_pill","volume_mute_pill","dark_mode_pill"].includes(key)
+            QuickLabel {
+                visible: actionSettings.launcher || actionSettings.capture || actionSettings.quickPanel
+                width: parent.width
+                wrapMode: Text.Wrap
+                color: Theme.muted
+                text: actionSettings.launcher ? "This widget is display-only. Open Start to search apps."
+                    : actionSettings.capture ? "This widget shows recording status. Use Print to open the capture tools."
+                    : "Open Quick settings from the taskbar to manage your device."
+            }
+            RowLayout {
+                width: parent.width
+                visible: actionSettings.toggler || actionSettings.mail || actionSettings.chat || actionSettings.effects
+                QuickButton {
+                    objectName: "widget-action-run"
+                    visible: actionSettings.toggler || actionSettings.mail || actionSettings.chat || actionSettings.effects
+                    Layout.fillWidth: true
+                    text: {
+                        switch (actionSettings.key) {
+                        case "wifi_pill": return actionSettings.quick?.wifi ? "Turn Wi-Fi off" : "Turn Wi-Fi on"
+                        case "bluetooth_pill": return actionSettings.quick?.bluetooth ? "Turn Bluetooth off" : "Turn Bluetooth on"
+                        case "mic_pill": return actionSettings.quick?.audio?.micMuted ? "Unmute microphone" : "Mute microphone"
+                        case "volume_mute_pill": return actionSettings.quick?.muted ? "Unmute sound" : "Mute sound"
+                        case "dark_mode_pill": return "Toggle app theme"
+                        case "ai_chat": return "Open assistant"
+                        case "easy_effects_pill": return "Toggle bypass"
+                        default: return actionSettings.mail ? "Open inbox" : editor.optionsSpec.text ? "Apply preset" : "Manage presets"
+                        }
+                    }
+                    enabled: actionSettings.toggler ? !!actionSettings.quick && !actionSettings.quick.busy
+                        : actionSettings.effects ? !!actionSettings.quick?.hasTool("effects") : !!actionSettings.provider
+                    framed: true
+                    onClicked: {
+                        const q = actionSettings.quick
+                        switch (actionSettings.key) {
+                        case "wifi_pill": q?.toggle("wifi"); break
+                        case "bluetooth_pill": q?.toggle("bluetooth"); break
+                        case "mic_pill": q?.audio?.toggleMic(); break
+                        case "volume_mute_pill": q?.toggle("muted"); break
+                        case "dark_mode_pill": q?.toggle("app-scheme"); break
+                        case "ai_chat": editor.openPanel("chat",chatWindow,actionSettings.provider); break
+                        case "email_inbox": case "email_inbox_2x1": editor.openPanel("mail",mailWindow,actionSettings.provider); break
+                        case "easy_effects_pill": q?.openTool("effects-toggle"); break
+                        default: if (editor.optionsSpec.text) q?.loadEffect(editor.optionsSpec.text); else editor.openPanel("effects",effectWindow,actionSettings.provider,actionSettings.quick)
+                        }
+                    }
+                }
+                QuickButton {
+                    text: "Presets"
+                    visible: actionSettings.effects && (actionSettings.key === "easy_effects_pill" || !!editor.optionsSpec.text)
+                    enabled: !!actionSettings.quick?.hasTool("effects") && !!actionSettings.provider
+                    framed: true
+                    onClicked: editor.openPanel("effects",effectWindow,actionSettings.provider,actionSettings.quick)
                 }
             }
         }

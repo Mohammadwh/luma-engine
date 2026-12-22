@@ -670,7 +670,7 @@ QVariantList FileModel::places() const {
     add("Pictures", "image", QStandardPaths::writableLocation(QStandardPaths::PicturesLocation));
     add("Desktop", "grid", QStandardPaths::writableLocation(QStandardPaths::DesktopLocation));
     add("Music", "music", QStandardPaths::writableLocation(QStandardPaths::MusicLocation));
-    add("Videos", "monitor", QStandardPaths::writableLocation(QStandardPaths::MoviesLocation));
+    add("Videos", "video-camera", QStandardPaths::writableLocation(QStandardPaths::MoviesLocation));
     return out;
 }
 

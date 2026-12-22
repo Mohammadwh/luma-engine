@@ -4,9 +4,9 @@ import QtQuick.Controls
 
 Rectangle {
     id: panel
-    implicitWidth: 430
-    implicitHeight: 238
-    radius: Theme.radius
+    implicitWidth: 350
+    implicitHeight: confirming ? 221 : 57 + choices.implicitHeight + inset
+    radius: 15
     border.color: Theme.rim
     GlassPane {}
     gradient: Gradient {
@@ -20,17 +20,18 @@ Rectangle {
         }
     }
 
-    readonly property int inset: width < 360 ? 14 : 22
+    readonly property int inset: width < 360 ? 16 : 20
     readonly property bool busy: desk.powerBusy
     property string choice: ""
     property bool attempted: false
     readonly property string failure: attempted && !busy ? desk.powerError : ""
     readonly property bool confirming: choice !== ""
-    readonly property string actionText: choice === "logout" ? "Log out" : choice === "reboot" ? "Restart" : "Shut down"
-    readonly property string prompt: choice === "logout" ? "Log out of Luma?" : choice === "reboot" ? "Restart this computer?" : "Shut down this computer?"
+    readonly property string actionText: choice === "logout" ? "Log out" : choice === "reboot" ? "Restart" : choice === "suspend" ? "Sleep" : choice === "hibernate" ? "Hibernate" : "Shut down"
+    readonly property bool sleeping: choice === "suspend" || choice === "hibernate"
+    readonly property string prompt: choice === "logout" ? "Log out of Luma?" : choice === "reboot" ? "Restart this computer?" : choice === "hibernate" ? "Hibernate this computer?" : choice === "suspend" ? "Put this computer to sleep?" : "Shut down this computer?"
 
     Component.onCompleted: {
-        if (["logout", "reboot", "poweroff"].includes(desk.powerChoice))
+        if (["logout", "reboot", "poweroff", "suspend", "hibernate"].includes(desk.powerChoice))
             choose(desk.powerChoice);
     }
 
@@ -50,7 +51,7 @@ Rectangle {
         const previous = choice;
         attempted = false;
         choice = "";
-        const item = previous === "logout" ? logout : previous === "reboot" ? reboot : poweroff;
+        const item = previous === "logout" ? logout : previous === "reboot" ? reboot : previous === "suspend" ? sleep : previous === "hibernate" ? hibernate : poweroff;
         item.forceActiveFocus(Qt.TabFocusReason);
     }
 
@@ -104,8 +105,9 @@ Rectangle {
 
     LabelText {
         id: title
+        objectName: "power-title"
         x: panel.inset
-        y: 17
+        y: 13
         width: closeButton.x - x - 5
         height: 34
         font.pixelSize: panel.width < 360 ? 17 : 20
@@ -120,7 +122,7 @@ Rectangle {
         width: 32
         height: 32
         x: panel.width - panel.inset - width
-        y: 18
+        y: 14
         surface: Qt.lighter(Theme.panel, 1.65)
         contentItem: Item {
             Icon {
@@ -133,6 +135,7 @@ Rectangle {
     }
     LabelText {
         objectName: "power-message"
+        visible: panel.confirming
         x: panel.inset
         y: title.y + title.height + 4
         width: parent.width - x * 2
@@ -142,7 +145,7 @@ Rectangle {
         verticalAlignment: Text.AlignTop
         wrapMode: Text.Wrap
         elide: Text.ElideRight
-        text: panel.busy ? "Waiting for the system…" : !panel.confirming ? "Save your work before leaving this session." : panel.failure || "Your applications will close. Unsaved changes may be lost."
+        text: panel.busy ? "Waiting for the system…" : !panel.confirming ? "" : panel.failure || (panel.sleeping ? "Your session will lock first. Open applications stay available." : "Your applications will close. Unsaved changes may be lost.")
     }
 
     component ChoiceButton: ControlButton {
@@ -150,59 +153,47 @@ Rectangle {
         required property string commandId
         required property string symbol
         objectName: "power-" + commandId
-        width: (choices.width - 2 * choices.spacing) / 3
-        height: choices.height
-        contentItem: Column {
-            topPadding: Math.max(0, (item.height - 51) / 2)
-            spacing: 10
-            Icon {
-                anchors.horizontalCenter: parent.horizontalCenter
-                name: item.symbol
-                color: item.accent
-                size: 24
-            }
-            LabelText {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: item.text
-                font.pixelSize: panel.width < 360 ? 13 : 14
-                font.weight: Font.Medium
+        width: choices.width
+        height: 42
+        background: Rectangle {
+            radius: 8
+            color: item.down ? Qt.alpha(Theme.text,.16) : item.hovered || item.activeFocus ? Qt.alpha(Theme.text,.09) : "transparent"
+            border.color: item.visualFocus ? Theme.rim : "transparent"
+            Rectangle {
+                visible: item.visualFocus
+                width: 3; height: 18; radius: 1.5; color: Theme.tint
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left; anchors.leftMargin: 3
             }
         }
-        onClicked: panel.choose(commandId)
+        contentItem: Item {
+            Icon {
+                x: 13; anchors.verticalCenter: parent.verticalCenter
+                name: item.symbol; size: 19; color: Theme.text
+            }
+            LabelText {
+                x: 48; height: parent.height; width: parent.width - x - 6
+                text: item.text; font.weight: Font.Normal
+            }
+        }
+        onClicked: {
+            if (commandId === "lock") desk.lockSession()
+            else panel.choose(commandId)
+        }
     }
-    Row {
+    Column {
         id: choices
         visible: !panel.confirming
         x: panel.inset
         width: parent.width - 2 * x
-        height: Math.min(110, parent.height - 115)
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: panel.inset
-        spacing: 9
-        ChoiceButton {
-            id: logout
-            text: "Log out"
-            commandId: "logout"
-            symbol: "logout"
-            focus: true
-            KeyNavigation.right: reboot
-            KeyNavigation.left: poweroff
-        }
-        ChoiceButton {
-            id: reboot
-            text: "Restart"
-            commandId: "reboot"
-            symbol: "restart"
-            KeyNavigation.right: poweroff
-        }
-        ChoiceButton {
-            id: poweroff
-            text: "Shut down"
-            commandId: "poweroff"
-            symbol: "power"
-            accent: "#ff98ae"
-            KeyNavigation.right: logout
-        }
+        y: 57
+        spacing: 2
+        ChoiceButton { id: sleep; visible: desk.canSuspend === true; text: "Sleep"; commandId: "suspend"; symbol: "moon" }
+        ChoiceButton { id: hibernate; visible: desk.canHibernate === true; text: "Hibernate"; commandId: "hibernate"; symbol: "hard-drive" }
+        ChoiceButton { id: poweroff; text: "Shut down"; commandId: "poweroff"; symbol: "power" }
+        ChoiceButton { id: reboot; text: "Restart"; commandId: "reboot"; symbol: "restart" }
+        ChoiceButton { id: lock; text: "Lock"; commandId: "lock"; symbol: "lock" }
+        ChoiceButton { id: logout; text: "Log out"; commandId: "logout"; symbol: "logout"; focus: true }
     }
     Row {
         id: confirmation

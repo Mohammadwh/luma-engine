@@ -510,7 +510,7 @@ impl Session {
         if crate::lock::active() {
             self.paste = Default::default();
             state.current_selection = 0;
-            if !self.lock_notified {
+            if crate::lock::secure() && !self.lock_notified {
                 self.lock_notified = self.ctl.send_to(b"!", &self.shell).is_ok();
             }
             return;
@@ -670,6 +670,10 @@ impl Session {
                 }
                 b"open-capture" if is_shell => state.request_region(),
                 b"stop-recording" if is_shell => state.capture.stop_recording(),
+                b"lock" if is_shell => {
+                    state.peek(false);
+                    state.start_locker();
+                }
                 b"logout" if is_shell => {
                     state.running.store(false, Ordering::SeqCst);
                     return;

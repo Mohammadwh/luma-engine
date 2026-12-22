@@ -633,7 +633,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 if window
                     .0
                     .x11_surface()
-                    .is_some_and(|w| w.is_override_redirect())
+                    .is_some_and(|w| w.is_override_redirect() || w.window_type() == Some(smithay::xwayland::xwm::WmWindowType::Notification))
                 {
                     // Menus and tooltips must not steal the task's keyboard focus.
                     return;
@@ -1826,7 +1826,7 @@ impl Default for InputPreferences {
         Self {
             keys: *b"EIDRAMVNB-------",
             edge_snap: true,
-            accent: 0x733ed0,
+            accent: 0x2aabee,
             follow_pointer: false,
             smart_language: true,
         }

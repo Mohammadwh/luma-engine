@@ -4,9 +4,9 @@ set -euo pipefail
 umask 022
 root="$(cd "$(dirname "$0")/.." && pwd)"
 stage="$(realpath -e "${1:-$root/build-session/stage}")"
-dest=/usr/local/lib/luma-0.13.0
+dest=/usr/local/lib/luma-0.14.0
 sessions=/usr/share/wayland-sessions
-entry="$sessions/luma-0.13.0.desktop"
+entry="$sessions/luma-0.14.0.desktop"
 if [[ $EUID != 0 ]]; then
     echo "Install as an administrator with sudo scripts/install-session.sh '$stage'" >&2
     exit 1
@@ -65,8 +65,8 @@ test -f "$stage/share/luma/desktop/TaskMenu.qml"
 test -f "$stage/share/luma/desktop/Launcher.qml"
 test -f "$stage/share/luma/desktop/Personalization.qml"
 test -f "$stage/share/luma/desktop/Snip.qml"
-for asset in IconPackPanel.qml LumaGlyph.qml icons/wallpaper.svg icons/fluent/{line-search.svg,app-folder.svg,app-wallpaper.svg,LICENSE,SOURCES.txt} \
-             SettingsHome.qml TerminalLogo.qml BackgroundGallery.qml QuickShellPage.qml QuickPanelEditor.qml CaptureFace.qml CaptureOptions.qml StartLogo.qml StartLogoEditor.qml StorePage.qml WidgetEditor.qml WidgetLayer.qml WidgetFace.qml NativeCard.qml Timepiece.qml Equalizer.qml WidgetCatalog.qml MediaOptions.qml {Feed,System,Planner,Decor,Photo}{Face,Options}.qml LoginEditor.qml LoginFace.qml LoginSync.qml BarHint.qml SmoothWheel.qml ExplorerStyle.qml TaskbarStyles.qml AppsPage.qml GeneralSettings.qml DeviceSettings.qml DisplayPage.qml GlassPane.qml TaskbarPreview.qml \
+for asset in IconPackPanel.qml LumaGlyph.qml icons/wallpaper.svg icons/fluent/{line-search.svg,app-folder.svg,app-wallpaper.svg,app-download.svg,app-file.svg,app-grid.svg,app-hard-drive.svg,app-home.svg,app-image.svg,app-monitor.svg,app-video-camera.svg,LICENSE,SOURCES.txt} \
+             SettingsHome.qml TerminalLogo.qml BackgroundGallery.qml QuickShellPage.qml QuickPanelEditor.qml CaptureFace.qml CaptureOptions.qml StartLogo.qml StartLogoEditor.qml StorePage.qml WidgetEditor.qml WidgetLayer.qml WidgetFace.qml NativeCard.qml Timepiece.qml Equalizer.qml WidgetCatalog.qml MediaOptions.qml {Feed,System,Planner,Decor,Photo}{Face,Options}.qml LoginEditor.qml LoginFace.qml LoginSync.qml Enfield.qml BarHint.qml SmoothWheel.qml ExplorerStyle.qml TaskbarStyles.qml AppsPage.qml GeneralSettings.qml DeviceSettings.qml DisplayPage.qml GlassPane.qml TaskbarPreview.qml \
              fonts.conf WallpaperView.qml InteractiveSurface.qml WorkshopBrowser.qml interactive/{tidal-glass,ember-dunes}/{index.html,preview.webp} ScenePlayer.qml SceneGpuView.qml SceneShaders.js SceneRenderer.js \
              interactive/prism-tide/{project.json,scene.json,preview.webp,prism.obj,shaders/lagoon.frag,shaders/crystal.{vert,frag}} \
              interactive/moonlit-pines/{project.json,scene.pkg,preview.webp} Preference{Select,Row}.qml PalettePreview.qml ThemePreview.qml QuickPanel.qml QuickLabel.qml QuickButton.qml QuickSlider.qml QuickDetails.qml \
@@ -81,7 +81,7 @@ greeter=/usr/share/sddm/themes/luma-eclipse
 # A previous version can share exactly the same SDDM files. Never overwrite
 # a modified greeter or its user settings during a desktop upgrade.
 install_greeter=true
-refresh_main=false
+refresh_greeter=()
 if [[ -e "$greeter" || -L "$greeter" ]]; then
     [[ -d "$greeter" && ! -L "$greeter" ]]
     install_greeter=false
@@ -89,16 +89,20 @@ fi
 for part in Main.qml LoginFace.qml metadata.desktop theme.conf wallpaper.png; do
     test -f "$stage/share/luma/login/$part"
     if ! "$install_greeter"; then
-        # Replace only the exact stock entry point from the previous build.
-        if [[ "$part" == Main.qml && ${2:-} == --upgrade && ! -L "$greeter/$part" && -f "$greeter/$part" ]] &&
-            [[ $(sha256sum "$greeter/$part" | cut -d' ' -f1) =~ ^(bb1ad276d36c567f99b6594cc17a83cd24993d643cf053a8b5c339fa5985609f|7cc77cfff0df816da6e8bd8d0a9dcd869ab32e65fedb14fb53a189facffcd758|22ac4f9b3d88dc4676b79ddb744917703b0c13ed0f2cf0d1dd1caa1a93a782ce|33bad8223d86f316dad6dd28ba691dde51031e137cc7122cb9e3759056dbebf5|e9f7d803d3022c2a65c8785cf1848f91a17f76986c15faa67ef2bdb67fdd4eca)$ ]]; then
-            refresh_main=true
-            continue
+        # Replace known, unmodified stock QML files as a matched pair.
+        if [[ ${2:-} == --upgrade && ! -L "$greeter/$part" && -f "$greeter/$part" ]]; then
+            digest=$(sha256sum "$greeter/$part" | cut -d' ' -f1)
+            if { [[ "$part" == Main.qml ]] && [[ "$digest" =~ ^(bb1ad276d36c567f99b6594cc17a83cd24993d643cf053a8b5c339fa5985609f|7cc77cfff0df816da6e8bd8d0a9dcd869ab32e65fedb14fb53a189facffcd758|22ac4f9b3d88dc4676b79ddb744917703b0c13ed0f2cf0d1dd1caa1a93a782ce|33bad8223d86f316dad6dd28ba691dde51031e137cc7122cb9e3759056dbebf5|e9f7d803d3022c2a65c8785cf1848f91a17f76986c15faa67ef2bdb67fdd4eca|41f3a97e38caf6445bd8b965e53c3375260928da0de987798738ac44ac9d51f2|f91d2ceefd1600c0e5f4bcb28896387933cf4b0df1c75e0388cbe59c24d682d6|18bb5c85cacf05771185a36f1d8e47e1e9a7b8f8e1a274692a14605bdf344aff)$ ]]; } ||
+               { [[ "$part" == LoginFace.qml ]] && [[ "$digest" =~ ^(80f0646fc6edb168c20ffe029a050b7874db6dcef6c342f194c2820d64b678ba|9ccf83e5bd824dda4c600d62b7cc2c10b4908d802afd54c37d7339ac141d7102)$ ]]; } ||
+               { [[ "$part" == theme.conf ]] && [[ "$digest" == 36a1475a1c6bd20a33cf2af82e7f684c60ebec89761477c6f1bf733b49a2ef04 ]]; }; then
+                refresh_greeter+=("$part")
+                continue
+            fi
         fi
         [[ ! -L "$greeter/$part" && -f "$greeter/$part" ]] && cmp -s "$stage/share/luma/login/$part" "$greeter/$part" || {
             if "$upgrade" || [[ -n $previous ]]; then
                 echo "Keeping customized greeter at $greeter ($part differs)." >&2
-                refresh_main=false
+                refresh_greeter=()
                 break
             fi
             echo "Existing login theme differs at $greeter/$part. No change made." >&2
@@ -152,7 +156,7 @@ install -m644 "$assets"/icons/fluent/{*.svg,LICENSE,SOURCES.txt} "$pending/share
 for asset in applications/luma-files.desktop applications/luma-photos.desktop applications/luma-wallpaper.desktop \
              applications/luma-mimeapps.list icons/hicolor/scalable/apps/luma-wallpaper.svg \
              xdg-desktop-portal/portals/luma.portal xdg-desktop-portal/luma-portals.conf luma/firefox/luma-caption.css \
-             themes/LumaEclipse/gtk-{3,4}.0/gtk.css themes/LumaEclipse/assets/{minimize,maximize,restore,close}.svg; do
+             themes/LumaEclipse/index.theme themes/LumaEclipse/gtk-{3,4}.0/gtk.css themes/LumaEclipse/assets/{minimize,maximize,restore,close}.svg; do
     install -Dm644 "$stage/share/$asset" "$pending/share/$asset"
 done
 # Optional isolated runtime for systems without a system copy of LayerShellQt.
@@ -193,7 +197,9 @@ rollback() {
         rm -f -- "$entry"
         mv -T "$dest" "$backup/failed"
     fi
-    if [[ -f "$backup/Main.qml" ]]; then install -m644 "$backup/Main.qml" "$greeter/Main.qml"; fi
+    for part in Main.qml LoginFace.qml theme.conf; do
+        if [[ -f "$backup/$part" ]]; then install -m644 "$backup/$part" "$greeter/$part"; fi
+    done
     rm -rf -- "$pending"
     echo "Installation interrupted. Check $backup" >&2
     exit "$rc"
@@ -220,11 +226,16 @@ if ! "$upgrade"; then install -m644 "$dest/share/luma/luma.desktop" "$entry"; fi
 if "$install_greeter"; then
     install -d -m755 "$greeter"
     install -m644 "$stage"/share/luma/login/{Main.qml,LoginFace.qml,metadata.desktop,theme.conf,wallpaper.png} "$greeter/"
-elif "$refresh_main"; then
-    install -m600 "$greeter/Main.qml" "$backup/Main.qml"
-    temp=$(mktemp "$greeter/.Main.XXXXXX")
-    install -m644 "$stage/share/luma/login/Main.qml" "$temp"
-    mv -T "$temp" "$greeter/Main.qml"
+elif (( ${#refresh_greeter[@]} )); then
+    # Back up all files before touching either, then replace atomically.
+    for part in "${refresh_greeter[@]}"; do
+        install -m600 "$greeter/$part" "$backup/$part"
+    done
+    for part in "${refresh_greeter[@]}"; do
+        temp=$(mktemp "$greeter/.$part.XXXXXX")
+        install -m644 "$stage/share/luma/login/$part" "$temp"
+        mv -T "$temp" "$greeter/$part"
+    done
 fi
 bash "$root/scripts/install-file-portal.sh" "$dest"
 # Never reselect a theme on upgrade, including after an intentional Restore.
@@ -243,4 +254,4 @@ if [[ -f /var/lib/luma-update/schedule.json ]]; then
     "$dest/bin/luma-update" rebind >/dev/null || echo "Check the automatic update schedule in Settings." >&2
 fi
 if ! rmdir "$backup" 2>/dev/null; then echo "Previous files saved in $backup"; fi
-echo 'Luma (Eclipse 0.13.0) is now available in the session chooser.'
+echo 'Luma (Eclipse 0.14.0) is now available in the session chooser.'

@@ -70,6 +70,23 @@ private slots:
         QVERIFY(library.items().isEmpty());
     }
 
+    void detectsLocalAccountWithoutTouchingCredentials() {
+        const auto root = home->filePath(".local/share/Steam");
+        QVERIFY(QDir().mkpath(root + "/steamapps"));
+        SteamWallpapers library;
+        library.refresh();
+        QTRY_VERIFY(!library.busy());
+        QVERIFY(library.clientInstalled());
+        QVERIFY(!library.knownAccount());
+        QVERIFY(library.message().contains("Sign in"));
+        QVERIFY(write(root + "/config/loginusers.vdf",
+            R"({"users" { "76561198000000000" { "MostRecent" "1" } } })"));
+        library.refresh();
+        QTRY_VERIFY(!library.busy());
+        QVERIFY(library.knownAccount());
+        QVERIFY(library.message().contains("No downloaded Workshop wallpapers"));
+    }
+
     void manualWebMProject() {
         const auto dir = home->filePath("My project");
         const auto path = dir + "/clips/sky.webm";

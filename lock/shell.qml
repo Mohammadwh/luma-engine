@@ -3,6 +3,7 @@ import QtQuick.Controls.Basic
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Services.Pam
+import Quickshell.Io
 
 ShellRoot {
     id: shell
@@ -11,7 +12,7 @@ ShellRoot {
     // input callbacks from a user's home directory are executed here.
     readonly property string desktop: "file://" + Quickshell.shellDir + "/../desktop/"
     function faceProperties() {
-        const values = {}
+        const values = {wallpaper: "file:///usr/share/sddm/themes/luma-eclipse/wallpaper.png"}
         try {
             const data = JSON.parse(decodeURIComponent(Quickshell.env("LUMA_LOCK_PROFILE") || "{}"))
             if (!data || Array.isArray(data) || typeof data !== "object") return values
@@ -25,12 +26,15 @@ ShellRoot {
                 if (Number.isInteger(data[key]) && data[key] >= 0 && data[key] <= (key === "Dimming" ? 80 : 2))
                     values[numbers[key]] = data[key]
             }
-            const flags = {ShowClock: "showClock", ShowAvatar: "showAvatar", Clock12: "clock12"}
+            const flags = {ShowClock: "showClock", ShowAvatar: "showAvatar", Clock12: "clock12", ShowPower: "showPower"}
             for (const key in flags) {
                 if (typeof data[key] === "boolean") values[flags[key]] = data[key]
             }
             const poster = Quickshell.env("LUMA_LOCK_POSTER")
-            if (data.Wallpaper === true && poster) values.wallpaper = poster
+            if (data.Wallpaper === true && poster) {
+                values.wallpaper = poster
+                values.enfield = data.Enfield === true
+            }
         } catch (_) { /* The bundled face supplies readable defaults. */ }
         return values
     }
@@ -38,6 +42,41 @@ ShellRoot {
     property bool checking: false
     property string notice: ""
     property var field: null
+    property string powerNotice: ""
+    property bool canSuspend: false
+    property bool canHibernate: false
+    property bool canPowerOff: false
+    property bool canReboot: false
+    function requestPower(action) {
+        if (!session.secure || checking || powerProcess.running) return
+        if (!({suspend:canSuspend,hibernate:canHibernate,poweroff:canPowerOff,reboot:canReboot})[action]) return
+        powerNotice = ""
+        powerProcess.command = ["/usr/bin/systemctl","--no-ask-password","--check-inhibitors=yes",action]
+        powerProcess.running = true
+    }
+    Process {
+        id: powerProcess
+        onExited: (code, status) => {
+            if (code !== 0) shell.powerNotice = "The system did not accept the power request."
+        }
+    }
+    // Only offer actions permitted by the system's current logind policy.
+    Process {
+        id: probe
+        property int step: 0
+        readonly property var methods: ["CanSuspend","CanHibernate","CanPowerOff","CanReboot"]
+        command: ["/usr/bin/busctl","--system","call","org.freedesktop.login1","/org/freedesktop/login1","org.freedesktop.login1.Manager",methods[step]]
+        stdout: StdioCollector { id: answer }
+        running: true
+        onExited: (code, status) => {
+            const allowed = code === 0 && answer.text.trim() === 's "yes"'
+            if (step === 0) shell.canSuspend = allowed
+            else if (step === 1) shell.canHibernate = allowed
+            else if (step === 2) shell.canPowerOff = allowed
+            else shell.canReboot = allowed
+            if (step < methods.length-1) { step++; Qt.callLater(() => { probe.running = true }) }
+        }
+    }
 
     function submit(input) {
         if (!session.secure || checking || !input.length) return
@@ -92,10 +131,21 @@ ShellRoot {
                     const opts = shell.faceProperties()
                     opts.signIn = unlock
                     opts.footer = hint
+                    opts.powerActions = Qt.binding(() => {
+                        const entries = []
+                        if (shell.canSuspend) entries.push({id:"suspend",label:"Sleep",icon:"moon"})
+                        if (shell.canHibernate) entries.push({id:"hibernate",label:"Hibernate",icon:"hibernate"})
+                        if (shell.canPowerOff) entries.push({id:"poweroff",label:"Shut down",icon:"power"})
+                        if (shell.canReboot) entries.push({id:"reboot",label:"Restart",icon:"restart"})
+                        return entries
+                    })
+                    opts.powerEnabled = Qt.binding(() => session.secure && !shell.checking && !powerProcess.running)
+                    opts.powerNotice = Qt.binding(() => shell.powerNotice)
                     setSource(shell.desktop + "LoginFace.qml", opts)
                 }
                 // Exit while still locked so the compositor starts swaylock.
                 onStatusChanged: if (status === Loader.Error) Qt.quit()
+                onLoaded: item.powerRequested.connect(shell.requestPower)
             }
             Component {
                 id: unlock
@@ -106,7 +156,7 @@ ShellRoot {
                         text: shell.account
                         width: parent.width; height: 44
                         textFormat: Text.PlainText
-                        font.pixelSize: 28
+                        font.pixelSize: 27
                         font.weight: Font.DemiBold
                         color: form.face?.ink ?? "#f4f2ff"
                         horizontalAlignment: Text.AlignHCenter
@@ -115,7 +165,7 @@ ShellRoot {
                     }
                     TextField {
                         id: password
-                        y: 66; width: parent.width; height: 49
+                        y: 62; width: parent.width; height: 48
                         leftPadding: 16; rightPadding: 52
                         placeholderText: "Password"
                         placeholderTextColor: form.face?.soft ?? "#bcbdce"
@@ -134,24 +184,25 @@ ShellRoot {
                         Keys.onEscapePressed: if (!shell.checking) { clear(); shell.notice = "" }
                         Timer { id: expire; interval: 30000; onTriggered: if (!shell.checking) password.clear() }
                         background: Rectangle {
-                            radius: 12
-                            color: form.face?.field ?? "#111024"
+                            radius: 8
+                            color: form.face?.field ?? "#0e1722"
                             border.color: password.activeFocus ? (form.face?.tint ?? "#c8bafa") : (form.face?.line ?? "#38ffffff")
-                            border.width: password.activeFocus ? 2 : 1
+                            border.width: 1
+                            Rectangle { anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; width: parent.width-16; height: 2; radius: 1; color: password.activeFocus ? (form.face?.tint ?? "#c8bafa") : "transparent" }
                         }
                     }
                     AbstractButton {
                         id: enter
-                        x: parent.width-width-6; y: password.y+6
-                        width: 37; height: 37
+                        x: parent.width-width-5; y: password.y+5
+                        width: 38; height: 38
                         Accessible.name: "Unlock"
                         enabled: session.secure && !shell.checking
                         hoverEnabled: true
                         onClicked: { password.forceActiveFocus(); shell.submit(password) }
                         background: Rectangle {
-                            color: enter.hovered ? Qt.lighter(form.face?.solid ?? "#733ed0", 1.18) : (form.face?.solid ?? "#733ed0")
+                            color: enter.hovered ? Qt.lighter(form.face?.solid ?? "#2aabee", 1.18) : (form.face?.solid ?? "#2aabee")
                             border.color: enter.visualFocus ? "white" : "transparent"
-                            radius: 9
+                            radius: 6
                         }
                         contentItem: Text {
                             text: shell.checking ? "…" : "→"
@@ -161,7 +212,7 @@ ShellRoot {
                         }
                     }
                     Text {
-                        y: 122; width: parent.width
+                        y: 118; width: parent.width
                         horizontalAlignment: Text.AlignHCenter
                         textFormat: Text.PlainText
                         text: shell.notice || "Unlock session"

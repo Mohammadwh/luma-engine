@@ -21,7 +21,7 @@ Column {
     LoginSync { id: spec; autoSync: false }
 
     function pictureName() {
-        if (enfield) return "Enfield · Animated";
+        if (enfield) return "Enfield · Poster";
         if (!picture) return "Eclipse wallpaper";
         const name = picture.split("/").pop();
         try { return decodeURIComponent(name); } catch (e) { return name; }
@@ -80,21 +80,11 @@ Column {
                 clock12: spec.twelveHour
                 showPower: spec.powerVisible
                 showAvatar: spec.avatarVisible
-                wallpaper: editor.picture || Theme.defaultWallpaper
+                wallpaper: editor.picture || "file:///usr/share/sddm/themes/luma-eclipse/wallpaper.png"
                 previewName: typeof lumaSession !== "undefined" && lumaSession && !lumaSession.anonymous
                              ? lumaSession.displayName || "Luma" : "User"
             }
-            Loader {
-                anchors.fill: parent
-                anchors.margins: 1
-                active: editor.enfield
-                source: "Enfield.qml"
-                onLoaded: {
-                    item.previewName = face.previewName
-                    item.poster = editor.picture
-                    if (!editor.owner) item.media = editor.picture.slice(0,-14)
-                }
-            }
+
         }
         Grid {
             id: styles
@@ -211,7 +201,7 @@ Column {
             Detail {
                 width: parent.width
                 text: !editor.backend?.available ? "To apply this preview, open Settings in an installed Luma session with SDDM and its Luma theme."
-                    : editor.enfield ? "Apply Enfield’s video, clock and sign-in controls for all users. The first installation needs administrator approval."
+                    : editor.enfield ? "This preview shows the poster. Apply Enfield to play its video behind the Luma sign-in and lock screens. The first installation needs administrator approval."
                     : editor.owner ? "Colors and layout sync automatically. Apply to update the picture for everyone on this computer."
                     : "Apply to use this login screen and picture for all accounts on this computer. Administrator approval is required."
             }

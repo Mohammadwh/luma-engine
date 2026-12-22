@@ -106,6 +106,28 @@ Column {
     Column {
         visible: editor.water && !!editor.provider
         width: parent.width; spacing: 7
+        RowLayout {
+            width: parent.width
+            QuickLabel {
+                Layout.fillWidth: true
+                text: (editor.provider?.water?.count ?? 0) + " / " + (editor.provider?.water?.goal || 8) + " glasses"
+                font.weight: Font.DemiBold
+            }
+            QuickButton {
+                objectName: "widget-water-undo"
+                text: "Undo"
+                framed: true
+                enabled: !!editor.provider && (editor.provider.water?.count ?? 0) > 0
+                onClicked: editor.provider.updateWater(-1,false)
+            }
+            QuickButton {
+                objectName: "widget-water-log"
+                text: "Log glass"
+                primary: true
+                enabled: !!editor.provider && (editor.provider.water?.count ?? 0) < 99
+                onClicked: editor.provider.updateWater(1,false)
+            }
+        }
         QuickLabel {
             width: parent.width; text: "Daily goal and reminder interval"
             color: Theme.tint

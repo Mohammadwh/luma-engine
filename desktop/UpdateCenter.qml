@@ -15,6 +15,7 @@ Column {
         "check-packages": "Checking Arch repositories…",
         install: "Installing Luma…",
         upgrade: "Upgrading Arch packages…",
+        "update-all": "Downloading and installing updates…",
         rollback: "Restoring the previous desktop…",
         schedule: "Saving the update schedule…",
         pause: "Updating background activity…",
@@ -24,6 +25,7 @@ Column {
     readonly property bool paired: width >= Theme.px(614)
     readonly property real tileWidth: paired ? Math.floor((width - spacing) / 2) : width
     readonly property bool canEdit: api.scheduleReady && !busy
+    readonly property bool updatesAvailable: api.available || (api.packagesChecked && api.packageCount > 0)
     property string pending: ""
     property bool showingPackages: false
     property int packagePage: 0
@@ -182,23 +184,28 @@ Column {
                         spacing: 4
                         Heading {
                             width: parent.width
-                            text: page.busy ? page.working : (page.api.paused ? "Background updates paused" :
-                                page.api.autoInstall ? "Automatic updates on" : "Manual updates")
+                            text: page.busy ? page.working : page.updatesAvailable ? "Updates available" :
+                                page.api.packagesChecked && !!page.api.lumaMessage ? "Update check complete" :
+                                "Keep Luma up to date"
                         }
                         Detail {
                             width: parent.width
                             visible: !!text
                             text: page.api.paused ? "Until " + page.api.pausedUntil :
                                 page.api.autoInstall && page.api.nextRun ? "Next run  ·  " + page.api.nextRun :
-                                "Check both sources or choose one below."
+                                page.updatesAvailable ? "Luma and Arch packages will be installed together." :
+                                "Check for desktop and system updates."
                         }
                     }
                 }
                 Action {
                     objectName: "updates-check"
-                    text: "Check for updates"
+                    text: page.updatesAvailable ? "Update all" : "Check for updates"
                     primary: true
-                    onClicked: page.check("check")
+                    onClicked: {
+                        if (page.updatesAvailable) page.pending = "update-all";
+                        else page.check("check");
+                    }
                 }
             }
             Detail {
@@ -233,14 +240,6 @@ Column {
                 }
                 Flow {
                     width: parent.width; spacing: 7
-                    Action { objectName: "updates-check-luma"; text: "Check Luma"; onClicked: page.check("check-luma") }
-                    Action {
-                        objectName: "updates-install"
-                        visible: page.api.available
-                        primary: true
-                        text: "Install " + page.api.latest
-                        onClicked: page.pending = "install"
-                    }
                     Action {
                         objectName: "updates-rollback"
                         visible: page.api.canRollback
@@ -269,14 +268,6 @@ Column {
                 }
                 Flow {
                     width: parent.width; spacing: 7
-                    Action { objectName: "updates-check-packages"; text: "Check packages"; onClicked: page.check("check-packages") }
-                    Action {
-                        objectName: "updates-upgrade"
-                        visible: page.api.packagesChecked && page.api.packageCount > 0
-                        primary: true
-                        text: "Upgrade all"
-                        onClicked: page.pending = "upgrade"
-                    }
                     Action {
                         objectName: "updates-package-details"
                         visible: page.listed > 0
@@ -298,15 +289,12 @@ Column {
             spacing: 8
             Heading {
                 width: parent.width
-                text: page.pending === "upgrade" ? "Upgrade all Arch packages?" :
-                      page.pending === "install" ? "Install Luma " + page.api.latest + "?" : "Restore the previous Luma release?"
+                text: page.pending === "update-all" ? "Download and install all updates?" : "Restore the previous Luma release?"
             }
             Detail {
                 width: parent.width
-                text: page.pending === "upgrade"
-                    ? "This runs a full pacman -Syu. The final package list can change. Save your work and keep your computer on until the upgrade finishes."
-                    : page.pending === "install"
-                    ? "Luma will verify the download and install required dependencies. Sign out afterwards to switch desktops."
+                text: page.pending === "update-all"
+                    ? "Packages of 10 MiB or more download one at a time, largest first. Smaller files download together (up to six). All packages are verified and installed in a single full upgrade, then Luma is updated. Keep your computer on."
                     : "The previous desktop will be available at sign-in. Personal files and Arch packages stay in place."
             }
             Flow {
@@ -333,7 +321,7 @@ Column {
             id: packageBody
             x: page.inset; y: page.inset; width: parent.width - 2*x
             spacing: 8
-            Heading { text: "Package versions" }
+            Heading { text: "Packages · largest downloads first" }
             Detail {
                 objectName: "updates-package-list"
                 width: parent.width

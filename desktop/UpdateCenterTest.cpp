@@ -29,7 +29,7 @@ class UpdateCenterTest final : public QObject {
                 property bool busy: false
                 property string operation: ""
                 property string notice: ""
-                property string revision: "0.13.0"
+                property string revision: "0.14.0"
                 property string latest: "v1.0.0"
                 property bool available: true
                 property bool canRollback: true
@@ -78,23 +78,25 @@ class UpdateCenterTest final : public QObject {
         };
         auto request = [&]{return service->property("request").toString();};
         QCOMPARE(request(), QString("status"));
+        service->setProperty("available",false);
+        service->setProperty("packagesChecked",false);
+        QCOMPARE(item("check")->property("text").toString(), QString("Check for updates"));
         click("check");
         QCOMPARE(request(), QString("check"));
-        click("check-packages");
-        QCOMPARE(request(), QString("check-packages"));
+        service->setProperty("available",true);
+        service->setProperty("packagesChecked",true);
+        QCOMPARE(item("check")->property("text").toString(), QString("Update all"));
+        QVERIFY(!item("check-luma") && !item("check-packages") && !item("upgrade") && !item("install"));
         click("package-details");
         QVERIFY(item("package-list")->property("text").toString().contains("pkg0 "));
         click("next");
         QVERIFY(item("package-list")->property("text").toString().contains("pkg11 "));
-        click("upgrade");
-        QCOMPARE(request(), QString("check-packages"));
+        click("check");
+        QCOMPARE(request(), QString("check"));
         click("cancel");
-        click("install");
+        click("check");
         click("confirm");
-        QCOMPARE(request(), QString("install"));
-        click("upgrade");
-        click("confirm");
-        QCOMPARE(request(), QString("upgrade"));
+        QCOMPARE(request(), QString("update-all"));
         click("rollback");
         click("confirm");
         QCOMPARE(request(), QString("rollback"));
@@ -118,8 +120,10 @@ class UpdateCenterTest final : public QObject {
         QVERIFY(service->property("automatic").toBool());
         click("pause");
         QCOMPARE(request(),QString("pause-24"));
-        click("check-luma");
-        QCOMPARE(request(),QString("check-luma"));
+        service->setProperty("available",false);
+        service->setProperty("packagesChecked",false);
+        click("check");
+        QCOMPARE(request(),QString("check"));
         click("resume");
         QCOMPARE(request(),QString("pause-0"));
         service->setProperty("busy",true);

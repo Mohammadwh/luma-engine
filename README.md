@@ -19,22 +19,22 @@ cd luma-engine
 bash scripts/install-arch.sh
 ```
 
-Reboot and select **Luma (Eclipse 0.13.0)** on the sign-in screen.
+Reboot and select **Luma (Eclipse 0.14.0)** on the sign-in screen.
 
 The build log is in build-session/install-*.log. Use LUMA_JOBS=1 on low-memory machines. Repeat installation backs up the matching session under /usr/local/lib/.luma-backup.*. Custom greeter files and other display managers are preserved. Use a working graphics driver with DRM/KMS and enable 3D acceleration in a VM.
 
-On a fresh system the installer selects the bundled Luma greeter for the first boot. Upgrades leave the selected theme, image and user profile unchanged. To opt in on an older installation with no local SDDM theme selection, run `sudo /usr/local/lib/luma-0.13.0/bin/luma-login-theme install-default`. This does not reset an existing profile.
+On a fresh system the installer selects the bundled Luma greeter for the first boot. Upgrades leave the selected theme, image and user profile unchanged. To opt in on an older installation with no local SDDM theme selection, run `sudo /usr/local/lib/luma-0.14.0/bin/luma-login-theme install-default`. This does not reset an existing profile.
 
 ### If the session returns to sign-in
 
-Check `~/.local/share/sddm/wayland-session.log` and `sudo journalctl -b -u sddm` before retrying. If the primary GPU has no usable renderer, Luma switches to software mode automatically. To select it manually, try **Luma (Software)** in the session selector. This runs the desktop inside Weston using software rendering and still requires a working DRM/KMS display. It is slower and lacks native display configuration, screen sharing and some system controls. Choose **Luma (Eclipse 0.13.0)** to return to the native session.
+Check `~/.local/share/sddm/wayland-session.log` and `sudo journalctl -b -u sddm` before retrying. If the primary GPU has no usable renderer, Luma switches to software mode automatically. To select it manually, try **Luma (Software)** in the session selector. This runs the desktop inside Weston using software rendering and still requires a working DRM/KMS display. It is slower and lacks native display configuration, screen sharing and some system controls. Choose **Luma (Eclipse 0.14.0)** to return to the native session.
 
 ## Luma Wallpaper
 
 Open **Luma Wallpaper** in the launcher, choose **Open Luma Wallpaper** under **Settings → Personalization → Background**, or run `luma-desktop --wallpaper`.
 
 - **Live Wallpaper → LivelyWallpaper.app** searches the [independent wallpaper library](https://livelywallpaper.app/live-wallpapers/). Click a cover for a muted preview. **Download** saves the full MP4 in **Saved**, with an HD fallback. No Steam account or client is needed.
-- **Live Wallpaper → Steam Workshop → Browse Workshop** opens the [public Wallpaper Engine gallery](https://steamcommunity.com/workshop/browse/?appid=431960) inside Luma. Choose an item or paste its public URL or ID. **Download original** checks Valve's public metadata for a direct original from a Steam CDN. Standalone MP4, WebM, PKG and HTML files are supported. The limit is 160 MiB, or 16 MiB for HTML. A public listing often has no direct file URL. Those items still need Steam's subscription and installation process. Luma never uses a preview as an original, asks for Steam credentials, or runs executables.
+- **Live Wallpaper → Steam Workshop → Browse Workshop** (or **Public browser** when Steam is set up) opens the [public Wallpaper Engine gallery](https://steamcommunity.com/workshop/browse/?appid=431960) inside Luma. In a narrow window, use the globe for the in-app gallery and the link icon for Steam. Choose an item or paste its public URL or ID. **Download original** checks Valve's public metadata for a direct original from a Steam CDN. Standalone MP4, WebM, PKG and HTML files are supported. The limit is 160 MiB, or 16 MiB for HTML. A public listing often has no direct file URL. Those items still need Steam's subscription and installation process. Luma never uses a preview as an original, asks for Steam credentials, or runs executables.
   - Installed Wallpaper Engine libraries on Linux, including Flatpak installations and extra library paths, are detected automatically. For a mounted drive, use **Choose folder…** and select a Steam library, `steamapps/workshop/content/431960` or a project folder. **Refresh** rescans it. **Auto-detect** clears a manual choice.
   - The local filter matches titles, authors and item IDs. Keep the library or project folder available. **Save** and **Set wallpaper** reference the installed files in place.
 - **Live Wallpaper → Web & Scene** includes Tidal Glass, Ember Dunes, Moonlit Pines and Prism Tide. Use **Open project…** or drag in an HTML file, `project.json`, `scene.json` or a `.pkg` archive.
@@ -53,7 +53,7 @@ Open **Settings → Personalization → Desktop widgets**. The ii, iRiS, Python 
 
 - Search for **Line Equalizer** to display the playback waveform. It uses the default output monitor. The other spectrum styles use CAVA.
 - Choose a city or GitHub username and press **Enable** to request weather or public activity. Each computer needs its own approval. Personal paths and cities stay out of exported themes.
-- Bluetooth charge and CPU temperature require hardware reporting those values. EasyEffects presets require local presets. Click a card to use Notes, Tasks, chat, Maildir / IMAP, water reminders and music tools. Online calendars use a read-only HTTPS iCalendar subscription. See the [widget guide in Persian](docs/widget-services-fa.md).
+- Bluetooth charge and CPU temperature require hardware reporting those values. EasyEffects presets require local presets. Desktop cards display live information. Select a card in Desktop widgets to edit notes, manage tasks, open chat or mail, log water and control playback. Online calendars use a read-only HTTPS iCalendar subscription. See the [widget guide in Persian](docs/widget-services-fa.md).
 - The Store opens with bundled designs offline. Third-party catalogs are optional and load only when selected. Legacy widget IDs remain for profile compatibility.
 
 ## Icon packs
@@ -91,11 +91,11 @@ Imports accept static, self-contained SVGs up to 128 KiB and PNGs up to 2 MiB, w
 - Open **Background apps → Pin**, select tray icons and choose **Done**, or drag an icon onto the taskbar. **Shift+right-click** removes a pin. Pins return when their apps start again.
 - Use the clock on a notification to **Snooze** for 5 or 15 minutes, 1 hour or 4 hours. **Snoozed → Show now** brings it back early. Pending reminders are cleared at sign-out.
 
-## 0.13.0 essentials
+## 0.14.0 essentials
 
 ### Settings → Updates
 
-- **Check for updates** checks Luma and Arch independently. You can also check either source on its own. Arch previews use a temporary database. If a configured repository is offline, the preview identifies it and marks any cached results. **Upgrade all** runs a full `pacman -Syu --needed --noconfirm` against all configured pacman repositories after confirmation. AUR helpers are outside this workflow.
+- **Check for updates** checks the desktop and Arch repositories together. **View packages** shows download sizes and versions. After confirmation, **Update all** downloads packages of 10 MiB or more individually, then smaller packages in parallel. It verifies the plan before a single full Arch upgrade, then checks for a new Luma release. AUR helpers are outside this workflow.
 - **Install updates automatically** is off by default. Choose Luma, Arch packages, or both. Set a local time and a daily or weekly schedule, then save with administrator approval. A persistent systemd timer runs even when Settings is closed. A missed run can start after boot. Package upgrades may require manual intervention. Luma never reboots automatically.
 - Pause background checks and installations for 1 or 4 hours, 1 day, 1 week or 30 days. Resume early at any time. Manual actions stay available. Pausing leaves an ongoing transaction alone. The separate daily check switch only controls notifications for the current user.
 - Stable Luma downloads are checked against the SHA-256 in GitHub release metadata. Sign out and back in to use a new version. **Roll back** restores the previous desktop selection and switches automatic installation off. Installed packages and personal files stay in place.
