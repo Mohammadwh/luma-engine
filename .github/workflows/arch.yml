@@ -189,4 +189,5 @@ jobs:
           fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${options[@]}" \
             --title "Luma Eclipse $TAG · Arch Linux x86_64" \
-            --notes "Choose Eclipse Night, Blue Bloom or Sunrise in Settings → Personalization → Login screen. Each template includes a bundled wallpaper, a live preview and native sign-in and unlock controls. Existing customizations are preserved. Includes the Arch Linux x86_64 installer and SHA-256 checksum."
+            --notes "Choose Eclipse Night, Blue Bloom or Sunrise in Settings → Personalization → Login screen. Each template includes a bundled wallpaper, a live preview and native sign-in and unlock controls. Existing customizations are preserved. Includes the Arch Linux x86_64 installer and SHA-256 checksum." \
+            "$archive" SHA256SUMS
