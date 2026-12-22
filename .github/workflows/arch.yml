@@ -2,12 +2,12 @@ name: Arch Linux desktop
 on:
   push:
     branches: ['**']
-    tags: ['v0.14.1']
+    tags: ['v0.14.1-r1']
   pull_request:
   workflow_dispatch:
     inputs:
       draft_tag:
-        description: "Optional draft release tag (e.g. v0.14.1)"
+        description: "Optional draft release tag (e.g. v0.14.1-r1)"
         type: string
         required: false
 permissions:
@@ -143,6 +143,7 @@ jobs:
           cd luma-*-arch-x86_64/
           mapfile -t deps < runtime.txt
           pacman -S --needed --noconfirm -- "${deps[@]}"
+          command -v cmp
           bash scripts/install-session.sh "$PWD/stage"
           test -x "$(sed -n 's/^TryExec=//p' desktop/luma.desktop)"
           for app in luma-desktop luma-compositor luma-file-chooser luma-auth luma-cast.so; do
@@ -164,7 +165,7 @@ jobs:
   release:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft_tag != '') ||
-      (github.event_name == 'push' && github.ref == 'refs/tags/v0.14.1' && github.event.created)
+      (github.event_name == 'push' && github.ref == 'refs/tags/v0.14.1-r1' && github.event.created)
     needs: verify-runtime
     runs-on: ubuntu-latest
     permissions:
@@ -189,5 +190,5 @@ jobs:
           fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${options[@]}" \
             --title "Luma Eclipse $TAG · Arch Linux x86_64" \
-            --notes "Choose Eclipse Night, Blue Bloom or Sunrise in Settings → Personalization → Login screen. Each template includes a bundled wallpaper, a live preview and native sign-in and unlock controls. Existing customizations are preserved. Includes the Arch Linux x86_64 installer and SHA-256 checksum." \
+            --notes "Choose Eclipse Night, Blue Bloom or Sunrise in Settings → Personalization → Login screen. Each template includes a bundled wallpaper, a live preview and native sign-in and unlock controls. Existing customizations are preserved. The Arch installer now includes diffutils for clean installations. Includes the Arch Linux x86_64 installer and SHA-256 checksum." \
             "$archive" SHA256SUMS
