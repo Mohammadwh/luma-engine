@@ -154,6 +154,19 @@ def test():
                 send("settings")
                 expect(1, 2)
                 wait_for(lambda: send("status")[-1] == "\x00", "Settings English layout")
+                # Exercise the real child lifecycle with two live clients.
+                before = {name: data[0] for name, data in tasks().items()}
+                shell = next(runtime.glob("luma-wayland-*.sock.*"))
+                health = send("health")
+                send("test-shell-restart")
+                wait_for(lambda: not shell.exists() and list(runtime.glob("luma-wayland-*.sock.*")),
+                         "a replacement desktop shell")
+                wait_for(lambda: send("test-shell-ready") == "1", "restored taskbar and work area")
+                wait_for(lambda: send("health") == health, "restart without a crash incident")
+                expect(1, 2)
+                assert {name: data[0] for name, data in tasks().items()} == before
+                assert server.poll() is None
+                print("Shell restart · same compositor, workspace and two window IDs")
                 # Use the mirrored 35/65 layout. Merely offering another
                 # window must not move it or transfer keyboard focus.
                 send("test-snap-assist")

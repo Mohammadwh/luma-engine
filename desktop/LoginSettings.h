@@ -11,6 +11,7 @@ class LoginSettings : public QObject {
     Q_PROPERTY(QString message READ message NOTIFY changed)
 public:
     explicit LoginSettings(QObject *parent = nullptr);
+    void refreshSpotlight() const;
     bool available() const;
     bool active() const;
     bool owner() const;

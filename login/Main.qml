@@ -42,6 +42,9 @@ LoginFace {
     style: value("Style", 2)
     placement: value("Layout", 2)
     templateId: Number.isInteger(prefs.Template) && prefs.Template >= 0 && prefs.Template <= 3 ? prefs.Template : 0
+    animated: prefs.Animated !== false
+    motionComponent: "file:///usr/local/lib/luma-0.15.0/share/luma/desktop/LoginMotion.qml"
+    spotlightWallpaper: validOwner && sunriseLayout ? ownerPath + "spotlight.jpg" : ""
     customWallpaper: validOwner && prefs.Wallpaper === true
     dimming: value("Dimming", 80)
     showClock: flag("ShowClock")

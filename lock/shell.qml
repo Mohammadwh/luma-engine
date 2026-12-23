@@ -32,6 +32,10 @@ ShellRoot {
             for (const key in flags) {
                 if (typeof data[key] === "boolean") values[flags[key]] = data[key]
             }
+            values.animated = data.Animated !== false
+            const spotlight = Quickshell.env("LUMA_LOCK_SPOTLIGHT")
+            if (data.Template === 3 && !data.Wallpaper && spotlight)
+                values.spotlightWallpaper = spotlight
             const poster = Quickshell.env("LUMA_LOCK_POSTER")
             if (data.Wallpaper === true && poster) {
                 values.wallpaper = poster
@@ -42,6 +46,22 @@ ShellRoot {
         return values
     }
     readonly property string account: Quickshell.env("USER")
+    readonly property var layouts: (Quickshell.env("LUMA_LOCK_LAYOUTS") || "").split(",")
+    property int layoutIndex: -1
+    readonly property string layoutCode: layouts[layoutIndex] ?? ""
+    readonly property string layoutLabel: layoutCode === "ir" ? "FA" : layoutCode === "us" ? "EN" : layoutCode.toUpperCase()
+    Socket {
+        id: layoutChannel
+        path: Quickshell.env("LUMA_LOCK_LAYOUT_SOCKET") || ""
+        connected: path.length > 0
+        onConnectedChanged: if (!connected) shell.layoutIndex = -1
+        parser: SplitParser {
+            onRead: data => {
+                if (/^[0-3]$/.test(data) && Number(data) < shell.layouts.length)
+                    shell.layoutIndex = Number(data)
+            }
+        }
+    }
     property bool checking: false
     property string notice: ""
     property var field: null
@@ -240,12 +260,38 @@ ShellRoot {
             }
             Component {
                 id: hint
-                Text {
-                    text: "Win + Space   ·   Keyboard layout"
-                    verticalAlignment: Text.AlignVCenter
-                    horizontalAlignment: scene.item?.fluent ? Text.AlignRight : Text.AlignLeft
-                    color: scene.item?.ink ?? "#f4f2ff"
-                    font.pixelSize: 15
+                Item {
+                    AbstractButton {
+                        id: language
+                        objectName: "lock-keyboard"
+                        anchors.right: parent.right
+                        width: Math.min(parent.width, Math.max(100, implicitContentWidth + 26))
+                        height: parent.height
+                        focusPolicy: Qt.NoFocus
+                        hoverEnabled: true
+                        text: shell.layoutLabel + (shell.layouts.length > 1
+                              ? (shell.layoutLabel ? "   ·   " : "") + "Alt + Shift" : "")
+                        Accessible.name: "Switch keyboard layout " + text
+                        enabled: session.secure && !shell.checking && shell.layouts.length > 1
+                                 && layoutChannel.connected && shell.layoutIndex >= 0
+                        contentItem: Text {
+                            text: language.text
+                            textFormat: Text.PlainText
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            color: scene.item?.ink ?? "#f4f2ff"
+                            font.pixelSize: 15
+                            elide: Text.ElideRight
+                        }
+                        background: Rectangle {
+                            color: language.down ? "#35ffffff" : language.hovered ? "#20ffffff" : "transparent"
+                            radius: 8
+                        }
+                        onClicked: {
+                            layoutChannel.write("n")
+                            layoutChannel.flush()
+                        }
+                    }
                 }
             }
         }

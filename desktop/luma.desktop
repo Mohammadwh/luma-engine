@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=Luma (Eclipse 0.14.1)
+Name=Luma (Eclipse 0.15.0)
 Comment=Experimental standalone Wayland desktop with the Eclipse theme
-Exec=/usr/local/lib/luma-0.14.1/bin/luma-compositor --tty-udev
-TryExec=/usr/local/lib/luma-0.14.1/bin/luma-compositor
+Exec=/usr/local/lib/luma-0.15.0/bin/luma-compositor --tty-udev
+TryExec=/usr/local/lib/luma-0.15.0/bin/luma-compositor
 Type=Application

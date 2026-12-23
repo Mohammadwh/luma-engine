@@ -16,7 +16,7 @@ Column {
     readonly property var templates: [
         { title:"Eclipse Night", layout:1, style:1, clock:true, detail:"Left · eclipse" },
         { title:"Blue Bloom", layout:0, style:1, clock:false, detail:"Centered · blue ribbon" },
-        { title:"Sunrise", layout:2, style:0, clock:true, detail:"Right · mountain lake" }
+        { title:"Sunrise", layout:2, style:0, clock:true, detail:"Right · daily Microsoft Spotlight" }
     ]
     readonly property var presets: [
         { title: "Eclipse", detail: "Glass · centered", settings: {loginStyle:0,loginLayout:0,loginDim:24,loginClock:true,loginAvatar:true} },
@@ -255,6 +255,11 @@ Column {
         }
     }
 
+    Detail {
+        width: editor.width
+        visible: spec.templateId === 3
+        text: "Sunrise updates daily from Microsoft Spotlight. If no photo is available, Luma tries Bing’s daily image and keeps the last photo offline."
+    }
     Card {
         height: pictureRow.height+20
         Flow {

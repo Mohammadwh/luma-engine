@@ -1,12 +1,15 @@
 #include "QuickWifi.h"
+#include <QDBusError>
 #include <QDBusMetaType>
 #include <QDBusMessage>
 #include <QDBusVirtualObject>
+#include <QDBusVariant>
 #include <QScopeGuard>
 #include <QStandardPaths>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QtTest>
+#include <functional>
 
 class QuickWifiTest final : public QObject {
     Q_OBJECT
@@ -146,13 +149,64 @@ class QuickWifiTest final : public QObject {
         all[usb][dev]["FirmwareMissing"] = true;
         wifi.update(all, {});
         QVERIFY(wifi.scanIssue().contains("firmware"));
+        QVERIFY(!wifi.canScan());
         all.remove(usb);
         wifi.update(all, {});
         QVERIFY(wifi.scanIssue().contains("adapter"));
         QVERIFY(wifi.wired());
     }
 
-    void scanAndHotplugOnPrivateBus() {
+    void scanCompletesWhenOnlyAccessPointCacheChanges() {
+        QuickWifi wifi;
+        wifi.update(all, {});
+        wifi.m_scanning = true;
+        wifi.update(all, {});
+        QVERIFY(wifi.scanning());
+        add("/AP/4", "New network", 80, 0);
+        wifi.update(all, {});
+        QVERIFY(!wifi.scanning());
+        QVERIFY(wifi.scanIssue().isEmpty());
+        QCOMPARE(wifi.networks().size(), 3);
+    }
+
+    void scanDistinguishesFreshObservationsFromSignalChanges() {
+        QuickWifi wifi;
+        auto &point = all[Path("/AP/1")][nm + ".AccessPoint"];
+        point["LastSeen"] = 100;
+        wifi.update(all, {});
+        wifi.m_scanning = true;
+        point["Strength"] = uchar(45);
+        wifi.update(all, {});
+        QVERIFY(wifi.scanning());
+        point["LastSeen"] = 105;
+        wifi.update(all, {});
+        QVERIFY(!wifi.scanning());
+        QVERIFY(wifi.scanIssue().isEmpty());
+        all[nic][dev]["State"] = 70u;
+        wifi.update(all, {});
+        QVERIFY(!wifi.canScan());
+        all[nic][dev]["State"] = 100u;
+        wifi.update(all, {});
+        QVERIFY(wifi.canScan());
+    }
+
+  private:
+    struct FakeManager final : QDBusVirtualObject {
+        Objects devices;
+        QStringList actions;
+        std::function<QDBusMessage(const QDBusMessage &)> respond;
+
+        QString introspect(const QString &) const override { return {}; }
+        bool handleMessage(const QDBusMessage &msg, const QDBusConnection &bus) override {
+            if (msg.member() == "GetManagedObjects")
+                return bus.send(msg.createReply(QVariantList{QVariant::fromValue(devices)}));
+            actions << msg.member() + " " + msg.path();
+            if (respond) return bus.send(respond(msg));
+            return bus.send(msg.createErrorReply("org.freedesktop.NetworkManager.PermissionDenied", "Denied"));
+        }
+    };
+
+    void privateBus(const std::function<void(QuickWifi &, FakeManager &, QDBusConnection &)> &run) {
         if (QStandardPaths::findExecutable("dbus-daemon").isEmpty()) QSKIP("No private dbus-daemon");
         QProcess daemon;
         daemon.start("dbus-daemon", {"--session", "--nofork", "--print-address=1"});
@@ -168,22 +222,10 @@ class QuickWifiTest final : public QObject {
         QVERIFY(address.startsWith("unix:"));
         auto server = QDBusConnection::connectToBus(address, "wifi-server");
         auto client = QDBusConnection::connectToBus(address, "wifi-client");
-        struct FakeManager final : public QDBusVirtualObject {
-            Objects devices;
-            QStringList actions;
-            QString introspect(const QString &) const override { return {}; }
-            bool handleMessage(const QDBusMessage &msg, const QDBusConnection &bus) override {
-                if (msg.member() == "GetManagedObjects")
-                    return bus.send(msg.createReply(QVariantList{QVariant::fromValue(devices)}));
-                actions << msg.member() + " " + msg.path();
-                return bus.send(msg.createErrorReply("org.freedesktop.NetworkManager.PermissionDenied", "Denied"));
-            }
-        } fake;
+        FakeManager fake;
         all[nic][dev]["Interface"] = "wlan0";
+        all[nic][dev]["Autoconnect"] = true;
         all[nic][dev].remove("AvailableConnections");
-        const Path usb("/Devices/8");
-        all[usb][dev] = {{"Managed", true}, {"State", 30u}, {"Interface", "wlan1"}, {"DeviceType", 2u}};
-        all[usb][radio] = {{"LastScan", qint64(128)}};
         fake.devices = all;
         QVERIFY(server.registerVirtualObject("/", &fake, QDBusConnection::SubPath));
         QVERIFY(server.registerService(nm));
@@ -191,21 +233,156 @@ class QuickWifiTest final : public QObject {
         QuickWifi wifi(client);
         wifi.refresh();
         QTRY_COMPARE(wifi.adapterId(), "wlan0");
-        QCOMPARE(wifi.networks().size(), 2);
-        wifi.selectAdapter("x");
-        wifi.selectAdapter("wlan1");
-        QTRY_COMPARE(wifi.adapterId(), "wlan1");
-        QTRY_VERIFY(wifi.scanIssue().contains("denied"));
-        QCOMPARE(fake.actions, QStringList({"RequestScan /Devices/8"}));
-        fake.devices.remove(usb);
-        auto removed = QDBusMessage::createSignal(manager.path(), nm, "DeviceRemoved");
-        removed << usb;
-        QVERIFY(server.send(removed));
-        QTRY_COMPARE(wifi.adapterId(), "wlan0");
-        QVERIFY(wifi.scanIssue().isEmpty());
-        QVERIFY(server.unregisterService(nm));
-        QTRY_VERIFY(!wifi.available() && wifi.links().isEmpty());
-        QVERIFY(wifi.scanIssue().contains("unavailable"));
+        run(wifi, fake, server);
+    }
+
+  private slots:
+    void scanAndHotplugOnPrivateBus() {
+        const Path usb("/Devices/8");
+        all[usb][dev] = {{"Managed", true}, {"State", 30u}, {"Interface", "wlan1"}, {"DeviceType", 2u}};
+        all[usb][radio] = {{"LastScan", qint64(128)}};
+        privateBus([&](QuickWifi &wifi, FakeManager &fake, QDBusConnection &server) {
+            QCOMPARE(wifi.networks().size(), 2);
+            wifi.selectAdapter("x");
+            wifi.selectAdapter("wlan1");
+            QTRY_COMPARE(wifi.adapterId(), "wlan1");
+            QTRY_VERIFY(wifi.scanIssue().contains("denied"));
+            QVERIFY(!wifi.scanning());
+            QCOMPARE(fake.actions, QStringList({"RequestScan /Devices/8"}));
+            fake.devices.remove(usb);
+            auto removed = QDBusMessage::createSignal(manager.path(), nm, "DeviceRemoved");
+            removed << usb;
+            QVERIFY(server.send(removed));
+            QTRY_COMPARE(wifi.adapterId(), "wlan0");
+            QVERIFY(wifi.scanIssue().isEmpty());
+            QVERIFY(server.unregisterService(nm));
+            QTRY_VERIFY(!wifi.available() && wifi.links().isEmpty());
+            QVERIFY(wifi.scanIssue().contains("unavailable"));
+        });
+    }
+
+    void scanRetriesTemporaryRejection() {
+        privateBus([&](QuickWifi &wifi, FakeManager &fake, QDBusConnection &) {
+            fake.respond = [&](const QDBusMessage &msg) {
+                if (msg.member() != "RequestScan" || msg.path() != nic.path() || msg.signature() != "a{sv}")
+                    return msg.createErrorReply(QDBusError::InvalidArgs, "Unexpected scan target or arguments");
+                if (fake.actions.size() == 1)
+                    return msg.createErrorReply(dev + ".NotAllowed", "Scanning not allowed immediately following previous scan");
+                fake.devices[nic][radio]["LastScan"] = qint64(128);
+                return msg.createReply();
+            };
+            QVERIFY(wifi.canScan());
+            wifi.scan();
+            QVERIFY(wifi.scanning());
+            wifi.scan();
+            QTRY_COMPARE_WITH_TIMEOUT(fake.actions.size(), 2, 6500);
+            QTRY_VERIFY(!wifi.scanning());
+            QVERIFY(wifi.scanIssue().isEmpty());
+            QCOMPARE(wifi.m_lastScan, qint64(128));
+            QCOMPARE(wifi.networks().size(), 2);
+            fake.devices[nic][dev]["FirmwareMissing"] = true;
+            wifi.refresh();
+            QTRY_VERIFY(!wifi.canScan());
+            wifi.scan();
+            QVERIFY(!wifi.scanning());
+            QCOMPARE(fake.actions.size(), 2);
+        });
+    }
+
+    void independentAdapterSwitches() {
+        const auto active = QVariant::fromValue(Path("/Active/1"));
+        all[manager][nm]["PrimaryConnection"] = active;
+        all[cable][dev] = {{"State", 100u}, {"DeviceType", 1u}, {"Interface", "enp4s0"},
+                           {"Managed", true}, {"Autoconnect", true}, {"ActiveConnection", active}};
+        all[cable][dev + ".Wired"]["Carrier"] = true;
+        all[Path("/Devices/9")][dev] = {{"State", 10u}, {"DeviceType", 1u}, {"Interface", "unmanaged"},
+                                        {"Managed", false}};
+        privateBus([&](QuickWifi &wifi, FakeManager &fake, QDBusConnection &) {
+            const auto link = [&wifi](const QString &id) {
+                for (const auto &row : wifi.links())
+                    if (row.toMap().value("id") == id) return row.toMap();
+                return QVariantMap{};
+            };
+            const QString lan = "enp4s0";
+            fake.respond = [&](const QDBusMessage &msg) {
+                if (msg.member() == "Disconnect" && msg.path() == cable.path() && msg.interface() == dev) {
+                    fake.devices[cable][dev]["State"] = 30u;
+                    fake.devices[cable][dev]["Autoconnect"] = false;
+                    return msg.createReply();
+                }
+                const auto args = msg.arguments();
+                if (msg.interface() == "org.freedesktop.DBus.Properties" && msg.member() == "Set"
+                    && msg.signature() == "ssv" &&
+                    ((msg.path() == cable.path() && args[0] == dev && args[1] == "Autoconnect") ||
+                     (msg.path() == manager.path() && args[0] == nm && args[1] == "WirelessEnabled"))) {
+                    fake.devices[Path(msg.path())][args[0].toString()][args[1].toString()] =
+                        args[2].value<QDBusVariant>().variant();
+                    return msg.createReply();
+                }
+                return msg.createErrorReply(QDBusError::AccessDenied, "Unexpected adapter operation");
+            };
+            QVERIFY(link(lan)["primary"].toBool() && link(lan)["enabled"].toBool());
+            QVERIFY(link(lan)["canToggle"].toBool() && !link("unmanaged")["canToggle"].toBool());
+            wifi.setAdapterEnabled("missing", true);
+            wifi.setAdapterEnabled("unmanaged", true);
+            QVERIFY(!wifi.busy());
+            wifi.setAdapterEnabled(lan, false);
+            QTRY_VERIFY(!wifi.busy() && !wifi.wired() && !link(lan)["enabled"].toBool());
+            QVERIFY(fake.actions.contains("Disconnect " + cable.path()));
+            for (const auto &action : fake.actions) QVERIFY(action.endsWith(" " + cable.path()));
+            QVERIFY(!fake.devices[cable][dev]["Autoconnect"].toBool());
+            QVERIFY(wifi.enabled() && link("wlan0")["enabled"].toBool());
+
+            fake.devices[cable][dev]["State"] = 20u;
+            fake.devices[cable][dev + ".Wired"]["Carrier"] = false;
+            wifi.refresh();
+            QTRY_VERIFY(!wifi.m_loading);
+            QVERIFY(link(lan)["canToggle"].toBool());
+            fake.actions.clear();
+            wifi.setAdapterEnabled(lan, true);
+            QTRY_VERIFY(!wifi.busy() && link(lan)["enabled"].toBool());
+            QVERIFY(link(lan)["status"].toString().contains("cable", Qt::CaseInsensitive));
+            QVERIFY(!wifi.wired() && wifi.enabled());
+            QCOMPARE(fake.actions, QStringList({"Set " + cable.path()}));
+            QVERIFY(fake.devices[cable][dev]["Autoconnect"].toBool());
+
+            fake.actions.clear();
+            wifi.setAdapterEnabled("wlan0", false);
+            QTRY_VERIFY(!wifi.busy() && !wifi.enabled());
+            QVERIFY(!link("wlan0")["enabled"].toBool() && link(lan)["enabled"].toBool());
+            wifi.setAdapterEnabled("wlan0", true);
+            QTRY_VERIFY(!wifi.busy() && wifi.enabled());
+            QCOMPARE(fake.actions, QStringList({"Set " + manager.path(), "Set " + manager.path()}));
+            QVERIFY(link(lan)["enabled"].toBool());
+        });
+    }
+
+    void independentRadiosAndDeniedSwitch() {
+        const Path usb("/Devices/8");
+        all[usb][dev] = {{"Managed", true}, {"State", 30u}, {"Interface", "wlan1"}, {"DeviceType", 2u}};
+        all[usb][radio] = {{"LastScan", qint64(128)}};
+        privateBus([&](QuickWifi &wifi, FakeManager &fake, QDBusConnection &) {
+            QSignalSpy notices(&wifi, &QuickWifi::notice);
+            wifi.setAdapterEnabled("wlan0", false);
+            QTRY_VERIFY(!wifi.busy());
+            QCOMPARE(notices.size(), 1);
+            QVERIFY(wifi.enabled());
+            QCOMPARE(wifi.adapterId(), "wlan0");
+            fake.respond = [&](const QDBusMessage &msg) {
+                const auto args = msg.arguments();
+                if (msg.member() != "Set" || msg.path() != nic.path() || args.size() != 3 ||
+                    args[0] != dev || args[1] != "Autoconnect")
+                    return msg.createErrorReply(QDBusError::InvalidArgs, "Unexpected operation");
+                fake.devices[nic][dev]["Autoconnect"] = args[2].value<QDBusVariant>().variant();
+                return msg.createReply();
+            };
+            wifi.setAdapterEnabled("wlan0", false);
+            QTRY_COMPARE(wifi.adapterId(), "wlan1");
+            QVERIFY(wifi.enabled() && wifi.canScan());
+            QVERIFY(!fake.devices[nic][dev]["Autoconnect"].toBool());
+            QVERIFY(fake.devices[manager][nm]["WirelessEnabled"].toBool());
+            QCOMPARE(fake.actions, QStringList({"Set /Devices/2", "Set /Devices/2"}));
+        });
     }
 
     void previewDoesNotChangeNetworks() {
@@ -218,6 +395,7 @@ class QuickWifiTest final : public QObject {
         wifi.scan();
         wifi.join("Cafe: Wi-Fi", {}, true);
         wifi.toggle();
+        wifi.setAdapterEnabled(wifi.adapterId(), false);
         wifi.disconnectWifi();
         QVERIFY(!wifi.busy() && !wifi.scanning() && !wifi.m_loading);
         QVERIFY(updates.isEmpty());

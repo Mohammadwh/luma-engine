@@ -45,6 +45,10 @@ Column {
         message = backend.setDefault(item.type, id) || label;
         updateDefaults();
     }
+    Connections {
+        target: page.backend
+        function onChanged() { if (page.defaults) delay.restart() }
+    }
     property bool initialized: false
     Component.onCompleted: { initialized = true; refresh(); }
     onQueryChanged: {

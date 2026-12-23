@@ -27,7 +27,8 @@ class SettingsApps final : public QObject {
 
   private:
     void indexHandlers();
-    std::unique_ptr<AppCatalog> catalog;
+    void publishApps();
+    LiveAppCatalog *liveApps = nullptr;
     QVariantList entries;
     QStringList types;
     QHash<QString,QStringList> supported;

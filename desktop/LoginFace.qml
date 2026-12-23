@@ -18,6 +18,11 @@ Rectangle {
     // A custom poster from the host takes precedence, including for Enfield.
     property int templateId: 0
     property bool customWallpaper: false
+    property bool animated: true
+    property url motionComponent: Qt.resolvedUrl("LoginMotion.qml")
+    property url spotlightWallpaper: ""
+    // A single dependency keeps the player mounted during a 1 ↔ 2 switch.
+    readonly property bool playTemplate: animated && !customWallpaper && (templateId === 1 || templateId === 2)
     readonly property bool eclipseLayout: templateId === 1
     readonly property bool bloomLayout: templateId === 2
     readonly property bool sunriseLayout: templateId === 3
@@ -58,10 +63,11 @@ Rectangle {
     readonly property color solid: Qt.hsla(Math.max(0,accent.hslHue),accent.hslSaturation,
                                           Math.min(.45,Math.max(.33,accent.hslLightness)),1)
     readonly property color field: fluent ? Qt.alpha(base,.73) : Qt.tint(base,"#75030913")
-    readonly property real magnification: Math.max(.01, fluent
-        ? Math.min(preview ? width / 1280 : Math.max(1,Math.min(1.4,width / 1280,height / 720)),
-                   width / 450,height / (preview ? 720 : 610))
-        : Math.min(preview ? width / 1440 : 1,width / 450,height / (preview ? 810 : 610)))
+    // QML dimensions are logical pixels. Qt already handles display scaling.
+    // Keep controls compact on large monitors and fit short/portrait screens.
+    readonly property real magnification: Math.max(.01, preview
+        ? Math.min(width / 1760, height / 990)
+        : Math.min(.92, width / 450, height / 670))
     property date now: new Date()
     Timer {
         running: face.visible && face.showClock
@@ -93,6 +99,35 @@ Rectangle {
         sourceSize.width: face.fluent ? (face.preview ? 720 : 2560)
                          : face.style === 1 ? (face.preview ? 720 : 1920) : 180
     }
+    // The session refreshes a fixed, sanitized local JPEG. No network or
+    // untrusted URLs in either the greeter or the locked process.
+    Image {
+        id: daily
+        objectName: "login-daily"
+        anchors.fill: parent
+        asynchronous: true
+        cache: false
+        fillMode: Image.PreserveAspectCrop
+        sourceSize.width: face.preview ? 720 : 2560
+        property int generation: 0
+        source: face.sunriseLayout && !face.customWallpaper && !face.enfield && face.spotlightWallpaper.toString()
+                ? face.spotlightWallpaper.toString() + "?v=" + generation : ""
+        visible: status === Image.Ready
+        Timer {
+            running: face.visible && daily.source.toString() !== ""
+            interval: 15 * 60 * 1000
+            repeat: true
+            onTriggered: daily.generation++
+        }
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "#69040a16" }
+                GradientStop { position: .6; color: "#12040a16" }
+            }
+        }
+    }
     // Keep the static image mounted under optional media. Neither a missing
     // multimedia plugin nor a bad frame can disrupt the credential form.
     Loader {
@@ -102,8 +137,10 @@ Rectangle {
         enabled: false
         focus: false
         asynchronous: true
-        active: face.enfield && !face.preview && face.visible
-        source: "file:///usr/local/lib/luma-0.14.1/share/luma/desktop/Enfield.qml"
+        active: (face.enfield || face.playTemplate) && !face.preview && face.visible
+        source: face.enfield ? "file:///usr/local/lib/luma-0.15.0/share/luma/desktop/Enfield.qml"
+                            : face.motionComponent
+        onLoaded: if (!face.enfield) item.templateId = Qt.binding(() => face.templateId)
     }
     Rectangle {
         anchors.fill: parent
@@ -217,8 +254,8 @@ Rectangle {
                 horizontalAlignment: clock.flushLeft ? Text.AlignLeft : Text.AlignHCenter
                 text: Qt.formatTime(face.now, face.clock12 ? "h:mm AP" : "HH:mm")
                 font.family: motion.item?.clockFamily || Qt.application.font.family
-                font.pixelSize: clock.split ? 96 : face.eclipseLayout ? 69
-                                : Math.max(42,Math.min(84,Math.round(plane.height*.083)))
+                font.pixelSize: clock.split ? 76 : face.eclipseLayout ? 60
+                                : Math.max(42,Math.min(66,Math.round(plane.height*.083)))
                 font.weight: Font.Light
                 font.letterSpacing: -2
                 fontSizeMode: Text.HorizontalFit
@@ -230,7 +267,7 @@ Rectangle {
                 width: parent.width
                 horizontalAlignment: clock.flushLeft ? Text.AlignLeft : Text.AlignHCenter
                 text: Qt.formatDate(face.now,"dddd, MMMM d")
-                font.pixelSize: clock.split ? 31 : face.eclipseLayout ? 22 : 18
+                font.pixelSize: clock.split ? 23 : face.eclipseLayout ? 19 : 17
                 font.weight: face.fluent ? Font.Normal : Font.Medium
                 fontSizeMode: Text.HorizontalFit
                 minimumPixelSize: 14
@@ -242,7 +279,7 @@ Rectangle {
             id: form
             objectName: "login-shared-form"
             width: face.eclipseLayout || face.bloomLayout ? 380 : 360
-            height: face.eclipseLayout || !face.showAvatar ? 202 : face.bloomLayout ? 390 : 337
+            height: face.eclipseLayout || !face.showAvatar ? 202 : face.bloomLayout ? 342 : 320
             anchors.centerIn: parent
             anchors.horizontalCenterOffset: plane.shift
             anchors.verticalCenterOffset: face.eclipseLayout || clock.split ? 0 : face.showClock ? 44 : -8
@@ -260,7 +297,7 @@ Rectangle {
                 visible: face.showAvatar
                 x: face.eclipseLayout ? 20 : (form.width-width)/2
                 y: face.eclipseLayout ? -17 : face.bloomLayout ? 0 : 13
-                width: face.eclipseLayout ? 74 : face.bloomLayout ? 180 : 116
+                width: face.eclipseLayout ? 74 : face.bloomLayout ? 128 : 100
                 height: width
                 radius: width / 2
                 border.color: Qt.alpha(face.ink,face.bloomLayout ? .9 : .36)
@@ -354,7 +391,7 @@ Rectangle {
                 objectName: "login-shared-credentials"
                 width: form.width - 40; height: 195
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: face.eclipseLayout || !face.showAvatar ? 3 : face.bloomLayout ? 192 : 139
+                y: face.eclipseLayout || !face.showAvatar ? 3 : face.bloomLayout ? 144 : 122
                 sourceComponent: face.preview ? sample : face.signIn
                 focus: true
             }

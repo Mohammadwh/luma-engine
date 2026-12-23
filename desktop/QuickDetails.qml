@@ -22,6 +22,7 @@ Item {
     readonly property var adapters: wifi ? controls.wireless.adapters ?? [] : []
     readonly property string adapterId: wifi ? controls.wireless.adapterId ?? "" : ""
     readonly property string scanIssue: wifi ? controls.wireless.scanIssue ?? "" : ""
+    readonly property bool canScan: wifi && radioOn && (controls.wireless.canScan ?? true)
     onAdapterIdChanged: if (network) network = null
     function focusBack() { goBack.forceActiveFocus(Qt.OtherFocusReason) }
     function cancelSelection() {
@@ -158,7 +159,7 @@ Item {
         QuickButton {
             visible: (view.blue || view.wifi) && !view.network
             objectName: "quick-rescan"
-            enabled: view.radioOn && !view.working && (!view.scanning || view.blue)
+            enabled: !view.working && (view.wifi ? view.canScan && !view.scanning : view.radioOn)
             glyph: view.blue && view.scanning ? "x" : "refresh-cw"
             text: view.wifi ? "Refresh networks" : view.scanning ? "Stop discovery" : "Find Bluetooth devices"
             onClicked: {
@@ -284,7 +285,7 @@ Item {
                     glyph: "wifi"
                     selected: view.adapterId === modelData.id
                     caption: modelData.connected ? "Connected" : ""
-                    enabled: !view.working
+                    enabled: !view.working && (modelData.enabled ?? true)
                     onClicked: if (!selected) controls.wireless.selectAdapter(modelData.id)
                 }
             }
@@ -316,7 +317,7 @@ Item {
                 }
             }
             Hint {
-                visible: !view.scanIssue && (!controls.wifi || (!controls.networks.length && !view.scanning))
+                visible: !view.scanIssue && !view.working && (!controls.wifi || (view.canScan && !controls.networks.length && !view.scanning))
                 text: !controls.wifiAvailable ? "Connect a Wi-Fi adapter to see wireless networks."
                     : !controls.wifi ? "Turn on Wi-Fi to see available networks." : "No networks found. Try refreshing."
             }

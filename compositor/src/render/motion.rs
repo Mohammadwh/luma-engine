@@ -1,12 +1,14 @@
 //! A short-lived presentation transform. Input, the real client geometry and its
 //! protocol state always stay under the control of the window manager.
 use super::{
-    material::{self, Backdrop, GlassRenderer, Material, MotionElement, Source},
+    corners::Clip,
+    material::{self, Backdrop, GlassRenderer, Material, MotionElement, Paint, Source},
     OutputRenderElements as Out,
 };
 use crate::{
     effects::Effects,
     session::tasks,
+    render::shader,
     shell::{FullscreenSurface, WindowElement, WindowRenderElement},
     state::{AnvilState, Backend},
 };
@@ -24,7 +26,7 @@ use smithay::{
         Color32F, ContextId, ImportAll, ImportMem, Renderer, Texture,
     },
     desktop::{
-        layer_map_for_output,
+        layer_map_for_output, utils::with_surfaces_surface_tree, PopupManager,
         space::{Space, SpaceElement, SpaceRenderElements},
     },
     output::Output,
@@ -85,8 +87,33 @@ pub(crate) fn prepare<B: Backend>(output: &Output, state: &AnvilState<B>) {
     }
 }
 
-type Program = RefCell<Option<(ContextId<GlesTexture>, Option<GlesTexProgram>)>>;
-/// Compile once for each GL context, before a framebuffer has been bound.
+type Program = RefCell<Option<(ContextId<GlesTexture>, u64, Option<GlesTexProgram>)>>;
+
+/// A failed candidate is remembered so it cannot trigger compilation on
+/// every frame. A new GL context must never reuse the old context's handle.
+fn update_program(
+    slot: &mut Option<(ContextId<GlesTexture>, u64, Option<GlesTexProgram>)>,
+    renderer: &mut impl GlassRenderer,
+    candidate: &shader::Revision,
+) -> bool {
+    let context = renderer.gles().context_id();
+    if let Some((id, revision, current)) = slot {
+        if *id == context {
+            if *revision == candidate.number { return false; }
+            *revision = candidate.number;
+            let Some(replacement) = material::compile_source(renderer, &candidate.source)
+                else { return false; };
+            *current = Some(replacement);
+            return true;
+        }
+    }
+    let initial = material::compile_source(renderer, &candidate.source)
+        .or_else(|| if candidate.source != shader::BUILTIN { material::compile(renderer) } else { None });
+    *slot = Some((context, candidate.number, initial));
+    true
+}
+
+/// Compile once for each GL context and revision before binding a framebuffer.
 pub(crate) fn prepare_shader<R: GlassRenderer>(output: &Output, renderer: &mut R) {
     let Some(data) = output.user_data().get::<RefCell<FrameConfig>>() else {
         return;
@@ -96,13 +123,18 @@ pub(crate) fn prepare_shader<R: GlassRenderer>(output: &Output, renderer: &mut R
     {
         return;
     }
+    drop(frame);
     let context = renderer.gles().context_id();
     let mut program = output
         .user_data()
         .get_or_insert(Program::default)
         .borrow_mut();
-    if program.as_ref().is_none_or(|pair| pair.0 != context) {
-        *program = Some((context, material::compile(renderer)));
+    let previous = program.as_ref().filter(|p| p.0 == context).map(|p| p.1);
+    if let Some(candidate) = shader::changed(previous) {
+        if update_program(&mut program, renderer, &candidate) {
+            let mut frame = data.borrow_mut();
+            frame.epoch = frame.epoch.wrapping_add(1);
+        }
     }
 }
 
@@ -295,6 +327,7 @@ enum Saved<T> {
     Solid(Rect, Color32F),
 }
 struct Ghost<T> {
+    maximized: bool,
     id: u32,
     transition: Transition,
     drawn: Pose,
@@ -303,7 +336,6 @@ struct Ghost<T> {
 struct Track<T> {
     rect: Rect,
     maximized: bool,
-    external: bool,
     transition: Option<Transition>,
     drawn: Pose,
     saved: Vec<Saved<T>>,
@@ -353,16 +385,12 @@ fn color(rgb: u32, strength: u8) -> [f32; 4] {
 
 // A clipped window has one continuous optical boundary. The input crop is
 // clipped per output, but the lens is defined in the original window frame.
-fn backdrop(rect: Rect, extent: Extent, scale: Scale<f64>, maximized: bool) -> Backdrop {
+fn backdrop(rect: Rect, extent: Extent, scale: Scale<f64>, radius: u8) -> Backdrop {
     let width = extent.w as f32;
     let height = extent.h as f32;
     let w = rect.size.w as f32 / scale.x as f32;
     let h = rect.size.h as f32 / scale.y as f32;
-    let radius = if maximized {
-        0.
-    } else {
-        (w.min(h) * 0.18).min(13.)
-    };
+    let radius = f32::from(radius).min(w.min(h) * 0.5);
     Backdrop {
         region: [
             rect.loc.x as f32 / width,
@@ -374,11 +402,43 @@ fn backdrop(rect: Rect, extent: Extent, scale: Scale<f64>, maximized: bool) -> B
     }
 }
 
-fn external(window: &WindowElement) -> bool {
-    !matches!(
-        crate::policy::app_id(window).as_deref(),
-        Some("luma-settings" | "luma-files" | "luma-photos" | "luma-wallpaper" | "luma-file-chooser")
+// Unknown app IDs are external. Re-evaluate when drawing, since an XDG
+// client can provide or change its app ID after the first commit.
+fn luma_app(id: Option<&str>) -> bool {
+    matches!(
+        id,
+        Some(
+            "luma-settings"
+                | "luma-files"
+                | "luma-photos"
+                | "luma-wallpaper"
+                | "luma-file-chooser"
+                | "luma-shell"
+                | "luma-terminal"
+        )
     )
+}
+
+fn window_radius(cfg: &Effects, maximized: bool) -> u8 {
+    if maximized {
+        0
+    } else {
+        cfg.radius
+    }
+}
+
+// Smithay includes XDG popups in a window's render list. They have their
+// own bounds, including any subsurfaces, and can cross the parent's edge.
+fn popup_parts(window: &WindowElement) -> Vec<Id> {
+    let mut ids = Vec::new();
+    if let Some(top) = window.0.toplevel() {
+        for (popup, _) in PopupManager::popups_for_surface(top.wl_surface()) {
+            with_surfaces_surface_tree(popup.wl_surface(), |surface, _| {
+                ids.push(Id::from(surface));
+            });
+        }
+    }
+    ids
 }
 
 pub(super) fn compose<R: GlassRenderer + ImportAll + ImportMem>(
@@ -399,7 +459,7 @@ where
         .user_data()
         .get_or_insert(|| RefCell::new(None::<Scene<R::TextureId>>))
         .borrow_mut();
-    if !cfg.glass && cfg.bar_finish != 3 && !cfg.animations {
+    if cfg.radius == 0 && !cfg.glass && cfg.bar_finish != 3 && !cfg.animations {
         *store = None;
         return false;
     }
@@ -431,16 +491,13 @@ where
     let shader = output
         .user_data()
         .get::<Program>()
-        .and_then(|slot| slot.borrow().as_ref().and_then(|p| p.1.clone()));
+        .and_then(|slot| slot.borrow().as_ref().and_then(|p| p.2.clone()));
     let color = color(frame.accent, cfg.glass_strength);
 
     // Leave cursors, the switcher and the snap assistant out of the scene.
     let base = out.len();
-    let material_for = |rect: Rect, max: bool, native: bool, layer: bool| {
-        let mut background = backdrop(rect, extent, scale, max);
-        if native && !max {
-            background.pane[2] = cfg.radius as f32;
-        }
+    let material_for = |rect: Rect, radius: u8, layer: bool| {
+        let background = backdrop(rect, extent, scale, radius);
         shader.as_ref().map(|shader| Material {
             shader: shader.clone(),
             background,
@@ -449,7 +506,6 @@ where
             optics: [
                 cfg.glass_frost as f32 * 0.01,
                 cfg.glass_rim as f32 * 0.01,
-                if native { 1. } else { 0. },
                 if layer { 1. } else { 0. },
             ],
         })
@@ -487,7 +543,7 @@ where
                     if glass && !bounds.is_empty() {
                         out.push(Out::Motion(MotionElement::new(
                             Source::Layer(e),
-                            material_for(bounds, false, true, true),
+                            material_for(bounds, cfg.radius, true),
                         )));
                     } else {
                         out.push(Out::Space(SpaceRenderElements::Surface(e)));
@@ -524,6 +580,7 @@ where
         if !track.saved.is_empty() {
             if let Some(transition) = Transition::new(event, track.rect, now, cfg) {
                 scene.ghosts.push(Ghost {
+                    maximized: track.maximized,
                     id,
                     transition: transition.resume(track.drawn),
                     drawn: track.drawn,
@@ -547,16 +604,26 @@ where
             return false;
         }
         ghost.drawn = pose;
+        let radius = f64::from(window_radius(cfg, ghost.maximized)) * scale.x;
         for (id, part) in &ghost.parts {
             let (part_rect, texture, source, transform, alpha) = match part {
                 Saved::Solid(bounds, color) => {
-                    out.push(Out::Dim(SolidColorRenderElement::new(
+                    let rect = mapped_part(from, pose.rect, *bounds);
+                    let color = *color * pose.alpha;
+                    let solid = SolidColorRenderElement::new(
                         id.clone(),
-                        mapped_part(from, pose.rect, *bounds),
+                        rect,
                         0usize,
-                        *color * pose.alpha,
+                        color,
                         Kind::Unspecified,
-                    )));
+                    );
+                    if let Some(clip) = Clip::new(pose.rect, rect, radius) {
+                        let mut item = MotionElement::new(Source::Solid(solid), None);
+                        item.corners = Some((clip, Paint::Solid(color)));
+                        out.push(Out::Motion(item));
+                    } else {
+                        out.push(Out::Dim(solid));
+                    }
                     continue;
                 }
                 Saved::Texture {
@@ -573,7 +640,7 @@ where
             if size.is_empty() {
                 continue;
             }
-            out.push(Out::Card(TextureRenderElement::from_static_texture(
+            let snapshot = TextureRenderElement::from_static_texture(
                 id.clone(),
                 renderer.context_id(),
                 rect.loc.to_f64(),
@@ -585,7 +652,14 @@ where
                 Some(size),
                 None,
                 Kind::Unspecified,
-            )));
+            );
+            if let Some(clip) = Clip::new(pose.rect, snapshot.geometry(scale), radius) {
+                let mut item = MotionElement::new(Source::Snapshot(snapshot), None);
+                item.corners = Some((clip, Paint::Texture(texture.clone())));
+                out.push(Out::Motion(item));
+            } else {
+                out.push(Out::Card(snapshot));
+            }
         }
         true
     });
@@ -624,7 +698,6 @@ where
             Track {
                 rect,
                 maximized: max,
-                external: external(window),
                 // The task may have just crossed from a different output.
                 // Animate only windows that were really absent last frame.
                 transition: if reset || scene.visible.contains(&id) {
@@ -658,7 +731,9 @@ where
                 Pose { rect, alpha: 1. }
             });
         track.drawn = pose;
-        let glass = cfg.glass && shader.is_some();
+        let glass =
+            cfg.glass && shader.is_some() && luma_app(crate::policy::app_id(window).as_deref());
+        let radius = window_radius(cfg, max);
         let alpha = pose.alpha;
         let elements = AsRenderElements::<R>::render_elements::<WindowRenderElement<R>>(
             window, renderer, render_loc, scale, alpha,
@@ -673,7 +748,16 @@ where
         // Their budget is separate so they cannot displace client content.
         let mut clients = 0;
         let mut decorations = 0;
+        let popups = if radius != 0 || glass || save {
+            popup_parts(window)
+        } else {
+            Vec::new()
+        };
         for el in elements {
+            if popups.contains(el.id()) {
+                out.push(Out::Window(Wrap::from(el)));
+                continue;
+            }
             if save {
                 match &el {
                     WindowRenderElement::Decoration(e) if decorations < 256 => {
@@ -716,7 +800,10 @@ where
                     _ => {}
                 }
             }
-            if !glass && track.transition.is_none() {
+            let bounds = mapped_part(rect, pose.rect, el.geometry(scale));
+            let corners = Clip::new(pose.rect, bounds, f64::from(radius) * scale.x)
+                .map(|clip| (clip, Paint::from_element(&el)));
+            if corners.is_none() && !glass && track.transition.is_none() {
                 out.push(Out::Window(Wrap::from(el)));
                 continue;
             }
@@ -729,14 +816,13 @@ where
                 continue;
             }
             let material = if glass && live.geometry(scale).overlaps(pose.rect) {
-                material_for(pose.rect, max, !track.external, false)
+                material_for(pose.rect, radius, false)
             } else {
                 None
             };
-            out.push(Out::Motion(MotionElement::new(
-                Source::Client(live),
-                material,
-            )));
+            let mut item = MotionElement::new(Source::Client(live), material);
+            item.corners = corners;
+            out.push(Out::Motion(item));
         }
     }
     scene.visible = visible;
@@ -755,6 +841,38 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires surfaceless EGL (Mesa llvmpipe works)"]
+    fn shader_reloads_without_losing_the_previous_program() {
+        use smithay::backend::{
+            egl::{native::EGLSurfacelessDisplay, EGLContext, EGLDisplay},
+            renderer::gles::GlesRenderer,
+        };
+        // SAFETY: this test is the sole owner of its surfaceless context.
+        let display = unsafe { EGLDisplay::new(EGLSurfacelessDisplay) }.unwrap();
+        let context = EGLContext::new(&display).unwrap();
+        let mut renderer = unsafe { GlesRenderer::new(context) }.unwrap();
+        let mut slot = None;
+        let mut revision = shader::Revision {
+            number: 1,
+            source: format!("{}\n// valid candidate", shader::BUILTIN).into(),
+        };
+        assert!(update_program(&mut slot, &mut renderer, &revision));
+        assert!(slot.as_ref().unwrap().2.is_some());
+        assert!(!update_program(&mut slot, &mut renderer, &revision));
+        revision.number += 1;
+        revision.source = format!("{}\n#error invalid_shader", shader::BUILTIN).into();
+        assert!(!update_program(&mut slot, &mut renderer, &revision));
+        assert_eq!(slot.as_ref().unwrap().1, revision.number);
+        assert!(slot.as_ref().unwrap().2.is_some());
+        let mut fresh = None;
+        assert!(update_program(&mut fresh, &mut renderer, &revision));
+        assert!(fresh.as_ref().unwrap().2.is_some());
+        revision.number += 1;
+        revision.source = shader::BUILTIN.into();
+        assert!(update_program(&mut slot, &mut renderer, &revision));
+    }
+
     fn fixture() -> (Rect, Extent, Instant) {
         (
             Rect::new((42, 80).into(), (500, 300).into()),
@@ -764,13 +882,50 @@ mod tests {
     }
 
     #[test]
+    fn only_luma_apps_receive_glass_and_all_windowed_clients_get_the_radius() {
+        for app in [
+            "luma-files",
+            "luma-settings",
+            "luma-wallpaper",
+            "luma-photos",
+            "luma-terminal",
+            "luma-file-chooser",
+            "luma-shell",
+        ] {
+            assert!(luma_app(Some(app)));
+        }
+        for app in [
+            None,
+            Some(""),
+            Some("firefox"),
+            Some("org.mozilla.firefox"),
+            Some("Chromium"),
+            Some("luma-other"),
+        ] {
+            assert!(!luma_app(app));
+        }
+        for glass in [false, true] {
+            for radius in [0, 9, 18] {
+                let cfg = Effects {
+                    glass,
+                    radius,
+                    animations: false,
+                    ..Effects::default()
+                };
+                assert_eq!(window_radius(&cfg, false), radius);
+                assert_eq!(window_radius(&cfg, true), 0);
+            }
+        }
+    }
+
+    #[test]
     fn lens_uses_full_frame_with_fractional_scaling_and_clipping() {
         let rect = Rect::new((-125, 100).into(), (625, 375).into());
         let size = (1000, 800).into();
-        let side = backdrop(rect, size, 1.25.into(), false);
+        let side = backdrop(rect, size, 1.25.into(), 18);
         assert_eq!(side.region, [-0.125, 0.125, 0.625, 0.46875]);
-        assert_eq!(side.pane, [500., 300., 13., 1.25]);
-        let maximized = backdrop(Rect::from_size(size), size, 1.25.into(), true);
+        assert_eq!(side.pane, [500., 300., 18., 1.25]);
+        let maximized = backdrop(Rect::from_size(size), size, 1.25.into(), 0);
         assert_eq!(maximized.pane, [800., 640., 0., 1.25]);
     }
 

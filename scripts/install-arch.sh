@@ -40,6 +40,7 @@ if [[ ! -d ${XDG_RUNTIME_DIR:-} ]]; then
 fi
 echo '[2/5] Checking login helper and building the desktop'
 python scripts/test-login-theme.py
+python scripts/test-spotlight.py
 bash scripts/build-session.sh
 stage="$LUMA_BUILD_DIR/stage"
 echo '[3/5] Checking staged programs'

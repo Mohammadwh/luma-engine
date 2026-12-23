@@ -27,7 +27,7 @@ QtObject {
     // Wallpaper is added only by the editor's explicit Apply button.
     readonly property string signature: JSON.stringify({
         Accent: accent.toString(), Surface: surface.toString(), Text: ink.toString(),
-        Template: templateId, Layout: layout, Style: style, Dimming: dim, ShowClock: clockVisible,
+        Template: templateId, Animated: options.loginMotion ?? true, Layout: layout, Style: style, Dimming: dim, ShowClock: clockVisible,
         Clock12: twelveHour, ShowPower: powerVisible, ShowAvatar: avatarVisible
     })
     readonly property bool canSync: autoSync && !!service && service.active && service.owner && !service.busy

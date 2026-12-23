@@ -8,7 +8,10 @@
 #include <memory>
 #include <QScreen>
 #include <QTimer>
+#include <QSignalBlocker>
 #include <QVariantAnimation>
+
+void commitBarGeometry(QQuickView *view);
 
 // A controller belongs to one output. A revealed auto-hidden panel is an
 // overlay, so crossing its edge never resizes a maximized application.
@@ -58,12 +61,13 @@ class BarLayer final : public QObject {
 
     void position(qreal amount) {
         progress = amount;
-        // Keep two physical rows of the surface on-screen to receive Enter.
-        // Do not shrink the content tree to that width or reserve the strip.
+        // Keep two logical rows on-screen for Enter without reserving them.
         const int offset = -qRound((thickness - 2) * amount);
-        layer->setMargins(QMargins(edge == 2 ? offset : 0, edge == 1 ? offset : 0,
-                                   edge == 3 ? offset : 0, edge == 0 ? offset : 0));
-        view->requestUpdate();
+        const QMargins margins(edge == 2 ? offset : 0, edge == 1 ? offset : 0,
+                               edge == 3 ? offset : 0, edge == 0 ? offset : 0);
+        if (layer->margins() == margins) return;
+        layer->setMargins(margins);
+        commitBarGeometry(view);
     }
 
     void animate() {
@@ -74,8 +78,12 @@ class BarLayer final : public QObject {
             position(end);
             return;
         }
-        slide.setStartValue(progress);
-        slide.setEndValue(end);
+        // Reversing a slide must not emit the previous animation's end.
+        {
+            const QSignalBlocker blocked(&slide);
+            slide.setStartValue(progress);
+            slide.setEndValue(end);
+        }
         slide.setDuration(qMax(35, int(15800 * qAbs(progress - end) /
                                        qBound(40,options.value("motionSpeed",100).toInt(),220))));
         slide.setEasingCurve(hideTarget ? QEasingCurve::InCubic : QEasingCurve::OutCubic);
@@ -136,7 +144,7 @@ class BarLayer final : public QObject {
                 hideTarget = false;
                 schedule();
             }
-            view->requestUpdate();
+            commitBarGeometry(view);
         }
     }
 

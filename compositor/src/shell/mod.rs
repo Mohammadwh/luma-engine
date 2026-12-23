@@ -59,24 +59,21 @@ pub use self::element::*;
 pub use self::grabs::*;
 
 fn fullscreen_output_geometry(
-    wl_surface: &WlSurface,
+    window: &WindowElement,
     wl_output: Option<&wl_output::WlOutput>,
-    space: &mut Space<WindowElement>,
+    space: &Space<WindowElement>,
+    pointer: Point<f64, Logical>,
 ) -> Option<(Output, Rectangle<i32, Logical>)> {
-    // First test if a specific output has been requested
-    // if the requested output is not found ignore the request
-    wl_output
+    // An initial set_fullscreen(NULL) arrives before the window belongs to
+    // an output. Use the same fallback as normal initial placement.
+    let output = wl_output
         .and_then(Output::from_resource)
-        .or_else(|| {
-            let w = space.elements().find(|window| {
-                window
-                    .wl_surface()
-                    .map(|s| &*s == wl_surface)
-                    .unwrap_or(false)
-            });
-            w.and_then(|w| space.outputs_for_element(w).first().cloned())
-        })
-        .and_then(|o| space.output_geometry(&o).map(|geometry| (o, geometry)))
+        .filter(|o| space.output_geometry(o).is_some())
+        .or_else(|| space.outputs_for_element(window).into_iter().next())
+        .or_else(|| space.output_under(pointer).next().cloned())
+        .or_else(|| space.outputs().next().cloned())?;
+    let geometry = space.output_geometry(&output)?;
+    Some((output, geometry))
 }
 
 #[derive(Default)]
@@ -573,6 +570,10 @@ fn ensure_initial_configure(
                         _ => None,
                     };
                     toplevel.with_pending_state(|state| {
+                        use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
+                        if state.states.contains(State::Fullscreen) {
+                            return;
+                        }
                         state.bounds = Some(area.size);
                         if state.size.is_none() {
                             state.size = preferred.map(|(w, h): (i32, i32)| {
@@ -658,6 +659,29 @@ fn place_new_window(
     window: &WindowElement,
     activate: bool,
 ) {
+    // Only the first real buffer may take over an output. An empty toplevel
+    // must not obscure the desktop while the client is still starting up.
+    if let Some(top) = window.0.toplevel() {
+        use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
+        let current = top.current_state();
+        if current.states.contains(State::Fullscreen) {
+            if let Some((output, full)) = fullscreen_output_geometry(
+                window, current.fullscreen_output.as_ref(), space, pointer_location,
+            ) {
+                window.set_ssd(false);
+                space.map_element(window.clone(), full.loc, activate);
+                output.user_data().get_or_insert(FullscreenSurface::default).set(window.clone());
+                if current.size != Some(full.size) {
+                    top.with_pending_state(|state| {
+                        state.size = Some(full.size);
+                        state.bounds = Some(full.size);
+                    });
+                    top.send_pending_configure();
+                }
+                return;
+            }
+        }
+    }
     let output = space
         .output_under(pointer_location)
         .next()

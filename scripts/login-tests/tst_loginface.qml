@@ -10,6 +10,7 @@ Item {
         id: face
         width: scene.width; height: scene.height
         wallpaper: ""
+        animated: false
         signIn: form
         powerActions: [{id:"suspend",label:"Sleep",icon:"moon"},{id:"hibernate",label:"Hibernate",icon:"hibernate"},{id:"reboot",label:"Restart",icon:"restart"},{id:"poweroff",label:"Shut down",icon:"power"}]
     }
@@ -62,6 +63,9 @@ Item {
                 const a = panel.mapToItem(face,0,0)
                 const b = panel.mapToItem(face,panel.width,panel.height)
                 verify(a.x >= 0 && a.y >= 0 && b.x <= face.width && b.y <= face.height)
+                verify(b.x - a.x <= 352, "Do not magnify the form on large displays")
+                const avatar = findChild(face,"login-shared-avatar")
+                verify(avatar.width*face.magnification <= 120)
                 if (face.width === 1920) {
                     if (id === 1) verify(b.x < face.width / 2)
                     if (id === 2) verify(Math.abs(a.x+b.x-face.width) < 2)
@@ -75,6 +79,43 @@ Item {
         face.templateId = 0
         face.width = scene.width; face.height = scene.height
     }
+    function test_daily_wallpaper_is_local_and_sunrise_only() {
+        const daily = findChild(face,"login-daily")
+        face.spotlightWallpaper = Qt.resolvedUrl("../../desktop/login-bloom.jpg")
+        face.templateId = 3
+        tryCompare(daily,"status",Image.Ready)
+        verify(daily.visible)
+        face.customWallpaper = true
+        verify(!daily.visible)
+        face.customWallpaper = false
+        face.templateId = 2
+        compare(daily.source.toString(),"")
+        face.spotlightWallpaper = ""
+        face.templateId = 0
+    }
+
+    function test_template_motion_switch() {
+        const motion = findChild(face, "login-motion")
+        face.templateId = 1
+        verify(!motion.active)
+        face.animated = true
+        tryCompare(motion,"status",Loader.Ready)
+        const player = motion.item
+        compare(player.templateId,1)
+        for (const id of [2,1,2]) {
+            face.templateId = id
+            verify(motion.item === player, "Keep the same player between live themes")
+            tryCompare(player,"templateId",id)
+        }
+        face.customWallpaper = true
+        verify(!motion.active)
+        face.customWallpaper = false
+        face.templateId = 3
+        verify(!motion.active)
+        face.templateId = 0
+        face.animated = false
+    }
+
     function test_power_confirmation() {
         const button = findChild(face,"login-shared-power")
         verify(button && button.enabled && button.visible)

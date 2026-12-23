@@ -8,6 +8,7 @@ Column {
     objectName: "updates-page"
     spacing: 12
     readonly property var api: lumaUpdate
+    readonly property var shellControl: typeof lumaShellControl !== "undefined" ? lumaShellControl : null
     readonly property bool busy: api.busy
     readonly property string working: ({
         check: "Checking Luma and Arch packages…",
@@ -67,6 +68,7 @@ Column {
     }
     property bool needsStatus: false
     Component.onCompleted: {
+        if (shellControl) shellControl.refresh();
         if (busy) needsStatus = true;
         else api.run("status");
     }
@@ -238,8 +240,21 @@ Column {
                     width: parent.width
                     text: page.api.lumaMessage || "Stable desktop releases from GitHub."
                 }
+                Detail {
+                    objectName: "updates-shell-status"
+                    width: parent.width
+                    visible: !!text
+                    text: page.shellControl?.status || ""
+                }
                 Flow {
                     width: parent.width; spacing: 7
+                    Action {
+                        objectName: "updates-restart-shell"
+                        text: "Restart shell"
+                        visible: !!page.shellControl
+                        enabled: !page.busy && !!page.shellControl?.ready
+                        onClicked: page.pending = "restart-shell"
+                    }
                     Action {
                         objectName: "updates-rollback"
                         visible: page.api.canRollback
@@ -289,11 +304,14 @@ Column {
             spacing: 8
             Heading {
                 width: parent.width
-                text: page.pending === "update-all" ? "Download and install all updates?" : "Restore the previous Luma release?"
+                text: page.pending === "restart-shell" ? "Restart the desktop shell?" :
+                      page.pending === "update-all" ? "Download and install all updates?" : "Restore the previous Luma release?"
             }
             Detail {
                 width: parent.width
-                text: page.pending === "update-all"
+                text: page.pending === "restart-shell"
+                    ? "Your apps and windows stay open. The taskbar and desktop reload. Temporary notifications and clipboard history will clear."
+                    : page.pending === "update-all"
                     ? "Packages of 10 MiB or more download one at a time, largest first. Smaller files download together (up to six). All packages are verified and installed in a single full upgrade, then Luma is updated. Keep your computer on."
                     : "The previous desktop will be available at sign-in. Personal files and Arch packages stay in place."
             }
@@ -306,7 +324,8 @@ Column {
                     onClicked: {
                         const op = page.pending;
                         page.pending = "";
-                        page.api.run(op);
+                        if (op === "restart-shell") page.shellControl.restart();
+                        else page.api.run(op);
                     }
                 }
                 Action { objectName: "updates-cancel"; text: "Cancel"; onClicked: page.pending = "" }

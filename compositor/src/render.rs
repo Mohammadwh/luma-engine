@@ -1,4 +1,7 @@
+mod corners;
 mod material;
+mod shader;
+pub(crate) use shader::refresh_shader;
 mod stack;
 mod motion;
 pub use material::GlassRenderer;
@@ -169,7 +172,13 @@ where
     if crate::lock::active() {
         motion::discard::<R::TextureId>(output);
         use smithay::backend::renderer::element::{surface::render_elements_from_surface_tree,Kind};
-        let mut elements=Vec::new();
+        // Only the compositor's own cursor can overlay a locked frame.
+        // Never composite a client cursor, drag icon, ghost, or desktop overlay.
+        let mut elements: Vec<_> = custom_elements
+            .into_iter()
+            .filter(|e| matches!(e, CustomRenderElements::Pointer(PointerRenderElement::Memory(_))))
+            .map(OutputRenderElements::from)
+            .collect();
         if let Some(l)=crate::lock::surface(output) {
             let parts:Vec<WaylandSurfaceRenderElement<R>>=render_elements_from_surface_tree(
                 renderer,l.wl_surface(),(0,0),output.current_scale().fractional_scale(),1.,Kind::Unspecified);

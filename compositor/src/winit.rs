@@ -258,6 +258,7 @@ pub fn run_winit() {
     };
     while state.running.load(Ordering::SeqCst) {
         desktop.dispatch(&mut state);
+        if !state.running.load(Ordering::SeqCst) { break; }
         let status = winit.dispatch_new_events(|event| match event {
             WinitEvent::Resized { size, .. } => {
                 // We only have one output

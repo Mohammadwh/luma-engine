@@ -838,6 +838,8 @@ class ShellTest : public QObject {
         QTest::addColumn<QString>("action");
         QTest::newRow("logout") << QStringLiteral("logout");
         QTest::newRow("reboot") << QStringLiteral("reboot");
+        QTest::newRow("restart-shell") << QStringLiteral("restart-shell");
+        QTest::newRow("reload-compositor") << QStringLiteral("reload-compositor");
         QTest::newRow("poweroff") << QStringLiteral("poweroff");
         QTest::newRow("suspend") << QStringLiteral("suspend");
         QTest::newRow("hibernate") << QStringLiteral("hibernate");
@@ -859,6 +861,7 @@ class ShellTest : public QObject {
                 property bool powerBusy: false
                 property bool canSuspend: true
                 property bool canHibernate: true
+                property bool canReloadCompositor: false
                 function lockSession() { requested = "lock"; calls++ }
                 property string powerError: ""
                 property string requested: ""
@@ -881,8 +884,11 @@ class ShellTest : public QObject {
         overlay.show();
         QVERIFY(QTest::qWaitForWindowActive(&overlay));
         QTest::qWait(195);
+        const bool reload = action == "reload-compositor";
+        service->setProperty("canReloadCompositor", reload);
         QVERIFY(click(&overlay, "launcher-power"));
         QCOMPARE(service->property("popup").toString(), QStringLiteral("launcher"));
+        QCOMPARE(findItem(overlay.contentItem(), "launcher-reload-compositor") != nullptr, reload);
         QVERIFY(click(&overlay, QStringLiteral("launcher-") + action));
         if (action == "lock") {
             QCOMPARE(service->property("requested").toString(), action);
@@ -897,6 +903,33 @@ class ShellTest : public QObject {
         auto *cancel = findItem(overlay.contentItem(), "power-cancel");
         QVERIFY(cancel);
         QTRY_VERIFY(cancel->hasActiveFocus());
+        auto *dialog = findItem(overlay.contentItem(), "power-dialog");
+        auto *backdrop = findItem(overlay.contentItem(), "power-backdrop");
+        auto *body = findItem(overlay.contentItem(), "power-message");
+        QVERIFY(dialog && backdrop && body);
+        QVERIFY(backdrop->isVisible());
+        QCOMPARE(backdrop->size(), QSizeF(overlay.size()));
+        const auto center = dialog->mapToScene(dialog->boundingRect().center());
+        QVERIFY(qAbs(center.x() - overlay.width() / 2.0) <= 0.5);
+        QVERIFY(qAbs(center.y() - overlay.height() / 2.0) <= 0.5);
+        QVERIFY(!body->property("truncated").toBool());
+        if (action == "logout") {
+            const auto gap = cancel->mapToScene(QPointF()).y() -
+                             body->mapToScene(QPointF(0, body->implicitHeight())).y();
+            QVERIFY(gap >= 20 && gap < 45);
+        }
+        if (reload || action == "restart-shell") {
+            auto *title = findItem(overlay.contentItem(), "power-title");
+            auto *warning = findItem(overlay.contentItem(), "power-message");
+            QVERIFY(title && warning);
+            QCOMPARE(title->property("text").toString(), reload ? QStringLiteral("Restart compositor?")
+                                                                : QStringLiteral("Restart shell?"));
+            const auto text = warning->property("text").toString();
+            QVERIFY(text.contains("clipboard history"));
+            QVERIFY(text.contains(reload ? "Close all apps" : "Apps stay open"));
+            if (reload) QVERIFY(text.contains("background clients will disconnect"));
+            QVERIFY(!warning->property("truncated").toBool());
+        }
         if (action == "hibernate" || action == "suspend") {
             auto *title = findItem(overlay.contentItem(), "power-title");
             QVERIFY(title);
@@ -904,6 +937,9 @@ class ShellTest : public QObject {
                      ? QStringLiteral("Hibernate this computer?") : QStringLiteral("Put this computer to sleep?"));
         }
         QTest::keyClick(&overlay, Qt::Key_Return);
+        auto *reloadButton = findItem(overlay.contentItem(), "power-reload-compositor");
+        QVERIFY(reloadButton);
+        QCOMPARE(reloadButton->isVisible(), reload);
         QVERIFY(click(&overlay, button));
         QTest::keyClick(&overlay, Qt::Key_Escape);
         QVERIFY(click(&overlay, button));

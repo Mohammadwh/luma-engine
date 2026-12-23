@@ -93,6 +93,22 @@ class SettingsAppsTest : public QObject {
         qunsetenv("LUMA_PRIVATE_PREVIEW");
     }
 
+    void installedAppsStayCurrent() {
+        SettingsApps backend;
+        backend.refresh();
+        const auto path = QDir::home().filePath("data/applications/live-app.desktop");
+        auto contains = [&] {
+            for (const auto &row : backend.applications())
+                if (row.toMap().value("id") == "app:live-app.desktop") return true;
+            return false;
+        };
+        QVERIFY(!contains());
+        QVERIFY(writeFile(path,"[Desktop Entry]\nName=Live\nType=Application\nExec=/bin/true\n"));
+        QTRY_VERIFY_WITH_TIMEOUT(contains(), 3000);
+        QVERIFY(QFile::remove(path));
+        QTRY_VERIFY_WITH_TIMEOUT(!contains(), 3000);
+    }
+
     void ui() {
         SettingsApps backend;
         QQmlEngine engine;

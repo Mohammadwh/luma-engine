@@ -35,8 +35,8 @@ Column {
         ].concat(g.rows.map(r => r.label)).join(" ").toLowerCase().includes(term));
     }
     readonly property var notes: ({
-        "color": "Glass refracts visible windows underneath. Adjust the blur with Frost. Turn it off for color-sensitive work.",
-        "windows": "Press Win + Z for snap layouts or drag a title bar to the top edge. Caption settings apply to Luma windows.",
+        "color": "Liquid glass applies to Luma windows and panels. Adjust the blur with Frost. Other apps keep their original colors.",
+        "windows": "Corner radius applies to all windowed apps, even with glass off. Caption settings apply to Luma windows. Press Win + Z for snap layouts.",
         "taskbar": "Drag pinned apps or status icons on the taskbar to reorder them. Choose a screen edge after selecting your layout.",
         "effects": Theme.animations ? "Try your settings by opening Files or minimizing a window. The desktop file list and pointer effects are optional."
                                     : "Interface animations are off. Enable them in Windows & motion to see motion effects.",
@@ -559,7 +559,8 @@ Column {
         sourceComponent: DesignShelf {
             category: "motion"
             heading: "Luma Motion  ·  Animated backgrounds"
-            entries: [["borealis","Northern Lights"],["eclipse","Eclipse Orbit"],["solstice","Solstice Lake"],["silk","Violet Silk"]].map(pair => ({
+            entries: [["eclipse-night","Eclipse Night"],["blue-bloom","Blue Bloom"],
+                      ["borealis","Northern Lights"],["eclipse","Eclipse Orbit"],["solstice","Solstice Lake"],["silk","Violet Silk"]].map(pair => ({
                 key: Qt.resolvedUrl("motion/"+pair[0]+".mp4").toString(),
                 icon: Qt.resolvedUrl("motion/"+pair[0]+".webp"), name:pair[1]
             }))
@@ -663,6 +664,7 @@ Column {
                     case "gradientColor": case "gradientDirection": return Theme.options.wallpaperMode === 2;
                     case "wallpaperFit": return Theme.options.wallpaperMode === 0;
                     case "loginAccent": case "loginSurface": return !Theme.options.loginFollow;
+                    case "loginMotion": return !Theme.options.loginPicture && [1,2].includes(Theme.options.loginTemplate);
                     case "loginClock12": return Theme.options.loginClock;
                     case "glassFrost": case "glassRim": case "glassStrength":
                         return Theme.liquid || Theme.options.barFinish === 3 || Theme.trayFrost(Theme.options);

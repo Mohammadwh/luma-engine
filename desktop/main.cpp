@@ -1,4 +1,5 @@
 #include "LumaUpdate.h"
+#include "ShellControl.h"
 #include "PrivacyMonitor.h"
 #include "Diagnostics.h"
 #include "Fonts.h"
@@ -67,6 +68,10 @@ static void sizeLayer(auto *layer, const QSize &size) {
 int main(int argc, char **argv) {
     const int previewFd = WindowPreviews::takeSocket();
     QCoreApplication::setApplicationName("luma-desktop");
+    if (argc == 2 && QByteArray(argv[1]) == "--restart-shell") {
+        QCoreApplication app(argc, argv);
+        return ShellHost::requestFromTerminal();
+    }
     if (argc == 2 && QString::fromLocal8Bit(argv[1]) == "--terminal") {
         QCoreApplication app(argc, argv);
         return Terminal::start(QDir::homePath()) ? 0 : 1;
@@ -77,7 +82,7 @@ int main(int argc, char **argv) {
     if (webCapable) WallpaperWeb::initialize();
     QGuiApplication app(argc, argv);
     QFile release(QCoreApplication::applicationDirPath()+"/../RELEASE");
-    QString version = "0.14.1";
+    QString version = "0.15.0";
     if (release.open(QIODevice::ReadOnly)) {
         const QString stamp = QString::fromLatin1(release.read(48)).trimmed();
         if (stamp.startsWith("v" + version + "-r") && stamp.mid(version.size() + 3).toUInt() > 0) version = stamp.mid(1);
@@ -97,7 +102,7 @@ int main(int argc, char **argv) {
     const bool wallpaper = mode == "--wallpaper";
     if ((!shell && !files && !photos && !wallpaper && mode != "--settings") ||
         (!files && args.size() > (photos ? 3 : 2)) || (files && mode != "--files" && args.size() < 3)) {
-        qWarning() << "Use luma-desktop --shell, --terminal, --settings, --wallpaper, --files [path or URI ...], "
+        qWarning() << "Use luma-desktop --shell, --restart-shell, --terminal, --settings, --wallpaper, --files [path or URI ...], "
                       "--show-items path ..., --show-properties path ... or --photos [image]";
         return 2;
     }
@@ -172,6 +177,15 @@ int main(int argc, char **argv) {
     std::unique_ptr<Accounts> accounts;
     std::unique_ptr<StoreBridge> store;
     std::unique_ptr<LoginSettings> loginSettings;
+    if (native && !qEnvironmentVariableIsSet("LUMA_PRIVATE_PREVIEW")) {
+        // Only the unprivileged shell fetches daily photos, never the greeter.
+        loginSettings = std::make_unique<LoginSettings>();
+        auto *timer = new QTimer(loginSettings.get());
+        timer->setInterval(30 * 60 * 1000);
+        QObject::connect(timer, &QTimer::timeout, loginSettings.get(), &LoginSettings::refreshSpotlight);
+        QTimer::singleShot(10000, loginSettings.get(), &LoginSettings::refreshSpotlight);
+        timer->start();
+    }
     std::unique_ptr<CaptureHistory> captures;
     std::unique_ptr<WidgetData> widgets;
     std::unique_ptr<WidgetFeeds> feeds;
@@ -277,6 +291,7 @@ int main(int argc, char **argv) {
         context->setContextProperty("lumaAccounts", accounts.get());
         context->setContextProperty("lumaLogin", loginSettings.get());
         context->setContextProperty("lumaUpdate", new LumaUpdate(&engine));
+        context->setContextProperty("lumaShellControl", new ShellControl(&engine));
         context->setContextProperty("lumaDiagnostics", new Diagnostics(&engine));
         apps = std::make_unique<SettingsApps>();
         displays = std::make_unique<DisplayControl>();
@@ -310,6 +325,7 @@ int main(int argc, char **argv) {
         return 4;
     }
     app.setQuitOnLastWindowClosed(false);
+    ShellHost shellHost(desk, &engine);
     std::unique_ptr<FileManagerService> manager;
     engine.addImageProvider("lumawindows", previews.createProvider());
     context->setContextProperty("lumaDesktop", desktop.get());
@@ -366,7 +382,21 @@ int main(int argc, char **argv) {
         } else {
             layer->setAnchors(Layer::Anchors(Layer::AnchorTop) | Layer::AnchorBottom |
                               Layer::AnchorLeft | Layer::AnchorRight);
-            layer->setExclusiveZone(wallpaper ? -1 : 0);
+            if (wallpaper) {
+                layer->setExclusiveZone(-1);
+            } else {
+                // Start and the power dialog share this layer. Only the modal
+                // backdrop spans the reserved taskbar area on the active output.
+                const auto updateZone = [view = window.get(), layer, &desk] {
+                    const int zone = desk.popup() == "power" ? -1 : 0;
+                    if (layer->exclusionZone() != zone) {
+                        layer->setExclusiveZone(zone);
+                        view->requestUpdate();
+                    }
+                };
+                updateZone();
+                QObject::connect(&desk, &Desk::popupChanged, window.get(), updateZone);
+            }
             window->resize(screen->size());
             sizeLayer(layer, QSize(0, 0));
         }

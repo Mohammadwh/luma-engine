@@ -23,7 +23,7 @@ precision highp float;
 uniform vec3 uvX;
 uniform vec3 uvY;
 uniform vec4 crop;
-uniform vec4 optics; // frost, rim, native, layer
+uniform vec3 optics; // frost, rim, shell layer
 uniform vec4 region; // whole pane in output UV including off-screen parts
 uniform vec4 pane;   // logical width, height, corner radius and output scale
 
@@ -69,7 +69,7 @@ vec4 lens(vec2 uv) {
     offset += pixelUV * normal * (bevel * bend * (0.46 + 0.57 * s));
     // A layer may hold several rounded islands separated by clear pixels.
     // Follow the local alpha boundary instead of bending the whole output.
-    if (optics.w > 0.5) {
+    if (optics.z > 0.5) {
         vec2 tap = 14.0 / span;
         vec2 edge = vec2(texture2D(tex, v_coords - vec2(tap.x, 0.0)).a
                         -texture2D(tex, v_coords + vec2(tap.x, 0.0)).a,
@@ -116,13 +116,12 @@ void main() {
         vec4 base=lens(uv);
         // Transparent shell layers are masks. Leave the invisible area outside
         // the menu, dock islands and round corners entirely untouched.
-        float native=optics.z;
-        float weight=mix(0.08+liquid.w*0.29,0.15+liquid.w*0.40,native);
-        float coverage=mix(base.a,1.0,optics.w);
+        float weight=0.15+liquid.w*0.40;
+        float coverage=mix(base.a,1.0,optics.z);
         float blend=coverage*(1.0-preserve)*weight;
         // Fill out the native translucent wash with blurred pixels, without
         // letting crisp text from an underlying window bleed through.
-        float fill=native*coverage*smoothstep(0.04,0.50,c.a);
+        float fill=coverage*smoothstep(0.04,0.50,c.a);
         vec3 inked=mix(ink,base.rgb,blend);
         float opacity=mix(c.a,1.0,fill);
         c=vec4(inked*opacity,opacity);

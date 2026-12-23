@@ -25,6 +25,7 @@
 #include <QDBusPendingReply>
 #include <QCryptographicHash>
 #include <cstdio>
+#include <time.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -114,6 +115,10 @@ Desk::Desk(bool shell) {
             layouts = readLayouts(layoutCatalog());
         return;
     }
+    reloadTimeout.setSingleShot(true);
+    connect(&reloadTimeout, &QTimer::timeout, this, [this] {
+        setPowerState(false, "The compositor did not respond. Please try again.");
+    });
     // Query capabilities without blocking the desktop or requesting privileges.
     for (const auto &method : {QStringLiteral("CanSuspend"), QStringLiteral("CanHibernate")}) {
         const auto call = QDBusMessage::createMethodCall("org.freedesktop.login1",
@@ -134,7 +139,14 @@ Desk::Desk(bool shell) {
         if (panel == "preview" && !overPin && !overPreview)
             toggle("preview");
     });
-    catalog = std::make_unique<AppCatalog>();
+    liveApps = new LiveAppCatalog(this);
+    catalog = &liveApps->current;
+    connect(liveApps, &LiveAppCatalog::changed, this, [this] {
+        // Re-resolve running windows and pins even if the compositor has
+        // nothing new to report. Keep saved IDs for future reinstalls.
+        readTasks(taskPacket);
+        emit appsChanged();
+    });
     profiles = new WorkspaceProfiles(
         QFileInfo(layoutFile()).dir().filePath("workspace-profiles.json"),
         [this](const QByteArray &packet) { return sendMessage(packet); },
@@ -170,6 +182,22 @@ Desk::Desk(bool shell) {
             char msg[98304]; // A 240 x 135 RGB screenshot preview fits in one datagram.
             ssize_t count;
             while ((count = ::recv(channel, msg, sizeof(msg), 0)) > 0) {
+                if (QByteArrayView(msg, count) == "shell-update") {
+                    emit shellUpdateRequested();
+                    continue;
+                }
+                const QByteArrayView reply(msg, count);
+                if (reloadTimeout.isActive() && (reply == "reload-windows" || reply == "reload-busy" ||
+                                                 reply == "reload-unavailable")) {
+                    reloadTimeout.stop();
+                    if (reply == "reload-windows")
+                        setPowerState(false, "Close all apps on every desktop, including minimized windows, then try again.");
+                    else if (reply == "reload-busy")
+                        setPowerState(false, "The compositor is busy. Finish active operations and try again.");
+                    else
+                        setPowerState(false, "Cannot restart the compositor. Check the installation and session.");
+                    continue;
+                }
                 if (msg[0] == 'Y' && count > 1) {
                     const auto codes = QString::fromLatin1(msg + 1, count - 1).split(',');
                     if (validLayouts(codes, layoutCatalog())) {
@@ -343,6 +371,10 @@ Desk::Desk(bool shell) {
     });
     power.start(60000);
 }
+void Desk::refreshApps() {
+    if (liveApps) liveApps->refresh();
+}
+
 Desk::~Desk() {
     if (speechJob) cancelSpeech();
     if (channel >= 0)
@@ -567,6 +599,38 @@ void Desk::powerAction(const QString &action) {
         setPowerState(false, "Cannot reach this Luma session.");
         return;
     }
+    if (action == "restart-shell") {
+        emit shellRestartRequested();
+        return;
+    }
+    if (action == "reload-compositor") {
+        if (!canReloadCompositor()) {
+            setPowerState(false, "Compositor restart is unavailable in this session.");
+            return;
+        }
+        if (recordingState() || !voiceState().isEmpty() || (profiles && profiles->busy())) {
+            setPowerState(false, "Finish recording, dictation or workspace changes first.");
+            return;
+        }
+        // The compositor checks every workspace and the lock immediately before restarting.
+        // On success the new compositor starts a fresh shell. Never retry automatically.
+        timespec now{};
+        if (::clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+            setPowerState(false, "Cannot validate the restart request.");
+            return;
+        }
+        QByteArray packet("reload-compositor");
+        const auto offset = packet.size();
+        packet.resize(offset + 8);
+        qToBigEndian<quint64>(quint64(now.tv_sec) * 1000 + now.tv_nsec / 1000000, packet.data() + offset);
+        if (!sendMessage(packet)) {
+            setPowerState(false, "Could not send the compositor restart request.");
+            return;
+        }
+        reloadTimeout.start(5000);
+        setPowerState(true);
+        return;
+    }
     if (action == "logout") {
         setPowerState(true);
         const auto finish = [this] {
@@ -735,6 +799,7 @@ QString Desk::userName() const { return qEnvironmentVariable("USER", QDir::home(
 void Desk::openPower(const QString &action) {
     if (powerPending || panel != "launcher" ||
         (action != "logout" && action != "reboot" && action != "poweroff" &&
+         action != "restart-shell" && !(action == "reload-compositor" && canReloadCompositor()) &&
          !(action == "suspend" && suspendAvailable) && !(action == "hibernate" && hibernateAvailable)))
         return;
     choice = action;

@@ -1,10 +1,12 @@
 //! Use the current GPU's frame for the optional low-resolution scene pass.
 //! No window content or GL handles leave the compositor.
-use super::WindowRenderElement;
+use super::{corners::Clip, WindowRenderElement};
 use smithay::{
     backend::renderer::{
         element::{
-            surface::WaylandSurfaceRenderElement,
+            solid::SolidColorRenderElement,
+            surface::{WaylandSurfaceRenderElement, WaylandSurfaceTexture},
+            texture::TextureRenderElement,
             utils::{RelocateRenderElement, RescaleRenderElement},
             Element, Id, RenderElement,
         },
@@ -12,8 +14,8 @@ use smithay::{
             ffi, GlesFrame, GlesRenderbuffer, GlesRenderer, GlesTexProgram, GlesTexture, Uniform,
             UniformName, UniformType,
         },
-        utils::{CommitCounter, DamageSet},
-        Frame, ImportAll, ImportMem, Offscreen, Renderer, RendererSuper,
+        utils::{CommitCounter, DamageSet, OpaqueRegions},
+        Color32F, Frame, ImportAll, ImportMem, Offscreen, Renderer, RendererSuper,
     },
     utils::{Buffer, Physical, Rectangle, Scale, Transform},
 };
@@ -50,22 +52,26 @@ impl GlassRenderer for crate::udev::UdevRenderer<'_> {
     }
 }
 pub(super) fn compile(renderer: &mut impl GlassRenderer) -> Option<GlesTexProgram> {
+    compile_source(renderer, super::shader::BUILTIN)
+}
+
+pub(super) fn compile_source(renderer: &mut impl GlassRenderer, source: &str) -> Option<GlesTexProgram> {
     renderer
         .gles()
         .compile_custom_texture_shader(
-            include_str!("glass.frag"),
+            source,
             &[
                 UniformName::new("liquid", UniformType::_4f),
                 UniformName::new("region", UniformType::_4f),
                 UniformName::new("pane", UniformType::_4f),
-                UniformName::new("optics", UniformType::_4f),
+                UniformName::new("optics", UniformType::_3f),
                 UniformName::new("behind", UniformType::_1i),
                 UniformName::new("crop", UniformType::_4f),
                 UniformName::new("uvX", UniformType::_3f),
                 UniformName::new("uvY", UniformType::_3f),
             ],
         )
-        .map_err(|err| tracing::warn!(?err, "Glass unavailable, keeping original surfaces"))
+        .map_err(|err| tracing::warn!(?err, "Rejected glass shader, retaining previous rendering"))
         .ok()
 }
 
@@ -83,7 +89,7 @@ pub(super) struct Material {
     pub shader: GlesTexProgram,
     pub color: [f32; 4],
     pub background: Backdrop,
-    pub optics: [f32; 4],
+    pub optics: [f32; 3],
     pub sample: Option<Sample>,
 }
 
@@ -149,12 +155,37 @@ type Finish<R> = fn(&mut <R as RendererSuper>::Frame<'_, '_>, Binding);
 pub(super) enum Source<R: Renderer> {
     Client(RelocateRenderElement<RescaleRenderElement<WindowRenderElement<R>>>),
     Layer(WaylandSurfaceRenderElement<R>),
-    #[cfg(test)]
-    Test(smithay::backend::renderer::element::texture::TextureRenderElement<R::TextureId>),
+    Snapshot(TextureRenderElement<R::TextureId>),
+    Solid(SolidColorRenderElement),
+}
+
+// Smithay wrappers already know how to draw the interior. For edge pixels
+// only, retain the original paint so we can multiply premultiplied alpha.
+pub(super) enum Paint<T> {
+    Texture(T),
+    Solid(Color32F),
+}
+
+impl<T: Clone> Paint<T> {
+    pub fn from_element<R>(element: &WindowRenderElement<R>) -> Self
+    where
+        R: Renderer<TextureId = T> + ImportAll + ImportMem,
+        T: 'static,
+    {
+        match element {
+            WindowRenderElement::Decoration(e) => Self::Solid(e.color()),
+            WindowRenderElement::Window(e) => match e.texture() {
+                WaylandSurfaceTexture::Texture(tex) => Self::Texture(tex.clone()),
+                WaylandSurfaceTexture::SolidColor(color) => Self::Solid(*color * e.alpha()),
+            },
+            WindowRenderElement::_GenericCatcher(_) => unreachable!(),
+        }
+    }
 }
 
 pub struct MotionElement<R: Renderer> {
     source: Source<R>,
+    pub(super) corners: Option<(Clip, Paint<R::TextureId>)>,
     pub(super) material: Option<Material>,
     pub(super) revision: Option<CommitCounter>,
     setup: Setup<R>,
@@ -170,6 +201,7 @@ where
     {
         Self {
             source,
+            corners: None,
             material,
             revision: None,
             setup: |frame, mat| R::with_frame(frame, |gles| begin(gles, mat)),
@@ -180,8 +212,8 @@ where
         match &self.source {
             Source::Client(e) => e,
             Source::Layer(e) => e,
-            #[cfg(test)]
-            Source::Test(e) => e,
+            Source::Snapshot(e) => e,
+            Source::Solid(e) => e,
         }
     }
 }
@@ -226,6 +258,20 @@ where
         }
         self.inner().damage_since(scale, commit)
     }
+    fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
+        if self.material.is_some() {
+            return OpaqueRegions::default();
+        }
+        let regions = self.inner().opaque_regions(scale);
+        let Some((clip, _)) = &self.corners else {
+            return regions;
+        };
+        let center = clip.opaque_center();
+        regions
+            .iter()
+            .filter_map(|r| r.intersection(center))
+            .collect()
+    }
     fn alpha(&self) -> f32 {
         self.inner().alpha()
     }
@@ -246,11 +292,31 @@ where
             .material
             .as_ref()
             .and_then(|mat| (self.setup)(frame, mat));
-        let result = match &self.source {
-            Source::Client(e) => e.draw(frame, src, dst, damage, &[]),
-            Source::Layer(e) => e.draw(frame, src, dst, damage, &[]),
-            #[cfg(test)]
-            Source::Test(e) => RenderElement::<R>::draw(e, frame, src, dst, damage, &[]),
+        let mut draw = |damage: &[Rectangle<i32, Physical>], coverage: f32| {
+            if let Some((_, paint)) = self.corners.as_ref().filter(|_| coverage < 1.) {
+                return match paint {
+                    Paint::Texture(tex) => frame.render_texture_from_to(
+                        tex,
+                        src,
+                        dst,
+                        damage,
+                        &[],
+                        self.transform(),
+                        self.alpha() * coverage,
+                    ),
+                    Paint::Solid(color) => frame.draw_solid(dst, damage, *color * coverage),
+                };
+            }
+            match &self.source {
+                Source::Client(e) => e.draw(frame, src, dst, damage, &[]),
+                Source::Layer(e) => e.draw(frame, src, dst, damage, &[]),
+                Source::Snapshot(e) => RenderElement::<R>::draw(e, frame, src, dst, damage, &[]),
+                Source::Solid(e) => RenderElement::<R>::draw(e, frame, src, dst, damage, &[]),
+            }
+        };
+        let result = match &self.corners {
+            Some((clip, _)) => clip.draw(dst.size, damage, draw),
+            None => draw(damage, 1.),
         };
         if let Some(saved) = saved {
             (self.finish)(frame, saved);

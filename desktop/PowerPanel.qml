@@ -4,8 +4,11 @@ import QtQuick.Controls
 
 Rectangle {
     id: panel
+    objectName: "power-dialog"
     implicitWidth: 350
-    implicitHeight: confirming ? 221 : 57 + choices.implicitHeight + inset
+    implicitHeight: confirming
+        ? Math.max(172, message.y + Math.ceil(message.implicitHeight) + 24 + confirmation.height + inset)
+        : 57 + choices.implicitHeight + inset
     radius: 15
     border.color: Theme.rim
     GlassPane {}
@@ -26,12 +29,23 @@ Rectangle {
     property bool attempted: false
     readonly property string failure: attempted && !busy ? desk.powerError : ""
     readonly property bool confirming: choice !== ""
-    readonly property string actionText: choice === "logout" ? "Log out" : choice === "reboot" ? "Restart" : choice === "suspend" ? "Sleep" : choice === "hibernate" ? "Hibernate" : "Shut down"
+    readonly property bool reloading: choice === "reload-compositor"
+    readonly property bool restartingShell: choice === "restart-shell"
+    readonly property string actionText: reloading || restartingShell || choice === "reboot" ? "Restart"
+        : choice === "logout" ? "Log out" : choice === "suspend" ? "Sleep" : choice === "hibernate" ? "Hibernate" : "Shut down"
     readonly property bool sleeping: choice === "suspend" || choice === "hibernate"
-    readonly property string prompt: choice === "logout" ? "Log out of Luma?" : choice === "reboot" ? "Restart this computer?" : choice === "hibernate" ? "Hibernate this computer?" : choice === "suspend" ? "Put this computer to sleep?" : "Shut down this computer?"
+    readonly property string prompt: reloading ? "Restart compositor?" : restartingShell ? "Restart shell?"
+        : choice === "logout" ? "Log out of Luma?" : choice === "reboot" ? "Restart this computer?"
+        : choice === "hibernate" ? "Hibernate this computer?" : choice === "suspend" ? "Put this computer to sleep?" : "Shut down this computer?"
+    readonly property string warning: reloading
+        ? "Close all apps on every desktop first. You stay signed in, but background clients will disconnect. Temporary notifications and clipboard history will be cleared."
+        : restartingShell ? "Apps stay open. Temporary notifications and clipboard history will be cleared."
+        : sleeping ? "Your session will lock first. Open applications stay available."
+        : "Your applications will close. Unsaved changes may be lost."
 
     Component.onCompleted: {
-        if (["logout", "reboot", "poweroff", "suspend", "hibernate"].includes(desk.powerChoice))
+        if (["logout", "reboot", "poweroff", "suspend", "hibernate", "restart-shell"].includes(desk.powerChoice)
+                || (desk.powerChoice === "reload-compositor" && desk.canReloadCompositor === true))
             choose(desk.powerChoice);
     }
 
@@ -51,7 +65,8 @@ Rectangle {
         const previous = choice;
         attempted = false;
         choice = "";
-        const item = previous === "logout" ? logout : previous === "reboot" ? reboot : previous === "suspend" ? sleep : previous === "hibernate" ? hibernate : poweroff;
+        const item = previous === "reload-compositor" ? reloadCompositor : previous === "restart-shell" ? restartShell
+            : previous === "logout" ? logout : previous === "reboot" ? reboot : previous === "suspend" ? sleep : previous === "hibernate" ? hibernate : poweroff;
         item.forceActiveFocus(Qt.TabFocusReason);
     }
 
@@ -134,6 +149,7 @@ Rectangle {
         onClicked: desk.toggle("power")
     }
     LabelText {
+        id: message
         objectName: "power-message"
         visible: panel.confirming
         x: panel.inset
@@ -145,7 +161,7 @@ Rectangle {
         verticalAlignment: Text.AlignTop
         wrapMode: Text.Wrap
         elide: Text.ElideRight
-        text: panel.busy ? "Waiting for the system…" : !panel.confirming ? "" : panel.failure || (panel.sleeping ? "Your session will lock first. Open applications stay available." : "Your applications will close. Unsaved changes may be lost.")
+        text: panel.busy ? "Waiting for the system…" : !panel.confirming ? "" : panel.failure || panel.warning
     }
 
     component ChoiceButton: ControlButton {
@@ -192,6 +208,8 @@ Rectangle {
         ChoiceButton { id: hibernate; visible: desk.canHibernate === true; text: "Hibernate"; commandId: "hibernate"; symbol: "hard-drive" }
         ChoiceButton { id: poweroff; text: "Shut down"; commandId: "poweroff"; symbol: "power" }
         ChoiceButton { id: reboot; text: "Restart"; commandId: "reboot"; symbol: "restart" }
+        ChoiceButton { id: restartShell; text: "Restart shell"; commandId: "restart-shell"; symbol: "refresh-cw" }
+        ChoiceButton { id: reloadCompositor; visible: desk.canReloadCompositor === true; text: "Restart compositor"; commandId: "reload-compositor"; symbol: "monitor" }
         ChoiceButton { id: lock; text: "Lock"; commandId: "lock"; symbol: "lock" }
         ChoiceButton { id: logout; text: "Log out"; commandId: "logout"; symbol: "logout"; focus: true }
     }

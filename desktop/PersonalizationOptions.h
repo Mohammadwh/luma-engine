@@ -69,6 +69,7 @@ inline const QList<Section> &sections() {
         {"login","Login screen","lock","Preview and customize SDDM", {
             {"loginPicture","Login wallpaper","picture",QStringLiteral("")},
             choice("loginTemplate","Sign-in template",{"Custom","Eclipse Night","Blue Bloom","Sunrise"}),
+            toggle("loginMotion","Animate the sign-in and lock screen background",true),
             toggle("loginFollow","Use desktop colors"),
             color("loginAccent","Login accent"),
             color("loginSurface","Login background color"),

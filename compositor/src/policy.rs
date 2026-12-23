@@ -56,6 +56,14 @@ impl Default for Policy {
 }
 
 impl Policy {
+    // Include windows on inactive workspaces, minimized and not yet mapped.
+    pub(crate) fn has_clients(&self, space: &Space<WindowElement>) -> bool {
+        space.elements()
+            .chain(self.hidden.iter().map(|h| &h.window))
+            .chain(self.pending.iter())
+            .any(|w| w.alive())
+    }
+
     pub(crate) fn minimized_ids(&self) -> impl Iterator<Item=u32> + '_ {
         self.hidden.iter().filter(|h| h.desk == self.index + 1 && h.minimized).map(|h|crate::session::tasks::id(&h.window))
     }

@@ -190,6 +190,8 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub(crate) input_preferences: crate::input_handler::InputPreferences,
     pub(crate) taps: crate::input_handler::ModifierTaps,
     pub(crate) swallowed_button: Option<u32>,
+    pub(crate) pointer_buttons: Vec<u32>,
+    pub(crate) layout_codes: String,
     pub cursor_status: CursorImageStatus,
     pub seat_name: String,
     pub seat: Seat<AnvilState<BackendData>>,
@@ -353,7 +355,9 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
         set_primary_focus(dh, seat, focus);
     }
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
-        self.cursor_status = image;
+        if !crate::lock::active() {
+            self.cursor_status = image;
+        }
     }
 
     fn led_state_changed(&mut self, _seat: &Seat<Self>, led_state: LedState) {
@@ -365,7 +369,9 @@ delegate_seat!(@<BackendData: Backend + 'static> AnvilState<BackendData>);
 impl<BackendData: Backend> TabletSeatHandler for AnvilState<BackendData> {
     fn tablet_tool_image(&mut self, _tool: &TabletToolDescriptor, image: CursorImageStatus) {
         // TODO: tablet tools should have their own cursors
-        self.cursor_status = image;
+        if !crate::lock::active() {
+            self.cursor_status = image;
+        }
     }
 }
 delegate_tablet_manager!(@<BackendData: Backend + 'static> AnvilState<BackendData>);
@@ -779,6 +785,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             effects: Default::default(),
             taps: Default::default(),
             swallowed_button: None,
+            pointer_buttons: Vec::new(),
+            layout_codes: keyboard_config().layout.to_owned(),
             cursor_status: CursorImageStatus::default_named(),
             seat_name,
             seat,
@@ -1252,6 +1260,7 @@ pub fn take_presentation_feedback(
 pub trait Backend {
     const HAS_RELATIVE_MOTION: bool = false;
     const HAS_GESTURES: bool = false;
+    fn can_reload(&self) -> bool { true }
     fn seat_name(&self) -> String;
     fn reset_buffers(&mut self, output: &Output);
     fn set_cursor_theme(&mut self, _name: &str, _size: u32) {}

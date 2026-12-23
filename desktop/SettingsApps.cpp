@@ -60,12 +60,22 @@ QString idOf(GAppInfo *app) { return QString::fromUtf8(g_app_info_get_id(app)); 
 } // namespace
 
 void SettingsApps::refresh() {
-    catalog = std::make_unique<AppCatalog>();
+    if (liveApps) {
+        liveApps->refresh();
+        return;
+    }
+    liveApps = new LiveAppCatalog(this);
+    connect(liveApps, &LiveAppCatalog::changed, this, &SettingsApps::publishApps);
+    publishApps();
+}
+
+void SettingsApps::publishApps() {
+    const auto &catalog = liveApps->current;
     entries.clear();
-    const auto apps = catalog->apps();
+    const auto apps = catalog.apps();
     for (const auto &app : apps) {
         const QString id = app.toMap().value("id").toString();
-        if (!id.startsWith("place:") && catalog->available(id))
+        if (!id.startsWith("place:") && catalog.available(id))
             entries.append(app);
     }
     std::sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) {
@@ -79,7 +89,7 @@ void SettingsApps::refresh() {
 }
 
 bool SettingsApps::launch(const QString &id) const {
-    return catalog && !id.startsWith("place:") && catalog->available(id) && catalog->launch(id);
+    return liveApps && !id.startsWith("place:") && liveApps->current.available(id) && liveApps->current.launch(id);
 }
 
 namespace {

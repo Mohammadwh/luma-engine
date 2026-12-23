@@ -26,10 +26,14 @@ class UpdateCenterTest final : public QObject {
             import QtQuick
             QtObject {
                 signal changed()
+                property bool ready: true
+                property string status: "Running shell 0.15.0."
+                function refresh() {}
+                function restart() { request = "restart-shell" }
                 property bool busy: false
                 property string operation: ""
                 property string notice: ""
-                property string revision: "0.14.1"
+                property string revision: "0.15.0"
                 property string latest: "v1.0.0"
                 property bool available: true
                 property bool canRollback: true
@@ -63,6 +67,7 @@ class UpdateCenterTest final : public QObject {
         std::unique_ptr<QObject> service(fixture.create());
         QVERIFY2(service, qPrintable(fixture.errorString()));
         engine.rootContext()->setContextProperty("lumaUpdate",service.get());
+        engine.rootContext()->setContextProperty("lumaShellControl",service.get());
         QQuickView view(&engine,nullptr);
         view.setResizeMode(QQuickView::SizeRootObjectToView);
         view.resize(800,1100);
@@ -78,6 +83,12 @@ class UpdateCenterTest final : public QObject {
         };
         auto request = [&]{return service->property("request").toString();};
         QCOMPARE(request(), QString("status"));
+        click("restart-shell");
+        click("cancel");
+        QCOMPARE(request(),QString("status"));
+        click("restart-shell");
+        click("confirm");
+        QCOMPARE(request(),QString("restart-shell"));
         service->setProperty("available",false);
         service->setProperty("packagesChecked",false);
         QCOMPARE(item("check")->property("text").toString(), QString("Check for updates"));

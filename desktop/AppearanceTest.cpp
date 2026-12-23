@@ -155,7 +155,7 @@ class AppearanceTest : public QObject {
             QCOMPARE(store.options()["pointerSize"].toInt(),64);
         }
         view.rootObject()->setProperty("active","background");
-        for (auto name : {"borealis","eclipse","solstice","silk"}) {
+        for (auto name : {"borealis","eclipse","solstice","silk","eclipse-night","blue-bloom"}) {
             const auto path=QUrl::fromLocalFile(root+"motion/"+name+".mp4");
             click("preset-motion-"+path.toString());
             QCOMPARE(store.wallpaperUrl(),path);

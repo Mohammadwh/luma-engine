@@ -21,7 +21,7 @@ SESSIONS = Path("/usr/share/wayland-sessions")
 SERVICE = Path("/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.luma.service")
 REPO = "Mohammadwh/luma-engine"
 LATEST = "https://api.github.com/repos/" + REPO + "/releases/latest"
-VERSION = "0.14.1"
+VERSION = "0.15.0"
 MAX = 256 * 1024**2
 
 
@@ -138,7 +138,7 @@ def rollback():
         write_atomic(SERVICE, service)
         entry(previous).unlink(missing_ok=True)
         raise
-    return "Previous desktop restored. Sign out and select Luma " + previous.name[5:] + "."
+    return "Previous desktop restored. Compatible shells reload automatically. Sign in again for all changes in Luma " + previous.name[5:] + "."
 
 
 def apply(tag, asset):
@@ -160,7 +160,7 @@ def apply(tag, asset):
             sp.run(["/usr/bin/pacman","-S","--needed","--noconfirm","--",*names], check=True, stdout=sp.DEVNULL)
         sp.run(["/usr/bin/bash", "scripts/install-session.sh", str(root / "stage"), "--upgrade"],
                cwd=root, check=True, stdout=sp.DEVNULL)
-    return tag + " installed. Sign out and back in to switch."
+    return tag + " installed. Compatible shells reload automatically. For a new compositor, close apps and use Start > Power > Restart compositor when available. Otherwise sign out and back in."
 
 
 # checkupdates synchronizes its own disposable database. The live sync

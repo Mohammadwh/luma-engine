@@ -30,7 +30,7 @@ class DiagnosticsTest : public QObject {
         qputenv("XDG_STATE_HOME", QFile::encodeName(statePath));
         qputenv("XDG_RUNTIME_DIR", QFile::encodeName(statePath));
         qputenv("LUMA_CONTROL", "private-service-token");
-        QCoreApplication::setApplicationVersion("0.14.1");
+        QCoreApplication::setApplicationVersion("0.15.0");
     }
     void init() { QFile::remove(history); }
     void emptyAndClear() {
@@ -81,7 +81,7 @@ class DiagnosticsTest : public QObject {
         QVERIFY(!data.contains("1797813253"));
         const auto obj = QJsonDocument::fromJson(data).object();
         QCOMPARE(obj["format"].toString(), "luma-diagnostics-1");
-        QCOMPARE(obj["luma"].toString(), "0.14.1");
+        QCOMPARE(obj["luma"].toString(), "0.15.0");
         QCOMPARE(obj["checks"].toArray().size(), d.checks().size());
         QCOMPARE(obj["incidents"].toArray().size(), 3);
         QCOMPARE(obj["incidents"].toArray().last().toObject()["restarts"].toInteger(), 4294967295LL);

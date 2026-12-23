@@ -190,6 +190,10 @@ impl DmabufHandler for AnvilState<UdevData> {
 delegate_dmabuf!(AnvilState<UdevData>);
 
 impl Backend for UdevData {
+    fn can_reload(&self) -> bool {
+        self.session.is_active() && self.backends.values().all(|b| b.active_leases.is_empty())
+    }
+
     const HAS_RELATIVE_MOTION: bool = true;
     const HAS_GESTURES: bool = true;
 
@@ -598,6 +602,7 @@ fn run_native() -> Result<(), DeviceAddError> {
         .ok();
     while state.running.load(Ordering::SeqCst) {
         desktop.dispatch(&mut state);
+        if !state.running.load(Ordering::SeqCst) { break; }
         if let Some(controller) = &mut displays {
             controller.dispatch(&mut state);
         }

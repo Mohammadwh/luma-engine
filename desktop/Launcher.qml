@@ -49,6 +49,7 @@ Rectangle {
     readonly property bool letterAvatar: !!prefs?.monogram && !prefs.anonymous
     property string page: initialPage
     property bool navigating: false
+    property string selectedId: ""
     property int current: 0
     property var customPins: null
     property string menu: ""
@@ -114,6 +115,24 @@ Rectangle {
         return all.filter(app => !app.id.startsWith("place:"));
     }
     readonly property var shown: home ? pinned : results
+    // Keep keyboard selection on the same app while installs and renames
+    // reorder results. Never leave a menu targeting an uninstalled item.
+    onShownChanged: {
+        if (menu === "app" && menuApp) {
+            const replacement = all.find(item => item.id === menuApp.id);
+            if (replacement)
+                menuApp = replacement;
+            else
+                closeMenu();
+        }
+        if (!navigating)
+            return;
+        const index = shown.findIndex(item => item.id === selectedId);
+        current = index >= 0 ? index : Math.min(current, Math.max(0, shown.length - 1));
+        selectedId = shown[current]?.id || "";
+        navigating = !!selectedId;
+        Qt.callLater(launcher.revealSelection);
+    }
     readonly property bool menuPinned: !!menuApp && pinned.some(item => item.id === menuApp.id)
     readonly property var commands: {
         if (menu === "power") {
@@ -122,13 +141,17 @@ Rectangle {
             if (desk.canHibernate === true) entries.push({id:"hibernate",label:"Hibernate",symbol:"hard-drive"})
             entries.push({id:"poweroff",label:"Shut down",symbol:"power"},
                          {id:"reboot",label:"Restart",symbol:"restart"},
-                         {id:"lock",label:"Lock",symbol:"lock"},
+                         {id:"restart-shell",label:"Restart shell",symbol:"refresh-cw"})
+            if (desk.canReloadCompositor === true)
+                entries.push({id:"reload-compositor",label:"Restart compositor",symbol:"monitor"})
+            entries.push({id:"lock",label:"Lock",symbol:"lock"},
                          {id:"logout",label:"Log out",symbol:"logout"})
             return entries
         }
         if (menu === "start")
             return [
                 { id: "apps", label: "All apps", symbol: "grid" },
+                { id: "refresh", label: "Refresh apps", symbol: "refresh-cw" },
                 { id: "personalize", label: "Personalization", symbol: "image" },
                 { id: "clipboard", label: "Clipboard history", symbol: "clipboard" }
             ];
@@ -201,6 +224,7 @@ Rectangle {
     function resetCursor() {
         current = 0;
         navigating = false;
+        selectedId = "";
         pins.positionViewAtBeginning();
         list.positionViewAtBeginning();
         field.forceActiveFocus();
@@ -210,10 +234,22 @@ Rectangle {
             return;
         current = Math.max(0, Math.min(shown.length - 1, navigating || query ? current + delta : 0));
         navigating = true;
+        selectedId = shown[current].id;
+        revealSelection();
+    }
+    function revealSelection() {
+        if (!navigating)
+            return;
         if (home)
             pins.positionViewAtIndex(current, GridView.Contain);
         else
             list.positionViewAtIndex(current, ListView.Contain);
+    }
+    function refresh() {
+        if (typeof desk.refreshApps !== "function") return;
+        desk.refreshApps();
+        spin.restart();
+        field.forceActiveFocus();
     }
     function editPin(app, first) {
         if (!app)
@@ -257,6 +293,8 @@ Rectangle {
             desk.toggleTaskPin(app.id);
         else if (id === "apps")
             showPage("all");
+        else if (id === "refresh")
+            refresh();
         else if (id === "personalize")
             desk.openSettings("Personalization");
         else if (id === "account")
@@ -271,6 +309,12 @@ Rectangle {
             desk.lockSession();
         else
             desk.openPower(id);
+    }
+    Shortcut {
+        sequence: "F5"
+        enabled: launcher.opened && !launcher.menu && !editMenu.menuOpen
+        autoRepeat: false
+        onActivated: launcher.refresh()
     }
     Shortcut {
         sequence: "Escape"
@@ -490,11 +534,42 @@ Rectangle {
         height: 28
         Caption {
             height: parent.height
+            width: Math.max(0, refreshButton.x - 6)
             font.weight: Font.DemiBold
             font.pixelSize: Theme.px(15)
             text: launcher.query ? "Search results" : launcher.home ? "Pinned" : launcher.page === "places" ? "Folders" : "All apps"
         }
+        ButtonBase {
+            id: refreshButton
+            objectName: "launcher-refresh"
+            enabled: typeof desk.refreshApps === "function"
+            anchors.right: allButton.left
+            anchors.rightMargin: 8
+            width: 32
+            height: parent.height
+            text: "Refresh apps"
+            ToolTip.visible: hovered && !launcher.menu
+            ToolTip.delay: 450
+            ToolTip.text: "Refresh apps (F5)"
+            contentItem: Item {
+                Icon {
+                    anchors.centerIn: parent
+                    name: "refresh-cw"
+                    size: 16
+                    color: refreshButton.hovered ? Theme.tint : Theme.text
+                    NumberAnimation on rotation {
+                        id: spin
+                        running: false
+                        from: 0; to: 360
+                        duration: Theme.ms(360)
+                        easing.type: Easing.OutCubic
+                    }
+                }
+            }
+            onClicked: launcher.refresh()
+        }
         Action {
+            id: allButton
             objectName: "launcher-all"
             anchors.right: parent.right
             text: launcher.home ? "All apps" : launcher.initialPage === "all" ? "Pinned" : "Back"

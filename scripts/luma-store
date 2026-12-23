@@ -779,7 +779,7 @@ if __name__=="__main__":
                 print("Cannot load Enfield media:",exc,file=sys.stderr)
                 sys.exit(1)
             sys.exit(subprocess.run(["/usr/bin/pkexec","--disable-internal-agent",
-                "/usr/local/lib/luma-0.14.1/bin/luma-login-theme","activate-enfield"],
+                "/usr/local/lib/luma-0.15.0/bin/luma-login-theme","activate-enfield"],
                 input=payload).returncode)
         print(json.dumps(run(sys.argv[1:]),ensure_ascii=False))
     except Problem as e:

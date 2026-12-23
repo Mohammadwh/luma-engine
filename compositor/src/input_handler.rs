@@ -10,7 +10,7 @@ use smithay::backend::renderer::DebugFlags;
 use smithay::{
     backend::input::{
         self, Axis, AxisSource, Event, InputBackend, InputEvent, KeyState, KeyboardKeyEvent,
-        PointerAxisEvent, PointerButtonEvent,
+        PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
     },
     desktop::{layer_map_for_output, WindowSurfaceType},
     input::{
@@ -29,7 +29,6 @@ use smithay::{
     },
 };
 
-#[cfg(any(feature = "winit", feature = "x11", feature = "udev"))]
 use smithay::backend::input::AbsolutePositionEvent;
 
 #[cfg(any(feature = "winit", feature = "x11"))]
@@ -43,7 +42,7 @@ use smithay::{
     backend::{
         input::{
             Device, DeviceCapability, GestureBeginEvent, GestureEndEvent,
-            GesturePinchUpdateEvent as _, GestureSwipeUpdateEvent as _, PointerMotionEvent,
+            GesturePinchUpdateEvent as _, GestureSwipeUpdateEvent as _,
             ProximityState, TabletToolButtonEvent, TabletToolEvent, TabletToolProximityEvent,
             TabletToolTipEvent, TabletToolTipState, TouchEvent,
         },
@@ -103,6 +102,17 @@ impl ModifierTaps {
         }
         Self::Idle
     }
+}
+
+// Crossing a lock boundary cancels the previous client's buttons. Never
+// deliver the matching physical release to a client on the other side.
+fn track_button(buttons: &mut Vec<u32>, button: u32, state: input::ButtonState) -> bool {
+    match (buttons.iter().position(|b| *b == button), state) {
+        (None, input::ButtonState::Pressed) => buttons.push(button),
+        (Some(index), input::ButtonState::Released) => { buttons.swap_remove(index); }
+        _ => return false,
+    }
+    true
 }
 
 impl<BackendData: Backend> AnvilState<BackendData> {
@@ -204,9 +214,19 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             keyboard.input_intercept(self, keycode, state, |_,_,_| ());
             return KeyAction::None;
         }
-        if crate::lock::active(){
+        if crate::lock::active() {
             self.lock_focus();
-            keyboard.input(self,keycode,state,serial,time,|_,_,_|FilterResult::<()>::Forward);
+            let mut change_layout = false;
+            keyboard.input(self, keycode, state, serial, time, |data, modifiers, handle| {
+                // Use the ordinary tap detector, but never dispatch desktop
+                // shortcuts, inhibit requests or debug output for passwords.
+                change_layout = data.taps.update(handle.modified_sym(), *modifiers, state)
+                    == ModifierTaps::Layout;
+                FilterResult::<()>::Forward
+            });
+            if change_layout {
+                keyboard.with_xkb_state(self, |mut xkb| xkb.cycle_next_layout());
+            }
             return KeyAction::None;
         }
         let exclusive = self.focus_exclusive_layer(serial);
@@ -496,6 +516,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             }
             self.update_keyboard_focus(location, serial);
         };
+        if !track_button(&mut self.pointer_buttons, button, evt.state()) { return; }
         let pointer = self.pointer.clone();
         pointer.button(
             self,
@@ -742,7 +763,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 
     fn on_pointer_axis<B: InputBackend>(&mut self, evt: B::PointerAxisEvent) {
-        if self.snap_picker_active() {
+        if !crate::lock::active() && self.snap_picker_active() {
             let amount = evt.amount_v120(input::Axis::Vertical).unwrap_or_else(||
                 evt.amount(input::Axis::Vertical).unwrap_or(0.0));
             if amount != 0.0 {
@@ -759,7 +780,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             .unwrap_or_else(|| evt.amount_v120(input::Axis::Vertical).unwrap_or(0.0) * 15.0 / 120.);
         let horizontal_amount_discrete = evt.amount_v120(input::Axis::Horizontal);
         let vertical_amount_discrete = evt.amount_v120(input::Axis::Vertical);
-        if self.switcher_active() && !self.pointer.is_grabbed() {
+        if !crate::lock::active() && self.switcher_active() && !self.pointer.is_grabbed() {
             let amount = if vertical_amount.abs() >= horizontal_amount.abs() {
                 vertical_amount
             } else {
@@ -809,7 +830,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         event: InputEvent<B>,
         output_name: &str,
     ) {
-        if (crate::lock::active() || self.lock_starting()) && !matches!(&event,InputEvent::Keyboard{..}) {return;}
+        if (crate::lock::active() || self.lock_starting()) && !matches!(&event, InputEvent::Keyboard { .. }) {
+            return self.lock_pointer_event(event, Some(output_name));
+        }
         match event {
             InputEvent::Keyboard { event } => match self.keyboard_key_to_action::<B>(event) {
                 KeyAction::ScaleUp => {
@@ -989,7 +1012,9 @@ impl AnvilState<UdevData> {
         dh: &DisplayHandle,
         event: InputEvent<B>,
     ) {
-        if (crate::lock::active() || self.lock_starting()) && !matches!(&event,InputEvent::Keyboard{..}) {return;}
+        if (crate::lock::active() || self.lock_starting()) && !matches!(&event, InputEvent::Keyboard { .. }) {
+            return self.lock_pointer_event(event, None);
+        }
         match event {
             InputEvent::Keyboard { event, .. } => match self.keyboard_key_to_action::<B>(event) {
                 #[cfg(feature = "udev")]
@@ -1738,6 +1763,68 @@ impl AnvilState<UdevData> {
         handle.cancel(self);
     }
 
+}
+
+impl<BackendData: Backend> AnvilState<BackendData> {
+    // No desktop hit testing, constraints, gestures, drag grabs or snap
+    // controls run on this path. Absolute events use the named nested output
+    // or the bounding rectangle of the native monitor arrangement.
+    fn lock_pointer_event<B: InputBackend>(&mut self, event: InputEvent<B>, output_name: Option<&str>) {
+        if !crate::lock::secure() { return; }
+        let pointer = self.pointer.clone();
+        let current = pointer.current_location();
+        let (position, time) = match &event {
+            InputEvent::PointerMotion { event } => (current + event.delta(), event.time_msec()),
+            InputEvent::PointerMotionAbsolute { event } => {
+                let Some(area) = self.space.outputs()
+                    .filter(|o| output_name.is_none_or(|name| o.name() == name))
+                    .filter_map(|o| self.space.output_geometry(o))
+                    .filter(|r| !r.is_empty())
+                    .reduce(|a, b| a.merge(b)) else { return };
+                (event.position_transformed(area.size) + area.loc.to_f64(), event.time_msec())
+            }
+            InputEvent::PointerButton { event } => (current, event.time_msec()),
+            InputEvent::PointerAxis { event } => (current, event.time_msec()),
+            _ => return,
+        };
+        let location = self.clamp_coords(position);
+        let hit = self.space.outputs().find_map(|output| {
+            let rect = self.space.output_geometry(output)?;
+            if !rect.to_f64().contains(location) { return None; }
+            let lock = crate::lock::surface(output)?;
+            let target = PointerFocusTarget::from(lock.wl_surface().clone());
+            Some((target, rect.loc.to_f64()))
+        });
+        // Only a click grab originating on a live lock surface may continue.
+        if let Some(grab) = pointer.grab_start_data() {
+            if !grab.focus.as_ref().is_some_and(|(focus, _)| crate::lock::owns_pointer(focus)) {
+                self.reset_lock_pointer();
+            }
+        }
+        let serial = SCOUNTER.next_serial();
+        pointer.motion(self, hit, &MotionEvent { location, serial, time });
+        let Some(target) = pointer.current_focus().filter(crate::lock::owns_pointer) else {
+            pointer.frame(self);
+            return;
+        };
+        match event {
+            InputEvent::PointerButton { event } => {
+                self.taps = ModifierTaps::Idle;
+                let state = event.state();
+                let button = event.button_code();
+                if track_button(&mut self.pointer_buttons, button, state) {
+                    if state == input::ButtonState::Pressed {
+                        self.focus_lock_pointer(&target);
+                    }
+                    pointer.button(self, &ButtonEvent { button, state, serial: SCOUNTER.next_serial(), time });
+                }
+            }
+            InputEvent::PointerAxis { event } => return self.on_pointer_axis::<B>(event),
+            _ => (),
+        }
+        pointer.frame(self);
+    }
+
     fn clamp_coords(&self, pos: Point<f64, Logical>) -> Point<f64, Logical> {
         // Preserve the position on every valid output, including gaps in
         // virtual monitor layouts. Outside an edge pick the nearest display.
@@ -2090,6 +2177,20 @@ mod shortcut_tests {
         fn seat_state(&mut self) -> &mut SeatState<Self> {
             &mut self.0
         }
+    }
+
+    #[test]
+    fn pointer_release_cannot_cross_the_lock_boundary() {
+        use input::ButtonState::{Pressed, Released};
+        let mut buttons = vec![];
+        assert!(track_button(&mut buttons, 0x110, Pressed));
+        buttons.clear(); // lock or unlock
+        assert!(!track_button(&mut buttons, 0x110, Released));
+        assert!(track_button(&mut buttons, 0x110, Pressed));
+        assert!(track_button(&mut buttons, 0x111, Pressed));
+        assert!(track_button(&mut buttons, 0x110, Released));
+        assert!(track_button(&mut buttons, 0x111, Released));
+        assert!(buttons.is_empty());
     }
 
     #[test]

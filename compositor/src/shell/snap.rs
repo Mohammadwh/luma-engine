@@ -146,7 +146,7 @@ fn display_at(space: &Space<WindowElement>, point: Cursor) -> Option<(Rect, Rect
 
 // A restore rectangle holds the outer origin and the client size, matching
 // xdg_toplevel set_maximized / unset_maximized, even with server decorations.
-fn restore_rect(window: &WindowElement, next: Option<(Rect, Target)>) -> Option<Rect> {
+pub(super) fn restore_rect(window: &WindowElement, next: Option<(Rect, Target)>) -> Option<Rect> {
     with_states(window.wl_surface()?.as_ref(), |states| {
         let mut data = states.data_map.get::<RefCell<SurfaceData>>()?.borrow_mut();
         data.snap_target = next.map(|(_, target)| target);
@@ -190,7 +190,7 @@ pub(super) fn layout(
     Rectangle::new(loc, size)
 }
 
-fn minimum(top: &ToplevelSurface) -> Size<i32, Logical> {
+pub(super) fn minimum(top: &ToplevelSurface) -> Size<i32, Logical> {
     with_states(top.wl_surface(), |s| {
         s.cached_state
             .get::<SurfaceCachedState>()

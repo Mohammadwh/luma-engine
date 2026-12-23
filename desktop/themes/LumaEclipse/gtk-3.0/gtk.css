@@ -1,19 +1,36 @@
 /* Preserve GTK's built-in Adwaita widgets. GSettings supplies button order. */
 @import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-dark.css");
 
+/* Match both Adwaita selectors. Without :backdrop its gray background wins
+   whenever another surface (including Snip) takes the keyboard focus. */
 headerbar,
-.titlebar:not(headerbar) {
-  background-color: #172533;
-  background-image: linear-gradient(to bottom, #1d3040, #172533);
-  color: #f4f8fc;
-  border-bottom-color: #30475b;
+headerbar:backdrop,
+.titlebar:not(headerbar),
+.titlebar:not(headerbar):backdrop {
+  background-color: #0e1722;
+  background-image: none;
+  color: #f4f2ff;
+  box-shadow: none;
+  border-bottom-color: rgba(204, 201, 225, 0.16);
   padding-right: 0;
+}
+
+headerbar:backdrop,
+.titlebar:not(headerbar):backdrop {
+  color: #bcbfce;
 }
 
 /* A default titlebar has no application toolbar to accommodate. */
 headerbar.default-decoration,
 .default-decoration.titlebar:not(headerbar) {
+  min-height: 36px;
   padding: 0 0 0 6px;
+}
+
+headerbar.default-decoration .title,
+.default-decoration.titlebar:not(headerbar) .title {
+  font-weight: 500;
+  text-shadow: none;
 }
 
 /* Include stand-alone titlebutton nodes synthesized by GTK clients.
@@ -44,6 +61,16 @@ headerbar button.titlebutton.close,
   background-repeat: no-repeat;
   background-size: 16px 16px;
   transition: background-color 80ms ease-out;
+}
+
+/* GTK 3 inserts a six-pixel GtkBox gap between its caption buttons.
+   Keep the 46px pitch and continuous hit areas of Luma's default frame.
+   Never adjust spacing between toolbar controls in custom header bars. */
+headerbar.default-decoration button.titlebutton + button.titlebutton:dir(ltr) {
+  margin-left: -6px;
+}
+headerbar.default-decoration button.titlebutton + button.titlebutton:dir(rtl) {
+  margin-right: -6px;
 }
 
 /* Replace only the four caption symbols. Other buttons retain their icons. */

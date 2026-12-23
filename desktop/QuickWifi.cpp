@@ -17,6 +17,7 @@ constexpr auto connection = "org.freedesktop.NetworkManager.Settings.Connection"
 constexpr auto properties = "org.freedesktop.DBus.Properties";
 constexpr auto wireless = "802-11-wireless";
 constexpr auto security = "802-11-wireless-security";
+constexpr int scanDelayMs = 3200;
 using Path = QDBusObjectPath;
 using Paths = QList<Path>;
 
@@ -69,11 +70,13 @@ QuickWifi::QuickWifi(QDBusConnection bus, QObject *parent)
         connect(watch, &QDBusServiceWatcher::serviceOwnerChanged, this, &QuickWifi::refresh);
         for (const auto signal : {"DeviceAdded", "DeviceRemoved"})
             m_bus.connect(manager, root, manager, signal, this, SLOT(refresh()));
+        m_bus.connect(manager, {}, device, "StateChanged", this, SLOT(refresh()));
     }
     m_scanPoll.setInterval(900);
     connect(&m_scanPoll, &QTimer::timeout, this, [this] {
         if (--m_polls <= 0) {
-            endScan("The adapter did not finish scanning. Try refreshing or reconnecting the adapter.");
+            endScan(m_networks.isEmpty() ? "No scan results received. Try scanning again."
+                                         : "No new scan results yet. Showing the previous networks.");
             emit changed();
         }
         refresh();
@@ -131,11 +134,15 @@ void QuickWifi::update(const Objects &all, const QMap<QString, Settings> &profil
     m_device.clear();
     m_adapter.clear();
     m_links.clear();
+    m_devices.clear();
     m_adapters.clear();
     m_adapterIssue.clear();
     m_wired = false;
     bool connected = false;
-    bool detected = false;
+    const bool networking = settings.value("NetworkingEnabled").toBool();
+    const bool hardware = settings.value("WirelessHardwareEnabled").toBool();
+    const bool radioOn = settings.value("WirelessEnabled").toBool();
+    const auto radios = std::count_if(all.cbegin(), all.cend(), [](const Settings &s) { return s.contains(radio); });
     int rank = -1;
     const auto primary = settings.value("PrimaryConnection").value<Path>().path();
     for (const auto &[path, interfaces] : all.asKeyValueRange()) {
@@ -146,9 +153,28 @@ void QuickWifi::update(const Objects &all, const QMap<QString, Settings> &profil
         const auto driver = data.value("Driver").toString();
         const auto status = data.value("State").toUInt();
         const bool up = status == 100; // NM_DEVICE_STATE_ACTIVATED
+        const bool activeOrStarting = status >= 40 && status <= 100;
+        const bool managed = data.value("Managed").toBool() && status != 10;
+        const bool missing = data.value("FirmwareMissing").toBool();
+        const bool controlsRadio = isWifi && radios == 1;
+        const bool canToggle = managed && networking && !missing && status != 110
+                               && (!isWifi || (hardware && (radioOn || controlsRadio)));
+        // A disconnected device may still be enabled (e.g. no Ethernet carrier).
+        // With a single WLAN the adapter switch mirrors the actual radio switch.
+        const bool enabled = managed && networking && !missing && (!isWifi || (hardware && radioOn))
+                             && (controlsRadio || activeOrStarting || data.value("Autoconnect", true).toBool());
+        const bool unplugged = !isWifi && !interfaces.value("org.freedesktop.NetworkManager.Device.Wired")
+                                               .value("Carrier", status != 20).toBool();
+        const QString label = !managed ? "Unmanaged" : !networking ? "Networking disabled" :
+                              missing ? "Firmware missing" : isWifi && !hardware ? "Hardware blocked" :
+                              status == 110 ? "Disconnecting…" : !enabled ? "Disabled" : up ? "Connected" :
+                              activeOrStarting ? "Connecting…" : unplugged ? "Cable unplugged" :
+                              status == 20 ? "Unavailable" : "Disconnected";
+        m_devices.insert(id, {path.path(), isWifi, controlsRadio, enabled, activeOrStarting, canToggle});
         const auto active = data.value("ActiveConnection").value<Path>().path();
         if (!isWifi && up) m_wired = true;
         QVariantMap link{{"id", id}, {"type", isWifi ? "Wi-Fi" : "Ethernet"},
+                         {"status", label}, {"enabled", enabled}, {"canToggle", canToggle},
                          {"connected", up}, {"primary", up && primary.size() > 1 && primary == active},
                          {"driver", driver}, {"mtu", data.value("Mtu").toUInt()},
                          {"speed", isWifi ? interfaces.value(radio).value("Bitrate").toUInt() / 1000 :
@@ -176,12 +202,10 @@ void QuickWifi::update(const Objects &all, const QMap<QString, Settings> &profil
             link.insert("dns", dns.join(", "));
         }
         m_links << link;
-        if (!isWifi) continue;
-        detected = true;
-        if (!data.value("Managed").toBool()) continue;
-        const auto label = driver.isEmpty() ? id : id + " · " + driver;
-        m_adapters << QVariantMap{{"id", id}, {"name", label}, {"connected", up}};
-        const int score = id == m_preferred ? 4 : up ? 3 : status >= 30 ? 2 : 1;
+        if (!isWifi || !managed) continue;
+        const auto name = driver.isEmpty() ? id : id + " · " + driver;
+        m_adapters << QVariantMap{{"id", id}, {"name", name}, {"connected", up}, {"enabled", enabled}};
+        const int score = !enabled ? 0 : id == m_preferred ? 4 : up ? 3 : status >= 30 ? 2 : 1;
         if (rank < score || (rank == score && path.path() == oldDevice)) {
             m_device = path.path();
             m_adapter = id;
@@ -190,35 +214,56 @@ void QuickWifi::update(const Objects &all, const QMap<QString, Settings> &profil
         }
     }
     if (m_adapter != m_preferred) m_preferred.clear();
-    m_available = !m_device.isEmpty() && settings.value("WirelessHardwareEnabled").toBool()
-                  && settings.value("NetworkingEnabled").toBool();
-    m_enabled = m_available && settings.value("WirelessEnabled").toBool();
+    m_available = !m_device.isEmpty() && hardware && networking;
+    m_enabled = m_available && radioOn;
     const auto interfaces = m_device.isEmpty() ? Settings{} : all.value(Path(m_device));
     const auto wifi = interfaces.value(radio);
     const auto last = wifi.value("LastScan", -1).toLongLong();
-    if (m_device.isEmpty()) m_adapterIssue = detected ? "Wi-Fi is not managed by NetworkManager." :
+    const auto state = interfaces.value(device).value("State").toUInt();
+    const bool usable = m_enabled && m_devices.value(m_adapter).enabled;
+    if (m_device.isEmpty()) m_adapterIssue = radios ? "Wi-Fi is not managed by NetworkManager." :
                                                       "No Wi-Fi adapter detected.";
-    else if (!settings.value("NetworkingEnabled").toBool()) m_adapterIssue = "Networking is disabled.";
-    else if (!settings.value("WirelessHardwareEnabled").toBool()) m_adapterIssue = "Wi-Fi is blocked by a hardware switch.";
+    else if (!networking) m_adapterIssue = "Networking is disabled.";
+    else if (!hardware) m_adapterIssue = "Wi-Fi is blocked by a hardware switch.";
     else if (interfaces.value(device).value("FirmwareMissing").toBool()) m_adapterIssue = "The Wi-Fi adapter needs firmware.";
-    else if (m_enabled && interfaces.value(device).value("State").toUInt() < 30) m_adapterIssue = "Waiting for the Wi-Fi adapter.";
-    if (!m_enabled || m_device != oldDevice) endScan();
-    else if (last >= 0 && last != m_lastScan) {
+    else if (m_enabled && !usable) m_adapterIssue = "Enable a Wi-Fi adapter to scan.";
+    else if (m_enabled && state != 30 && state != 100) m_adapterIssue = "Waiting for the Wi-Fi adapter.";
+    // Some backends publish fresh APs without advancing LastScan. Signal
+    // fluctuations and expired entries alone are not evidence of a new scan.
+    const auto paths = qdbus_cast<Paths>(wifi.value("AccessPoints"));
+    QMap<QString, qint64> seen;
+    bool fresh = last >= 0 && last > m_lastScan;
+    if (usable) {
+        for (const auto &path : paths) {
+            const auto data = all.value(path).value(ap);
+            if (data.isEmpty()) continue;
+            const auto stamp = data.value("LastSeen", -1).toLongLong();
+            if (!m_lastSeen.contains(path.path()) || stamp > m_lastSeen.value(path.path())) fresh = true;
+            seen.insert(path.path(), stamp);
+        }
+    }
+    m_lastSeen = std::move(seen);
+    if (!canScan() || m_device != oldDevice) {
+        endScan();
+        m_sinceScan.invalidate();
+    } else if (fresh && !m_scanQueued) {
         const bool pendingScan = m_scanning;
         endScan();
-        // Some drivers publish access points just after the LastScan timestamp.
-        if (pendingScan && !m_private) QTimer::singleShot(1100, this, &QuickWifi::refresh);
+        if (pendingScan && !m_private) {
+            m_sinceScan.start();
+            QTimer::singleShot(1100, this, &QuickWifi::refresh);
+        }
     }
     m_lastScan = last;
     m_points.clear();
     m_ssid.clear();
     m_networks.clear();
-    if (m_enabled) {
+    if (usable) {
         const auto active = wifi.value("ActiveAccessPoint").value<Path>();
         const auto available = qdbus_cast<Paths>(interfaces.value(device).value("AvailableConnections"));
         // Keep legitimate Persian joiners while excluding text direction overrides.
         static const QRegularExpression unsafe(R"([\p{Cc}\x{061c}\x{200b}\x{200e}\x{200f}\x{2028}-\x{202e}\x{2066}-\x{2069}\x{feff}])");
-        for (const auto &path : qdbus_cast<Paths>(wifi.value("AccessPoints"))) {
+        for (const auto &path : paths) {
             const auto data = all.value(path).value(ap);
             const auto bytes = data.value("Ssid").toByteArray();
             const auto name = QString::fromUtf8(bytes);
@@ -269,7 +314,7 @@ void QuickWifi::update(const Objects &all, const QMap<QString, Settings> &profil
 void QuickWifi::selectAdapter(const QString &id) {
     if (m_busy || id == m_adapter || m_private) return;
     for (const auto &item : std::as_const(m_adapters)) {
-        if (item.toMap().value("id") != id) continue;
+        if (item.toMap().value("id") != id || !item.toMap().value("enabled").toBool()) continue;
         m_preferred = id;
         m_selecting = true;
         endScan();
@@ -283,18 +328,36 @@ void QuickWifi::endScan(const QString &issue) {
     m_scanIssue = issue;
     m_scanPoll.stop();
     m_scanning = false;
+    m_scanQueued = false;
 }
 
 void QuickWifi::scan() {
-    if (m_private || m_busy || m_scanning || m_selecting || !m_enabled) return;
+    if (m_private || m_busy || m_scanning || m_selecting || !canScan()) return;
     m_scanning = true;
     m_scanIssue.clear();
+    const auto token = ++m_scanToken;
+    // Queue rapid repeat clicks instead of racing a scan that's just finished.
+    const auto delay = m_sinceScan.isValid() ? qMax<qint64>(0, scanDelayMs - m_sinceScan.elapsed()) : 0;
+    m_scanQueued = delay > 0;
     emit changed();
-    call(this, m_bus, m_device, radio, "RequestScan", {QVariantMap{}}, [this, token = ++m_scanToken](const QDBusMessage &reply) {
+    if (delay) QTimer::singleShot(int(delay), this, [this, token] { requestScan(token, false); });
+    else requestScan(token, false);
+}
+
+void QuickWifi::requestScan(quint64 token, bool retry) {
+    if (token != m_scanToken || !m_scanning || !canScan()) return;
+    m_scanQueued = false;
+    call(this, m_bus, m_device, radio, "RequestScan", {QVariantMap{}}, [this, token, retry](const QDBusMessage &reply) {
         if (token != m_scanToken || !m_scanning) return;
         if (reply.type() != QDBusMessage::ReplyMessage) {
             const auto error = reply.errorName();
             const bool denied = error.endsWith("PermissionDenied") || error.endsWith("AccessDenied");
+            if (!retry && (error.endsWith(".NotAllowed") || error.endsWith(".Busy") ||
+                           error.endsWith(".ScanInProgress"))) {
+                QTimer::singleShot(scanDelayMs, this, [this, token] { requestScan(token, true); });
+                refresh();
+                return;
+            }
             endScan(denied ? "NetworkManager denied this scan. Check network permissions."
                            : "The adapter could not scan yet. Wait a few seconds and refresh.");
             emit changed();
@@ -316,9 +379,10 @@ void QuickWifi::finish(const QString &error) {
 
 void QuickWifi::toggle() {
     if (m_private || !m_available || m_busy) return;
+    endScan();
     m_busy = true;
-    emit changed();
     const bool turnOn = !m_enabled;
+    emit changed();
     call(this, m_bus, root, properties, "Set", {manager, "WirelessEnabled", QVariant::fromValue(QDBusVariant(turnOn))},
          [this, turnOn](const QDBusMessage &reply) {
         if (reply.type() != QDBusMessage::ReplyMessage)
@@ -328,8 +392,34 @@ void QuickWifi::toggle() {
     });
 }
 
+void QuickWifi::setAdapterEnabled(const QString &id, bool enabled) {
+    if (m_private || m_busy || m_selecting || !m_devices.contains(id)) return;
+    const auto adapter = m_devices.value(id);
+    if (!adapter.canToggle || adapter.enabled == enabled) return;
+    if (adapter.controlsRadio) return toggle();
+    if (adapter.wifi && adapter.path == m_device) endScan();
+    m_busy = true;
+    emit changed();
+    // Disconnect blocks automatic reconnection on this device. For an idle
+    // device (including an unplugged Ethernet port), change the device policy
+    // directly. Do not edit saved profiles or disable networking globally.
+    const auto done = [this, id, enabled](const QDBusMessage &reply) {
+        if (reply.type() != QDBusMessage::ReplyMessage)
+            return finish(QString("Could not %1 %2. Check network permissions and adapter status.")
+                          .arg(enabled ? "enable" : "disable", id));
+        finish();
+        QTimer::singleShot(600, this, &QuickWifi::refresh);
+    };
+    if (!enabled && adapter.active)
+        call(this, m_bus, adapter.path, device, "Disconnect", {}, done);
+    else
+        call(this, m_bus, adapter.path, properties, "Set",
+             {device, "Autoconnect", QVariant::fromValue(QDBusVariant(enabled))}, done);
+}
+
 void QuickWifi::disconnectWifi() {
     if (m_private || m_busy || m_selecting || !m_enabled || m_ssid.isEmpty()) return;
+    endScan();
     m_busy = true;
     emit changed();
     call(this, m_bus, m_device, device, "Disconnect", {}, [this](const QDBusMessage &reply) {
@@ -368,6 +458,7 @@ void QuickWifi::join(const QString &name, const QString &passphrase, bool autoCo
         args << QVariant::fromValue(config) << object(m_device) << object(point.path)
              << QVariantMap{{"persist", "volatile"}};
     }
+    endScan();
     m_busy = true;
     emit changed();
     call(this, m_bus, root, manager, saved ? "ActivateConnection" : "AddAndActivateConnection2", args,

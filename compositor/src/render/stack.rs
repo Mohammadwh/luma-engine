@@ -24,6 +24,7 @@ type Item<R> = Out<R, WindowRenderElement<R>>;
 
 #[derive(PartialEq, Clone)]
 struct Stamp {
+    clip: Option<super::corners::Clip>,
     id: Id,
     commit: CommitCounter,
     rect: Rect,
@@ -38,7 +39,7 @@ struct Entry {
     revision: CommitCounter,
     pane: super::material::Backdrop,
     color: [f32; 4],
-    optics: [f32; 4],
+    optics: [f32; 3],
 }
 #[derive(Default)]
 pub(super) struct Cache {
@@ -151,6 +152,10 @@ impl Cache {
         let mut old = std::mem::take(&mut self.entries);
         for (index, element) in items.iter_mut().enumerate().rev() {
             let mut stamp = Stamp {
+                clip: match element {
+                    Out::Motion(m) => m.corners.as_ref().map(|(clip, _)| *clip),
+                    _ => None,
+                },
                 id: element.id().clone(),
                 commit: element.current_commit(),
                 rect: element.geometry(scale),
@@ -315,7 +320,6 @@ mod tests {
         let mut target: GlesRenderbuffer = r.create_buffer(fmt, pixels).unwrap();
         let face = Id::new();
         let mut rev = None;
-        let mut last = 0;
         let mut rear_id = Id::new();
         for (step, rgb) in [
             [210, 8, 8, 255],
@@ -365,10 +369,10 @@ mod tests {
                     region: [0., 0., 1., 1.],
                     pane: [96., 96., 12., 1.],
                 },
-                optics: [0.3, 0.7, if step >= 3 { 0. } else { 1. }, 0.],
+                optics: [0.3, 0.7, 0.],
             };
             let mut items: Vec<Item<GlesRenderer>> = vec![
-                Out::Motion(MotionElement::new(Source::Test(front), Some(mat))),
+                Out::Motion(MotionElement::new(Source::Snapshot(front), Some(mat))),
                 Out::Card(rear),
             ];
             cache.refresh(&mut r, &mut items, size, 1.0.into());
@@ -406,12 +410,6 @@ mod tests {
             assert!(top[ch] > top[(ch + 1) % 3] + 22, "wrong layer: {top:?}");
             assert_eq!(read(6, 23), rgb, "transparent area tinted");
             assert_eq!(read(89, 23), [255; 4], "text tinted");
-            if step == 0 {
-                last = top[0];
-            }
-            if step == 3 {
-                assert!(top[0] < last, "native and external strength");
-            }
         }
     }
 }

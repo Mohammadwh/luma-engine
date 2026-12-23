@@ -245,6 +245,12 @@ impl Capture {
         self.source = None;
     }
 
+    pub(crate) fn busy_for_reload(&self) -> bool {
+        self.next.is_some() || self.picker.is_some() || self.writer.is_some()
+            || self.result.is_some() || self.saving.is_some() || self.source.is_some()
+            || self.video.is_some() || self.cast.is_some()
+    }
+
     pub(crate) fn status(&self) -> [u8; 6] {
         let mut status = [b'R', 0, 0, 0, 0, 0];
         if let Some(video) = &self.video {

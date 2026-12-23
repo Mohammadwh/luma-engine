@@ -3,6 +3,15 @@
 use crate::incidents::{report, Incident};
 use crate::{screenshot::cast::{Broker, Connection}, state::Backend, AnvilState};
 
+#[path = "shell_program.rs"]
+mod shell_program;
+#[path = "reload.rs"]
+pub mod reload;
+
+pub(crate) fn desktop_root() -> Option<PathBuf> {
+    let exe = shell_program::selected()?;
+    Some(exe.parent()?.parent()?.to_path_buf())
+}
 #[path = "history_paste.rs"]
 mod history_paste;
 #[path = "smart_language.rs"]
@@ -40,7 +49,10 @@ pub struct Session {
     preview: bool,
     activation_theme: bool,
     lock_notified: bool,
+    last_lock_ms: Option<u64>,
     shell: PathBuf,
+    check_update: Instant,
+    pending_update: Option<(u64,u64)>,
     last_tasks: Vec<u8>,
     last_bar: Vec<u8>,
     last_fullscreen: Vec<u8>,
@@ -332,7 +344,7 @@ impl Session {
             PathBuf::from(runtime).join(format!("luma-{}-{}.sock", socket, std::process::id()));
         let ctl = UnixDatagram::bind(&path)?;
         ctl.set_nonblocking(true)?;
-        let executable = env::current_exe()?.with_file_name("luma-desktop");
+        let executable = shell_program::initial()?;
         let cast_enabled = native || (env::var("LUMA_PRIVATE_PREVIEW").as_deref() == Ok("1")
             && env::var("LUMA_TEST_CAST").as_deref() == Ok("1"));
         let mut cast_recovery = cast_enabled.then(Recovery::default);
@@ -358,7 +370,9 @@ impl Session {
             warn!(%err, "Taskbar previews unavailable");
         }
         let child = command
+            .env("LUMA_SHELL_API", "1")
             .env("LUMA_NATIVE_SESSION", if native { "1" } else { "0" })
+            .env("LUMA_RELOAD_SUPPORTED", if native { "1" } else { "0" })
             .arg("--shell")
             .spawn()
             .inspect_err(|_| {
@@ -382,6 +396,8 @@ impl Session {
             #[cfg(feature="xwayland")]
             game_cursor: Default::default(),
             shell,
+            check_update: Instant::now(),
+            pending_update: None,
             last_tasks: Vec::new(),
             last_bar: Vec::new(),
             last_fullscreen: Vec::new(),
@@ -392,6 +408,7 @@ impl Session {
             path,
             activation_theme: theme.is_some(),
             lock_notified: false,
+            last_lock_ms: None,
             ctl,
             child: Some(child),
             native,
@@ -455,33 +472,57 @@ impl Session {
     fn supervise_shell<B: Backend>(&mut self, state: &mut AnvilState<B>) {
         let now = Instant::now();
         if let Some(child) = &mut self.child {
-            let Ok(Some(status)) = child.try_wait() else { return };
-            // Respect deliberate exits and surface failures in isolated test runs.
-            if status.success() || self.preview {
+            let Ok(Some(status)) = child.try_wait() else {
+                if self.check_update.elapsed() >= Duration::from_secs(5) {
+                    self.check_update = now;
+                    if crate::render::refresh_shader() {
+                        for output in state.space.outputs() {
+                            state.backend_data.reset_buffers(output);
+                        }
+                    }
+                    // Require a stable replacement across two probes. The shell
+                    // can defer this request during capture, a popup or sleep.
+                    let update = shell_program::replacement(child.id());
+                    if update.is_some() && self.pending_update == update && state.capture.status()[1] == 0 {
+                        let _ = self.ctl.send_to(b"shell-update", &self.shell);
+                    }
+                    self.pending_update = update;
+                }
+                return;
+            };
+            // 75 is reserved for an orderly, shell-only restart. Never treat
+            // this as logout, a crash or a failed private session test.
+            let planned = status.code() == Some(75);
+            if !planned && (status.success() || self.preview) {
                 info!(?status, "Desktop shell exited");
                 state.running.store(false, Ordering::SeqCst);
                 return;
             }
             self.child = None;
             let _ = fs::remove_file(&self.shell);
-            let delay = self.recovery.failed(now);
-            report("shell", Incident::Exit(status), self.recovery.restarts);
-            error!(?status, ?delay, "Desktop shell crashed, preserving session and restarting");
-            return;
+            self.pending_update = None;
+            if !planned {
+                let delay = self.recovery.failed(now);
+                report("shell", Incident::Exit(status), self.recovery.restarts);
+                error!(?status, ?delay, "Desktop shell crashed, preserving session and restarting");
+                return;
+            }
+            info!("Restarting desktop shell, preserving session");
         }
         if !self.recovery.ready(now) {
             return;
         }
         let result = (|| -> io::Result<Child> {
             let socket = state.socket_name.as_deref().ok_or(io::ErrorKind::NotFound)?;
-            // Resolve again after updates, so we restart the same session build.
-            let program = env::current_exe()?.with_file_name("luma-desktop");
+            let program = shell_program::program()?;
             let mut cmd = client(socket, state.x11_display(), &program, &self.path);
             state.thumbnails = Default::default();
             if let Err(err) = state.thumbnails.attach(&mut cmd) {
                 warn!(%err, "Taskbar previews unavailable");
             }
-            cmd.env("LUMA_NATIVE_SESSION", if self.native { "1" } else { "0" })
+            cmd.env("LUMA_SHELL_API", "1")
+                .env("LUMA_NATIVE_SESSION", if self.native { "1" } else { "0" })
+                .env("LUMA_RELOAD_SUPPORTED", if self.native { "1" } else { "0" })
                 .arg("--shell")
                 .spawn()
         })();
@@ -508,6 +549,7 @@ impl Session {
     pub fn dispatch<B: Backend>(&mut self, state: &mut AnvilState<B>) {
         state.lock_tick();
         if crate::lock::active() {
+            self.last_lock_ms = Some(state.clock.now().as_millis() as u64);
             self.paste = Default::default();
             state.current_selection = 0;
             if crate::lock::secure() && !self.lock_notified {
@@ -620,7 +662,8 @@ impl Session {
                     if let Some(prefs) = crate::effects::Effects::parse(data) {
                         // Switching between native and composited surfaces changes
                         // damage history even if clients keep the same buffer.
-                        if state.effects.glass != prefs.glass ||
+                        if state.effects.radius != prefs.radius ||
+                            state.effects.glass != prefs.glass ||
                             (state.effects.bar_finish == 3) != (prefs.bar_finish == 3) {
                             for output in state.space.outputs() {
                                 state.backend_data.reset_buffers(output);
@@ -674,6 +717,36 @@ impl Session {
                     state.peek(false);
                     state.start_locker();
                 }
+                request if (is_shell && self.native && request.starts_with(b"reload-compositor"))
+                    || (preview && request.starts_with(b"test-reload-compositor")) => {
+                    let prefix = if preview { b"test-reload-compositor".len() } else { b"reload-compositor".len() };
+                    let reason: &[u8] = if !reload::fresh(&request[prefix..], state.clock.now().as_millis() as u64, self.last_lock_ms)
+                        || state.locker.is_some() || crate::lock::active()
+                        || state.capture.busy_for_reload() || !state.backend_data.can_reload() {
+                        b"busy"
+                    } else if state.policy.has_clients(&state.space) {
+                        b"windows"
+                    } else if !reload::schedule(self.native) {
+                        b"unavailable"
+                    } else {
+                        if preview {
+                            if let Some(peer) = from.as_pathname() {
+                                let _ = self.ctl.send_to(b"ready", peer);
+                            }
+                        }
+                        info!("Restarting compositor in the current login");
+                        state.running.store(false, Ordering::SeqCst);
+                        return;
+                    };
+                    if preview {
+                        if let Some(peer) = from.as_pathname() {
+                            let _ = self.ctl.send_to(reason, peer);
+                        }
+                    } else {
+                        let _ = self.ctl.send_to(&[b"reload-".as_slice(), reason].concat(), shell);
+                    }
+                    continue;
+                }
                 b"logout" if is_shell => {
                     state.running.store(false, Ordering::SeqCst);
                     return;
@@ -694,6 +767,22 @@ impl Session {
                 b"desktop" if is_shell || preview => state.toggle_desktop(),
                 b"power" => state.panel_action = Some(b'P'),
                 // The automated capture probe is absent from real sessions.
+                b"test-shell-ready" if preview => {
+                    // The client socket is bound before the panel reserves its
+                    // work area. Snap Assist uses the final, reserved geometry.
+                    let ready = !self.last_tasks.is_empty() && state.space.outputs().any(|o| {
+                        crate::policy::work_area(&state.space, o)
+                            .zip(state.space.output_geometry(o))
+                            .is_some_and(|(work, full)| work.size.h < full.size.h)
+                    });
+                    if let Some(p) = from.as_pathname() {
+                        let _ = self.ctl.send_to(&[if ready { b'1' } else { b'0' }], p);
+                    }
+                    continue;
+                }
+                b"test-shell-restart" if preview => {
+                    let _ = self.ctl.send_to(b"shell-update", shell);
+                }
                 b"test-lock" if preview => state.start_locker(),
                 b"test-print" if preview => state.request_screenshot(),
                 b"test-layout-fix" if preview => state.panel_action = Some(0xb1),
@@ -765,7 +854,12 @@ impl Session {
                             layout,
                             ..crate::state::keyboard_config()
                         };
-                        if valid && keyboard.set_xkb_config(state, config).is_ok() {
+                        // A new shell always resends the layout list. Acknowledge
+                        // it without resetting XKB or forgetting app-specific groups.
+                        if valid && state.layout_codes == layout {
+                            let _ = self.ctl.send_to(&packet[..len], shell);
+                        } else if valid && keyboard.set_xkb_config(state, config).is_ok() {
+                            state.layout_codes = layout.to_owned();
                             self.language = Default::default();
                             let _ = self.ctl.send_to(&packet[..len], shell);
                         } else {
@@ -830,7 +924,7 @@ impl<B: Backend> AnvilState<B> {
         {
             return;
         }
-        let Ok(exe) = env::current_exe() else { return };
+        let Ok(exe) = shell_program::program() else { return };
         let Some(runtime) = env::var_os("XDG_RUNTIME_DIR") else {
             return;
         };
@@ -839,7 +933,7 @@ impl<B: Backend> AnvilState<B> {
         match client(
             &socket,
             self.x11_display(),
-            &exe.with_file_name("luma-desktop"),
+            &exe,
             &path,
         )
         .arg(format!("--{id}"))

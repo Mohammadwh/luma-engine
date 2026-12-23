@@ -93,6 +93,21 @@ class LoginThemeTest(unittest.TestCase):
         for path, content in before.items():
             self.assertEqual(path.read_bytes(), content)
 
+    def test_existing_profile_adds_only_daily_photo(self):
+        self.invoke("activate")
+        slot = self.slots / "spotlight.jpg"
+        slot.unlink()
+        photo = self.slots / "background.jpg"
+        photo.write_bytes(b"keep mine")
+        self.invoke("prepare-spotlight")
+        self.assertEqual(slot.read_bytes(), b"")
+        self.assertEqual(photo.read_bytes(), b"keep mine")
+        slot.write_bytes(b"cached")
+        self.invoke("prepare-spotlight")
+        self.assertEqual(slot.read_bytes(), b"cached")
+        self.invoke("restore")
+        self.assertFalse(self.slots.exists())
+
     def test_roundtrip(self):
         self.invoke("activate")
         self.assertIn("SyncUid=1000", self.profile.read_text())

@@ -7,6 +7,11 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QDirIterator>
+#include <QThread>
+#include <memory>
+#include <optional>
+#include <utility>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
@@ -127,26 +132,52 @@ AppCatalog::AppCatalog() : privatePreview(qEnvironmentVariable("LUMA_PRIVATE_PRE
 
     QHash<QString, QString> executables, classes;
     const auto builtIns = entries.size();
-    GList *list = g_app_info_get_all();
-    for (auto *node = list; node; node = node->next) {
-        auto *app = G_APP_INFO(node->data);
-        if (!G_IS_DESKTOP_APP_INFO(app) || !g_app_info_should_show(app))
-            continue;
-        const auto desktop = QString::fromUtf8(g_app_info_get_id(app));
-        const auto id = "app:" + desktop;
-        const auto name = QString::fromUtf8(g_app_info_get_display_name(app)).simplified();
-        if (name.isEmpty() || desktop.isEmpty() || desktopIds.contains(id) ||
-            desktop == "luma-files.desktop" || desktop == "luma-settings.desktop" ||
-            desktop == "luma-photos.desktop" || desktop == "luma-wallpaper.desktop")
-            continue;
-        desktopIds.insert(id, desktop);
-        executables.insert(id, QFileInfo(QString::fromUtf8(g_app_info_get_executable(app))).fileName());
-        if (const auto *wmClass = g_desktop_app_info_get_startup_wm_class(G_DESKTOP_APP_INFO(app)))
-            classes.insert(id, QString::fromUtf8(wmClass));
-        entries.append(
-            QVariantMap{{"id", id}, {"name", name}, {"icon", iconUrl(g_app_info_get_icon(app))}});
+    // Enumerate the XDG roots in precedence order. A .desktop file in a
+    // subdirectory can change without invalidating GLib's directory cache.
+    // Always use GIO to validate entries, visibility, field codes and launch.
+    for (const auto &root : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation)) {
+        const QDir folder(QDir(root).filePath("applications"));
+        // Follow a missing applications directory up to the nearest existing
+        // parent, including fresh XDG_DATA_HOME / Flatpak export directories.
+        auto ancestor = folder.absolutePath();
+        while (!QFileInfo(ancestor).isDir()) {
+            const auto up = QFileInfo(ancestor).absolutePath();
+            if (up == ancestor) break;
+            ancestor = up;
+        }
+        watched.insert(ancestor);
+        if (!folder.exists()) continue;
+        QDirIterator files(folder.absolutePath(), QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot,
+                           QDirIterator::Subdirectories);
+        while (files.hasNext()) {
+            const auto path = files.next();
+            if (files.fileInfo().isDir()) {
+                watched.insert(path);
+                continue;
+            }
+            if (!path.endsWith(".desktop")) continue;
+            watched.insert(path);
+            const auto desktop = folder.relativeFilePath(path).replace('/', '-');
+            // Hidden=true in a higher-priority directory masks system copies.
+            if (desktopFiles.contains(desktop)) continue;
+            desktopFiles.insert(desktop, path);
+            if (desktop == "luma-files.desktop" || desktop == "luma-settings.desktop" ||
+                desktop == "luma-photos.desktop" || desktop == "luma-wallpaper.desktop")
+                continue;
+            g_autoptr(GDesktopAppInfo) info = g_desktop_app_info_new_from_filename(QFile::encodeName(path).constData());
+            if (!info || g_desktop_app_info_get_is_hidden(info) || !g_app_info_should_show(G_APP_INFO(info)))
+                continue;
+            auto *app = G_APP_INFO(info);
+            const auto id = "app:" + desktop;
+            const auto name = QString::fromUtf8(g_app_info_get_display_name(app)).simplified();
+            if (name.isEmpty()) continue;
+            desktopIds.insert(id, desktop);
+            executables.insert(id, QFileInfo(QString::fromUtf8(g_app_info_get_executable(app))).fileName());
+            if (const auto *wmClass = g_desktop_app_info_get_startup_wm_class(info))
+                classes.insert(id, QString::fromUtf8(wmClass));
+            entries.append(QVariantMap{{"id", id}, {"name", name}, {"icon", iconUrl(g_app_info_get_icon(app))}});
+        }
     }
-    g_list_free_full(list, g_object_unref);
     std::sort(entries.begin() + builtIns, entries.end(), [](const QVariant &a, const QVariant &b) {
         return a.toMap().value("name").toString().localeAwareCompare(
                    b.toMap().value("name").toString()) < 0;
@@ -375,13 +406,18 @@ bool AppCatalog::launch(const QString &id) const {
     if (programs.contains(id))
         return run(programs.value(id), {});
 
-    // Only IDs discovered by GIO can be launched. Never evaluate text from the search box.
+    // Only a desktop file from the current catalog may be launched, never search text.
     const auto desktop = desktopIds.value(id);
     if (desktop.isEmpty())
         return false;
-    auto *info = g_desktop_app_info_new(desktop.toUtf8().constData());
-    if (!info)
+    const auto path = desktopFiles.value(desktop);
+    if (path.isEmpty()) return false;
+    auto *info = g_desktop_app_info_new_from_filename(QFile::encodeName(path).constData());
+    if (!info) return false;
+    if (g_desktop_app_info_get_is_hidden(info) || !g_app_info_should_show(G_APP_INFO(info))) {
+        g_object_unref(info);
         return false;
+    }
     // Flatpak's exported Exec line forwards the caller's display even if
     // the activation service predates this session. Keep GIO responsible
     // for argument parsing and field codes. Never rewrite the export on disk.
@@ -437,4 +473,50 @@ int AppCatalog::battery() const {
             return capacity;
     }
     return -1;
+}
+
+LiveAppCatalog::LiveAppCatalog(QObject *parent) : QObject(parent) {
+    debounce.setSingleShot(true);
+    debounce.setInterval(225);
+    connect(&debounce, &QTimer::timeout, this, &LiveAppCatalog::refresh);
+    // Directory events catch create, remove, rename and atomic replacement.
+    // Watches on the actual files also catch edits made in place.
+    const auto schedule = [this] { debounce.start(); };
+    connect(&watcher, &QFileSystemWatcher::directoryChanged, this, schedule);
+    connect(&watcher, &QFileSystemWatcher::fileChanged, this, schedule);
+    watchPaths();
+}
+
+void LiveAppCatalog::watchPaths() {
+    const auto paths = watcher.files() + watcher.directories();
+    const QSet<QString> previous(paths.cbegin(), paths.cend());
+    const auto removed = previous - current.watched;
+    const auto added = current.watched - previous;
+    if (!removed.isEmpty()) watcher.removePaths(removed.values());
+    if (!added.isEmpty()) {
+        const auto failed = watcher.addPaths(added.values());
+        if (!failed.isEmpty())
+            qWarning() << "Could not monitor" << failed.size() << "application paths";
+    }
+}
+
+void LiveAppCatalog::refresh() {
+    debounce.stop();
+    if (scanning) {
+        pending = true;
+        return;
+    }
+    scanning = true;
+    auto result = std::make_shared<std::optional<AppCatalog>>();
+    auto *job = QThread::create([result] { result->emplace(); });
+    job->setParent(this);
+    connect(job, &QThread::finished, job, &QObject::deleteLater);
+    connect(job, &QThread::finished, this, [this, result] {
+        scanning = false;
+        current = std::move(**result);
+        watchPaths();
+        if (std::exchange(pending, false)) debounce.start();
+        emit changed();
+    });
+    job->start(QThread::LowPriority);
 }

@@ -11,7 +11,7 @@ Item {
     readonly property int thickness: Theme.options.barHeight ?? 48
     // A floating auto-hide layer takes no work area. Leave room when a menu
     // reveals it, without reserving the same space twice on a docked bar.
-    readonly property int free: !Theme.options.barAutoHide ? 0 : Math.max(0, Math.min(thickness,
+    readonly property int free: powerOpen || !Theme.options.barAutoHide ? 0 : Math.max(0, Math.min(thickness,
         thickness - (vertical ? Screen.width - width : Screen.height - height)))
     readonly property bool tasks: desk.popup === "tasks"
     readonly property bool tray: desk.popup === "tray"
@@ -33,6 +33,7 @@ Item {
         }
     }
     Rectangle {
+        objectName: "power-backdrop"
         anchors.fill: parent
         visible: overlay.powerOpen
         color: "#74060616"

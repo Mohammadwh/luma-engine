@@ -170,7 +170,7 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                     .decoration_mode
                     .map(|mode| mode == Mode::ServerSide)
                     .unwrap_or(false);
-                window.set_ssd(is_ssd);
+                window.set_ssd(is_ssd && !configure.state.states.contains(xdg_toplevel::State::Fullscreen));
             }
         }
     }
@@ -185,50 +185,36 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
             .capabilities
             .contains(xdg_toplevel::WmCapabilities::Fullscreen)
         {
-            // NOTE: This is only one part of the solution. We can set the
-            // location and configure size here, but the surface should be rendered fullscreen
-            // independently from its buffer size
             let wl_surface = surface.wl_surface();
-
-            let output_geometry =
-                fullscreen_output_geometry(wl_surface, wl_output.as_ref(), &mut self.space);
-
-            if let Some((output, geometry)) = output_geometry {
-                let client = match self.display_handle.get_client(wl_surface.id()) {
-                    Ok(client) => client,
-                    Err(_) => return,
-                };
-                for output in output.client_outputs(&client) {
-                    wl_output = Some(output);
+            let mapped = self.window_for_surface(wl_surface);
+            // Do not surface a minimized window or a different workspace.
+            let candidate = mapped.as_ref().or_else(|| {
+                self.policy.pending.iter().find(|w| w.wl_surface().as_deref() == Some(wl_surface))
+            });
+            if let Some((window, (output, geometry))) = candidate.and_then(|window| {
+                fullscreen_output_geometry(window, wl_output.as_ref(), &self.space,
+                    self.pointer.current_location()).map(|g| (window, g))
+            }) {
+                if let Ok(client) = self.display_handle.get_client(wl_surface.id()) {
+                    wl_output = output.client_outputs(&client).next();
                 }
-                let Some(window) = self.window_for_surface(wl_surface) else {
-                    if surface.is_initial_configure_sent() {
-                        surface.send_configure();
-                    }
-                    return;
-                };
-
                 if let (Some(loc), Some(area), Some(min)) = (
-                    self.space.element_location(&window),
-                    self.window_area(&window),
-                    snap::resizable_minimum(&window),
+                    self.space.element_location(window),
+                    self.window_area(window),
+                    snap::resizable_minimum(window),
                 ) {
                     let client = Rectangle::new(loc, window.0.geometry().size);
-                    WorkAreaFrame::new(&window, area, client, min).save(&window);
+                    WorkAreaFrame::new(window, area, client, min).save(window);
                 }
                 surface.with_pending_state(|state| {
                     state.states.set(xdg_toplevel::State::Fullscreen);
                     state.size = Some(geometry.size);
+                    state.bounds = Some(geometry.size);
                     state.fullscreen_output = wl_output;
                 });
-                output
-                    .user_data()
-                    .insert_if_missing(FullscreenSurface::default);
-                output
-                    .user_data()
-                    .get::<FullscreenSurface>()
-                    .unwrap()
-                    .set(window.clone());
+                if mapped.is_some() {
+                    output.user_data().get_or_insert(FullscreenSurface::default).set(window.clone());
+                }
                 trace!("Fullscreening: {:?}", window);
             }
         }
@@ -243,26 +229,54 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
-        if !surface
-            .current_state()
-            .states
-            .contains(xdg_toplevel::State::Fullscreen)
-        {
+        // A client may cancel fullscreen before the first configure, or
+        // before acknowledging the last one. Check the latest requested state.
+        use xdg_decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
+        let (full, maximized, decorated) = surface.with_pending_state(|state| {
+            (
+                state.states.contains(xdg_toplevel::State::Fullscreen),
+                state.states.contains(xdg_toplevel::State::Maximized),
+                state.decoration_mode == Some(Mode::ServerSide),
+            )
+        });
+        if !full {
             return;
         }
-
         let window = self.window_for_surface(surface.wl_surface());
-        let adjusted = window.as_ref().and_then(|window| {
-            let saved = WorkAreaFrame::take(window)?;
-            let area = self.window_area(window)?;
-            Some((saved.adjusted(area)?, area.size))
+        let target = window.clone().or_else(|| self.policy.unmapped(surface.wl_surface()));
+        let area = target.as_ref().and_then(|w| self.window_area(w));
+        let adjusted = window.as_ref().and_then(|w| {
+            let saved = WorkAreaFrame::take(w);
+            let area = area?;
+            if let Some(frame) = &saved {
+                if frame.maximized == maximized {
+                    return Some(frame.adjusted(area).unwrap_or(frame.client));
+                }
+            }
+            // Maximize can change while fullscreen. Never save the fullscreen
+            // buffer as the floating restore size, or include an SSD twice.
+            let header = if decorated { super::ssd::HEADER_BAR_HEIGHT } else { 0 };
+            let min = snap::minimum(&surface);
+            if maximized {
+                if let Some(frame) = saved {
+                    snap::restore_rect(w, Some((frame.client, snap::Target::Maximize)));
+                }
+                Some(snap::layout(area, snap::Target::Maximize, header, None, min))
+            } else if saved.is_some() {
+                let previous = snap::restore_rect(w, None);
+                Some(snap::layout(area, snap::Target::Restore, header, previous, min))
+            } else {
+                // A window that started fullscreen has no previous size.
+                // Let the client choose its ordinary size.
+                None
+            }
         });
         surface.with_pending_state(|state| {
             state.states.unset(xdg_toplevel::State::Fullscreen);
-            state.size = adjusted.map(|(rect, _)| rect.size);
-            if let Some((_, bounds)) = adjusted {
-                state.bounds = Some(bounds);
-            }
+            state.bounds = area.map(|rect| rect.size);
+            state.size = adjusted.map(|rect| rect.size).or_else(|| {
+                if maximized { state.bounds } else { None }
+            });
             state.fullscreen_output = None;
         });
         // The client may have released its wl_output, or unplugged the
@@ -278,13 +292,24 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                 }
             }
         }
-        if let (Some(window), Some((rect, _))) = (window, adjusted) {
+        if let (Some(window), Some(rect)) = (window, adjusted.or(area)) {
             self.space.map_element(window, rect.loc, false);
         }
-        surface.send_pending_configure();
+        if surface.is_initial_configure_sent() {
+            surface.send_configure();
+        }
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
+        // Fullscreen takes precedence. Remember maximize for restoration.
+        if surface.with_pending_state(|state| {
+            let full = state.states.contains(xdg_toplevel::State::Fullscreen);
+            if full { state.states.set(xdg_toplevel::State::Maximized); }
+            full
+        }) {
+            if surface.is_initial_configure_sent() { surface.send_configure(); }
+            return;
+        }
         let wl = surface.wl_surface();
         if let Some(window) = self
             .window_for_surface(wl)
@@ -321,6 +346,14 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
     }
 
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        if surface.with_pending_state(|state| {
+            let full = state.states.contains(xdg_toplevel::State::Fullscreen);
+            if full { state.states.unset(xdg_toplevel::State::Maximized); }
+            full
+        }) {
+            if surface.is_initial_configure_sent() { surface.send_configure(); }
+            return;
+        }
         let wl = surface.wl_surface();
         // A window can start maximized, with no saved free-floating geometry.
         if let Some(window) = self.window_for_surface(wl) {

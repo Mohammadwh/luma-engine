@@ -30,7 +30,9 @@ for relative in "${assets[@]}"; do
     if [[ -f "$target" ]] && ! cmp -s "$source" "$target"; then
         # Accept only known, unmodified GTK stylesheets from the previous release.
         case "$relative:$(sha256sum "$target" | cut -d' ' -f1)" in
-            gtk-3.0/gtk.css:be8c5fa9631803a12284f6932e4cde4d12de3576cad481a68692360fb1d84b71|gtk-4.0/gtk.css:101a996cfe4cf9cb671486a0689e20c287f2ea80862341ba11bc8984d8eac154) continue ;;
+            gtk-3.0/gtk.css:be8c5fa9631803a12284f6932e4cde4d12de3576cad481a68692360fb1d84b71|\
+            gtk-3.0/gtk.css:71e3e9857b0b57aabd1982fc87589df3ff7eaf818b19af24a535b41287a65eb9|\
+            gtk-4.0/gtk.css:101a996cfe4cf9cb671486a0689e20c287f2ea80862341ba11bc8984d8eac154) continue ;;
         esac
         echo "Refusing to replace a customized GTK theme file at $target." >&2
         exit 1

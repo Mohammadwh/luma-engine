@@ -13,7 +13,7 @@ class Tray;
 
 class Desk : public QObject {
     Q_OBJECT
-    Q_PROPERTY(QVariantList apps READ apps CONSTANT)
+    Q_PROPERTY(QVariantList apps READ apps NOTIFY appsChanged)
     Q_PROPERTY(QObject *workspaceProfiles READ workspaceProfiles CONSTANT)
     Q_PROPERTY(QString userName READ userName CONSTANT)
     Q_PROPERTY(QString powerChoice READ powerChoice NOTIFY popupChanged)
@@ -37,6 +37,7 @@ class Desk : public QObject {
     Q_PROPERTY(bool powerBusy READ powerBusy NOTIFY powerChanged)
     Q_PROPERTY(bool canSuspend READ canSuspend NOTIFY powerCapabilitiesChanged)
     Q_PROPERTY(bool canHibernate READ canHibernate NOTIFY powerCapabilitiesChanged)
+    Q_PROPERTY(bool canReloadCompositor READ canReloadCompositor CONSTANT)
     Q_PROPERTY(QString powerError READ powerError NOTIFY powerChanged)
     Q_PROPERTY(int visibleApps READ visibleApps NOTIFY workspaceChanged)
     Q_PROPERTY(int workspace READ workspace NOTIFY workspaceChanged)
@@ -53,6 +54,7 @@ class Desk : public QObject {
     bool barCovered(const QString &screen) const { return covered.contains("*") || covered.contains(screen); }
     void setInputPreferences(const QVariantMap &options);
     void setSessionTray(Tray *tray) { sessionTray = tray; }
+    Q_INVOKABLE void refreshApps();
     QVariantList apps() const { return catalog ? catalog->apps() : QVariantList{}; }
     QString userName() const;
     QString powerChoice() const { return choice; }
@@ -102,6 +104,8 @@ class Desk : public QObject {
     bool powerBusy() const { return powerPending; }
     bool canSuspend() const { return suspendAvailable; }
     bool canHibernate() const { return hibernateAvailable; }
+    bool canReloadCompositor() const { return catalog && qgetenv("LUMA_RELOAD_SUPPORTED") == "1"; }
+    void shellRestartResult(const QString &error) { setPowerState(error.isEmpty(), error); }
     Q_INVOKABLE void lockSession();
     QString powerError() const { return powerMessage; }
     Q_INVOKABLE bool available(const QString &id) const { return catalog && catalog->available(id); }
@@ -121,6 +125,9 @@ class Desk : public QObject {
     void fullscreenOutputsChanged();
     void gameModeChanged();
     void barCoverageChanged();
+    void appsChanged();
+    void shellUpdateRequested();
+    void shellRestartRequested();
     void tasksChanged();
     void workspaceChanged();
     void speechChanged();
@@ -148,9 +155,10 @@ class Desk : public QObject {
     QStringList pendingTargets;
     void activateTrayItem();
     Tray *sessionTray = nullptr;
-    std::unique_ptr<AppCatalog> catalog;
+    LiveAppCatalog *liveApps = nullptr;
+    AppCatalog *catalog = nullptr;
     WorkspaceProfiles *profiles = nullptr;
-    QTimer poll, power, previewLeave;
+    QTimer poll, power, previewLeave, reloadTimeout;
     bool overPin = false, overPreview = false;
     int recordState = 0; // 0 idle, 1 recording, 2 saving
     quint32 recordSeconds = 0;

@@ -1,0 +1,151 @@
+#!/usr/bin/python3 -I
+"""Fetch one Sunrise photo in the signed-in user session. Never run from SDDM."""
+import fcntl
+import io
+import json
+import os
+import signal
+import stat
+import time
+import urllib.parse as urls
+import urllib.request as web
+from http.client import HTTPException
+from pathlib import Path
+
+from PIL import Image
+
+# Microsoft Windows Spotlight. Placement parameters documented by ORelio:
+# https://github.com/ORelio/Spotlight-Downloader/blob/master/SpotlightAPI.md
+SPOTLIGHT = ("https://fd.api.iris.microsoft.com/v4/api/selection?"
+             "placement=88000820&bcnt=4&country=US&locale=en-US&fmt=json")
+BING = "https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=3&mkt=en-US"
+HOSTS = {"res.public.onecdn.static.microsoft", "img-prod-cms-rt-microsoft-com.akamaized.net",
+         "assets.msn.com", "img-s-msn-com.akamaized.net", "iris.assets.microsoft.com",
+         "cdn-dynmedia-1.microsoft.com", "cdn-dynmedia-2.microsoft.com", "images.msn.com"}
+LIMIT = 12 * 1024**2
+DAY = 86400
+ERRORS = (OSError, ValueError, TypeError, KeyError, AttributeError, HTTPException, RecursionError,
+          Image.DecompressionBombError)
+
+
+class NoRedirect(web.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise ValueError("Unexpected redirect")
+
+
+def allowed(url):
+    if not isinstance(url, str) or len(url) > 2048 or any(ord(c) < 33 for c in url):
+        return False
+    parsed = urls.urlsplit(url)
+    return (parsed.scheme == "https" and not parsed.fragment and
+            (parsed.netloc in HOSTS or (parsed.netloc == "www.bing.com" and parsed.path == "/th"
+                                        and parsed.query.startswith("id=OHR."))))
+
+
+def fetch(url, limit):
+    if url not in (SPOTLIGHT, BING) and not allowed(url):
+        raise ValueError("Untrusted image source")
+    request = web.Request(url, headers={"User-Agent": "Luma/0.15.0 (Spotlight)"})
+    with web.build_opener(NoRedirect).open(request, timeout=9) as response:
+        if response.status != 200:
+            raise ValueError("Unexpected response")
+        raw = response.read(limit + 1)
+        if not raw or len(raw) > limit:
+            raise ValueError("Invalid response size")
+        return raw
+
+
+def images(source, data):
+    if source == SPOTLIGHT:
+        for record in data.get("batchrsp", {}).get("items", [])[:4]:
+            try:
+                item = record["item"]
+                ad = (json.loads(item) if isinstance(item, str) else item)["ad"]
+                url = ad["image_fullscreen_001_landscape"]["u"]
+                if allowed(url):
+                    yield url
+            except ERRORS:
+                continue
+    else:
+        for row in data.get("images", [])[:3]:
+            url = row.get("url", "")
+            if isinstance(url, str) and url.startswith("/th?id=OHR."):
+                yield "https://www.bing.com" + url
+
+
+def photo(raw):
+    # Decode only raster photos in the unprivileged process. Repaint to
+    # remove metadata, profiles, thumbnails and any trailing data.
+    with Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "WEBP")) as img:
+        if not (960 <= img.width <= 8192 and 540 <= img.height <= 4608 and img.width > img.height
+                and img.width * img.height <= 24_000_000 and not getattr(img, "is_animated", False)):
+            raise ValueError("Expected a landscape photo")
+        img.thumbnail((3840, 2160), Image.Resampling.LANCZOS)
+        clean = Image.new("RGB", img.size)
+        clean.paste(img.convert("RGB"))
+        buf = io.BytesIO()
+        clean.save(buf, format="JPEG", quality=91)
+        if buf.tell() > LIMIT:
+            raise ValueError("Photo too large")
+        return buf.getvalue()
+
+
+def download(previous):
+    for source in (SPOTLIGHT, BING):
+        try:
+            catalog = json.loads(fetch(source, 2 * 1024**2))
+            for url in images(source, catalog):
+                try:
+                    result = photo(fetch(url, LIMIT))
+                except ERRORS:
+                    continue
+                if result != previous:
+                    return result
+        except ERRORS:
+            continue
+    return None
+
+
+def selected(directory):
+    raw = (directory / "appearance.ini").read_bytes()
+    prefix = b"[General]\nAppearance="
+    if not raw.startswith(prefix) or len(raw) > 8192:
+        return False
+    prefs = json.loads(urls.unquote_to_bytes(raw[len(prefix):]))
+    return prefs.get("Template") == 3 and prefs.get("Wallpaper") is False
+
+
+def refresh(directory):
+    # Only open an existing helper-provisioned slot. Serialize simultaneous
+    # requests from the shell and Settings. No user-provided filenames.
+    fd = os.open(directory/"spotlight.jpg", os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "r+b", buffering=0) as out:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1 or st.st_size > LIMIT:
+            return
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if (st.st_size and 0 <= time.time() - st.st_mtime < DAY) or not selected(directory):
+            return
+        old = out.read(LIMIT + 1)
+        new = download(old)
+        if not new or not selected(directory):
+            return
+        try:
+            if os.pwrite(fd, new, 0) != len(new):
+                raise OSError("Incomplete write")
+            os.ftruncate(fd, len(new))
+            os.fsync(fd)
+        except OSError:
+            os.pwrite(fd, old, 0)
+            os.ftruncate(fd, len(old))
+            raise
+
+
+if __name__ == "__main__":
+    if os.getuid() < 1000 or os.getenv("LUMA_PRIVATE_PREVIEW"):
+        raise SystemExit(1)
+    signal.alarm(55)
+    try:
+        refresh(Path("/var/lib/luma-login") / str(os.getuid()))
+    except ERRORS:
+        raise SystemExit(1)

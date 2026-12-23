@@ -35,7 +35,7 @@ Column {
         font.pixelSize: Theme.px(15)
     }
     component Caption: QuickLabel {
-        width: parent.width
+        width: parent ? parent.width : 0
         color: Theme.muted
         wrapMode: Text.Wrap
         elide: Text.ElideNone
@@ -180,6 +180,8 @@ Column {
             property string security
             property bool remember: false
             readonly property var choice: page.wifi.networks.find(n => n.name === selected)
+            readonly property bool canScan: page.wifi.enabled && (page.wifi.canScan ?? true)
+            readonly property string scanIssue: page.wifi.scanIssue ?? ""
             function closeEditor() {
                 password.clear()
                 selected = ""
@@ -214,7 +216,7 @@ Column {
                     highlighted: page.wifi.enabled
                     Toggle {
                         text: "Wi-Fi"
-                        enabled: page.wifi.available && !page.wifi.busy && !controls.airplane
+                        enabled: page.wifi.available && !page.wifi.busy
                         active: page.wifi.enabled
                         onClicked: page.wifi.toggle()
                     }
@@ -230,14 +232,14 @@ Column {
                             visible: page.wifi.adapters.length > 1
                             text: parent.highlighted ? "Selected" : "Use adapter"
                             framed: true
-                            enabled: !parent.highlighted && !page.wifi.busy
+                            enabled: !parent.highlighted && !page.wifi.busy && (parent.modelData.enabled ?? true)
                             onClicked: page.wifi.selectAdapter(parent.modelData.id)
                         }
                     }
                 }
                 Caption {
-                    visible: !!text
-                    text: page.wifi.scanIssue
+                    visible: !page.wifi.enabled && !!text
+                    text: net.scanIssue
                     color: Theme.tint
                 }
             }
@@ -263,13 +265,21 @@ Column {
                     id: link
                     required property var modelData
                     readonly property bool expanded: net.expanded === modelData.id
+                    readonly property bool wireless: modelData.type === "Wi-Fi"
                     Entry {
-                        glyph: link.modelData.type === "Ethernet" ? "ethernet" : "wifi"
+                        glyph: !link.wireless ? "ethernet" : link.modelData.enabled ? "wifi" : "wifi-off"
                         title: link.modelData.type + "  ·  " + link.modelData.id
-                        description: [link.modelData.connected ? "Connected" : "Disconnected",
+                        description: [link.modelData.status || (link.modelData.connected ? "Connected" : "Disconnected"),
                                       link.modelData.primary ? "Primary connection" : "",
                                       link.modelData.connected && link.modelData.speed ? link.modelData.speed + " Mbps" : ""].filter(Boolean).join("  ·  ")
                         highlighted: link.modelData.connected
+                        Toggle {
+                            objectName: "network-toggle-" + link.modelData.id
+                            text: link.modelData.type + " adapter " + link.modelData.id
+                            active: !!link.modelData.enabled
+                            enabled: !!link.modelData.canToggle && !page.wifi.busy
+                            onClicked: page.wifi.setAdapterEnabled(link.modelData.id, !active)
+                        }
                         QuickButton {
                             glyph: link.expanded ? "chevron-down" : "chevron-right"
                             text: "Properties of " + link.modelData.id
@@ -293,14 +303,20 @@ Column {
                 title: "Available networks"
                 description: page.wifi.scanning ? "Scanning…" : page.wifi.busy ? "Updating connection…" : page.wifi.adapterId
                 QuickButton {
+                    objectName: "network-scan"
                     text: "Scan"
                     primary: true
-                    enabled: !page.wifi.busy && !page.wifi.scanning
+                    enabled: net.canScan && !page.wifi.busy && !page.wifi.scanning
                     onClicked: page.wifi.scan()
                 }
             }
             Caption {
-                visible: page.wifi.enabled && !page.wifi.networks.length && !page.wifi.scanning
+                visible: page.wifi.enabled && !!text
+                text: net.scanIssue
+                color: Theme.tint
+            }
+            Caption {
+                visible: net.canScan && !net.scanIssue && !page.wifi.networks.length && !page.wifi.scanning && !page.wifi.busy
                 text: "No networks found. Make sure the hotspot is broadcasting on a band supported by this adapter, then scan again."
             }
             // Keep the editor outside the renewing device model so updates cannot interrupt typing.

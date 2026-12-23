@@ -38,6 +38,17 @@ private slots:
             QVERIFY(!encode(bad).contains("Template"));
     }
 
+    void templateMotion() {
+        for (int id : {1,2}) {
+            const auto payload = [&](bool on, bool custom) {
+                return QJsonDocument::fromJson(LoginSettings::encoded({{"Template",id},{"Animated",on}},custom)).object();
+            };
+            QVERIFY(payload(true,false).value("Animated").toBool());
+            QVERIFY(!payload(false,false).value("Animated").toBool(true));
+            QVERIFY(!payload(true,true).contains("Animated"));
+        }
+    }
+
     void enfieldOptIn() {
         const auto profile = [](const QVariant &value, bool withPicture) {
             return QJsonDocument::fromJson(LoginSettings::encoded({{"Enfield", value}}, withPicture)).object();

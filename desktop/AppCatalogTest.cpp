@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QSaveFile>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -98,6 +99,60 @@ class AppCatalogTest : public QObject {
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), entry);
     }
+
+    void liveInstallEditRenameAndRemoval() {
+        QDir home(QDir::homePath());
+        QVERIFY(home.mkpath("data/applications"));
+        LiveAppCatalog live;
+        QSignalSpy notices(&live, &LiveAppCatalog::changed);
+        const auto write = [](const QString &file, const QByteArray &name, const QByteArray &extra = {}) {
+            QFile f(file);
+            const auto body = "[Desktop Entry]\nType=Application\nExec=/bin/true\nName=" + name + "\n" + extra;
+            return f.open(QIODevice::WriteOnly) && f.write(body) == body.size();
+        };
+        // No system data root exists when the monitor starts.
+        const auto filename = home.filePath("system/applications/org.test.Live.desktop");
+        const auto user = home.filePath("data/applications/org.test.Live.desktop");
+        const auto id = QStringLiteral("app:org.test.Live.desktop");
+        QVERIFY(!live.current.available(id));
+        QVERIFY(home.mkpath("system/applications"));
+        QVERIFY(write(filename, "New app", "StartupWMClass=MyLiveWindow\n"));
+        QTRY_VERIFY_WITH_TIMEOUT(live.current.available(id), 3000);
+        QCOMPARE(live.current.taskForWindow("MyLiveWindow"), id);
+        notices.clear();
+        // Keep the inode, change the name and remove the WM class.
+        for (int i=0; i<10; ++i) QVERIFY(write(filename, "Changed " + QByteArray::number(i)));
+        QTRY_COMPARE_WITH_TIMEOUT(live.current.taskInfo(id).value("label").toString(), QString("Changed 9"), 3000);
+        QCOMPARE(notices.count(), 1);
+        QVERIFY(live.current.taskForWindow("MyLiveWindow").isEmpty());
+        QVERIFY(write(user, "Override", "Hidden=true\n"));
+        QTRY_VERIFY_WITH_TIMEOUT(!live.current.available(id), 3000);
+        QVERIFY(QFile::remove(user));
+        QTRY_VERIFY_WITH_TIMEOUT(live.current.available(id), 3000);
+        const auto nested = home.filePath("system/applications/tools/renamed.desktop");
+        QVERIFY(home.mkpath("system/applications/tools"));
+        QVERIFY(QFile::rename(filename, nested));
+        const auto renamed = QStringLiteral("app:tools-renamed.desktop");
+        QTRY_VERIFY_WITH_TIMEOUT(live.current.available(renamed), 3000);
+        QVERIFY(!live.current.available(id));
+        QVERIFY(live.current.taskInfo(id).isEmpty());
+        QVERIFY(!live.current.launch(id));
+        QSaveFile replacement(nested);
+        QVERIFY(replacement.open(QIODevice::WriteOnly));
+        QVERIFY(replacement.write("[Desktop Entry]\nName=Replaced\nType=Application\nExec=/bin/true\n")>0);
+        QVERIFY(replacement.commit());
+        QTRY_COMPARE_WITH_TIMEOUT(live.current.taskInfo(renamed).value("label").toString(), QString("Replaced"), 3000);
+        QVERIFY(write(nested, "Invisible", "NoDisplay=true\n"));
+        QTRY_VERIFY_WITH_TIMEOUT(!live.current.available(renamed), 3000);
+        QVERIFY(write(nested, "Back"));
+        QTRY_VERIFY_WITH_TIMEOUT(live.current.available(renamed), 3000);
+        QVERIFY(QFile::remove(nested));
+        QTRY_VERIFY_WITH_TIMEOUT(!live.current.available(renamed), 3000);
+        notices.clear();
+        live.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(!notices.isEmpty(), 3000);
+    }
+
 };
 
 int main(int argc, char **argv) {

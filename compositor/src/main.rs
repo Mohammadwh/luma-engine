@@ -13,6 +13,16 @@ static GLOBAL: profiling::tracy_client::ProfiledAllocator<std::alloc::System> =
     profiling::tracy_client::ProfiledAllocator::new(std::alloc::System, 10);
 
 fn main() {
+    match std::env::args_os().nth(1).as_deref().and_then(|s| s.to_str()) {
+        #[cfg(feature = "udev")]
+        Some("--probe-reload-udev") => std::process::exit(luma_compositor::session::reload::PROBE_OK),
+        #[cfg(feature = "winit")]
+        Some("--probe-reload-winit") => std::process::exit(luma_compositor::session::reload::PROBE_OK),
+        _ => (),
+    }
+    // Linux derives comm from the exec path. For a pinned /proc/self/fd/N
+    // image it would otherwise show the descriptor number in system monitors.
+    let _ = std::fs::write("/proc/thread-self/comm", b"luma-compositor");
     luma_compositor::install_panic_hook();
     if let Ok(env_filter) = tracing_subscriber::EnvFilter::try_from_default_env() {
         tracing_subscriber::fmt()
@@ -66,4 +76,5 @@ fn main() {
             }
         }
     }
+    luma_compositor::session::reload::finish();
 }

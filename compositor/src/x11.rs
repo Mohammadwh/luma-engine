@@ -325,6 +325,8 @@ pub fn run_x11() {
                     .map(|mode| Duration::from_secs_f64(1_000f64 / mode.refresh as f64))
                     .unwrap_or_default();
             state.pre_repaint(&output, frame_target);
+            crate::render::prepare(&output, &state);
+            crate::render::prepare_shader(&output, &mut state.backend_data.renderer);
 
             let backend_data = &mut state.backend_data;
             // We need to borrow everything we want to refer to inside the renderer callback otherwise rustc is unhappy.

@@ -1,5 +1,7 @@
 #include "LoginSettings.h"
 #include <QBuffer>
+#include <QCoreApplication>
+#include <QDateTime>
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
@@ -18,7 +20,7 @@
 #include <unistd.h>
 
 namespace {
-const QString helper = QStringLiteral("/usr/local/lib/luma-0.14.1/bin/luma-login-theme");
+const QString helper = QStringLiteral("/usr/local/lib/luma-0.15.0/bin/luma-login-theme");
 const QString theme = QStringLiteral("/usr/share/sddm/themes/luma-eclipse/");
 const QString selection = QStringLiteral("/etc/sddm.conf.d/zz-luma.conf");
 const QByteArray marker = QByteArrayLiteral("# Managed by Luma login\n");
@@ -91,6 +93,8 @@ QByteArray LoginSettings::encoded(const QVariantMap &settings, bool custom) {
     // A profile may select a packaged wallpaper by ID, never by path.
     const auto id = QJsonValue::fromVariant(settings.value("Template")).toInt();
     if (!custom && id >= 1 && id <= 3) obj.insert("Template", id);
+    if (!custom && (id == 1 || id == 2))
+        obj.insert("Animated", QJsonValue::fromVariant(settings.value("Animated")).toBool(true));
     const auto enfield = settings.value("Enfield");
     if (custom && enfield.metaType().id() == QMetaType::Bool && enfield.toBool())
         obj.insert("Enfield", true);
@@ -152,6 +156,18 @@ void LoginSettings::done(const QString &result) {
     emit changed();
 }
 
+void LoginSettings::refreshSpotlight() const {
+    if (!owner()) return;
+    const auto raw = config(path("appearance.ini"));
+    const auto prefs = QJsonDocument::fromJson(QByteArray::fromPercentEncoding(raw.mid(raw.indexOf('=')+1))).object();
+    if (prefs.value("Template").toInt() != 3 || prefs.value("Wallpaper").toBool(true)) return;
+    const QFileInfo slot(path("spotlight.jpg"));
+    if (!slot.isFile() || slot.isSymLink() || slot.ownerId() != getuid()) return;
+    const qint64 age = slot.lastModified().secsTo(QDateTime::currentDateTime());
+    if (slot.size() > 0 && age >= 0 && age < 86400) return;
+    QProcess::startDetached(QCoreApplication::applicationDirPath() + "/luma-spotlight", QStringList{});
+}
+
 void LoginSettings::sync(const QVariantMap &settings) {
     // A profile can adjust colors and layout, but never expose a picture.
     if (working || !owner()) return;
@@ -168,6 +184,7 @@ void LoginSettings::sync(const QVariantMap &settings) {
         return;
     }
     sent = data;
+    refreshSpotlight();
 }
 
 void LoginSettings::apply(const QVariantMap &settings) {
@@ -210,6 +227,7 @@ void LoginSettings::save(const QByteArray &image) {
         !writeFile(path("appearance.ini"),profileBytes(data)))
         return done("Could not update the sign-in screen. Apply again.");
     sent = data;
+    refreshSpotlight();
     done("Saved for the next sign-in.");
 }
 
@@ -243,7 +261,7 @@ void LoginSettings::runHelper(bool enable, const QByteArray &image) {
         }
     });
     if (enable && pending.value("Enfield").toBool()) {
-        proc->start("/usr/local/lib/luma-0.14.1/bin/luma-store",QStringList{"--activate-enfield"});
+        proc->start("/usr/local/lib/luma-0.15.0/bin/luma-store",QStringList{"--activate-enfield"});
         return;
     }
     proc->start("/usr/bin/pkexec",{"--disable-internal-agent",helper,enable ? "activate" : "restore"});

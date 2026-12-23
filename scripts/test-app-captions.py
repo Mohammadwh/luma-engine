@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import tempfile
@@ -48,6 +49,20 @@ class CaptionTest(unittest.TestCase):
                 self.assertEqual(style == "lights", b"#40ce75" in css)
                 self.assertNotIn(b"url(", css)
                 self.assertIn(b"windowcontrols" if app == "gtk4" else b".titlebutton", css)
+
+    def test_gtk3_headerbar_palette(self):
+        # A plain "headerbar" rule loses to Adwaita's "headerbar:backdrop"
+        # as soon as Snip or another window steals focus from Splitix.
+        path = Path(__file__).resolve().parents[1] / "desktop/themes/LumaEclipse/gtk-3.0/gtk.css"
+        css = re.sub(r"/\*.*?\*/", "", path.read_text(), flags=re.S).split("@import", 1)[-1].partition(";")[2]
+        colors = {}
+        for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+            declarations = dict(p.strip().split(":", 1) for p in body.split(";") if ":" in p)
+            if "background-color" in declarations:
+                for selector in selectors.split(","):
+                    colors[selector.strip()] = declarations["background-color"].strip()
+        for selector in ("headerbar", ".titlebar:not(headerbar)"):
+            self.assertEqual(colors[selector], colors[selector + ":backdrop"])
 
     def test_gtk_round_trip(self):
         for ver in ("3", "4"):

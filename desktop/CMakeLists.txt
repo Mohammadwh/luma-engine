@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(LumaDesktop VERSION 0.14.1 LANGUAGES C CXX)
+project(LumaDesktop VERSION 0.15.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -26,7 +26,7 @@ add_library(luma-files STATIC FileModel.cpp FileModel.h ArchiveJob.cpp ArchiveJo
             ArchiveCompress.cpp ArchiveExtract.cpp OpenWith.cpp OpenWith.h)
 target_link_libraries(luma-files PUBLIC Qt6::DBus Qt6::Gui LibArchive::LibArchive PRIVATE PkgConfig::GIO)
 pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
-add_executable(luma-desktop main.cpp PrivacyMonitor.cpp PrivacyMonitor.h WorkspaceProfiles.cpp WorkspaceProfiles.h LumaUpdate.h Diagnostics.h Diagnostics.cpp GameMode.h
+add_executable(luma-desktop main.cpp ShellControl.cpp ShellControl.h PrivacyMonitor.cpp PrivacyMonitor.h WorkspaceProfiles.cpp WorkspaceProfiles.h LumaUpdate.h Diagnostics.h Diagnostics.cpp GameMode.h
     SceneGpu.cpp SceneGpu.h SceneMesh.cpp SceneMesh.h WallpaperAudio.cpp WallpaperAudio.h
     SceneSurface.cpp SceneSurface.h SceneProject.h SceneArchive.cpp SceneArchive.h SceneLayers.cpp SceneLayers.h SceneTexture.cpp SceneTexture.h
     WallpaperWeb.cpp WallpaperWeb.h WebAccess.h WebProject.h WallpaperHub.cpp WallpaperHub.h PhotoInbox.h SteamWallpapers.h SteamProject.h WallpaperFrames.h
@@ -38,6 +38,16 @@ add_executable(luma-desktop main.cpp PrivacyMonitor.cpp PrivacyMonitor.h Workspa
     WindowPreviews.cpp WindowPreviews.h Tray.cpp Tray.h TrayMenu.cpp TrayMenu.h Notifications.cpp Notifications.h
     AccentIcons.cpp AccentIcons.h FileManagerService.cpp FileManagerService.h Fonts.h AppActions.h PickerDirectory.h Appearance.cpp Appearance.h PersonalizationOptions.h Snip.cpp Snip.h SnipLens.h Terminal.h Desk.cpp Desk.h Controls.cpp Controls.h AppCatalog.cpp AppCatalog.h)
 target_link_libraries(luma-desktop PRIVATE PkgConfig::LZ4 Qt6::WebEngineQuick Qt6::Multimedia PkgConfig::PIPEWIRE luma-files luma-history Qt6::DBus Qt6::Gui Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Qml Qt6::Svg Qt6::WaylandClient LayerShellQt::Interface PkgConfig::GIO)
+# Isolate the optional native surface accessor from the rest of the shell.
+add_library(luma-bar-geometry OBJECT BarGeometry.cpp)
+target_link_libraries(luma-bar-geometry PRIVATE Qt6::Quick PkgConfig::WAYLAND)
+if(NOT TARGET Qt6::GuiPrivate)
+    find_package(Qt6GuiPrivate QUIET)
+endif()
+if(TARGET Qt6::GuiPrivate)
+    target_link_libraries(luma-bar-geometry PRIVATE Qt6::GuiPrivate)
+endif()
+target_link_libraries(luma-desktop PRIVATE luma-bar-geometry PkgConfig::WAYLAND)
 set_target_properties(luma-desktop PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
 add_executable(luma-file-chooser FilePortal.cpp PortalOptions.cpp PortalOptions.h
     AccentIcons.cpp AccentIcons.h Appearance.cpp Appearance.h PersonalizationOptions.h
@@ -56,9 +66,10 @@ install(FILES ${login_images} DESTINATION share/luma/desktop)
 install(FILES ${login_images} DESTINATION share/luma/login)
 install(FILES ../login/Main.qml ../login/theme.conf ../login/metadata.desktop LoginFace.qml
               "${CMAKE_CURRENT_BINARY_DIR}/wallpaper.png" DESTINATION share/luma/login)
-install(PROGRAMS ../scripts/luma-update ../scripts/luma-widget-service ../scripts/luma-terminal ../scripts/luma-firefox-theme ../scripts/luma-backgrounds ../scripts/luma-store ../scripts/luma-login-theme DESTINATION bin)
+install(PROGRAMS ../scripts/luma-update ../scripts/luma-widget-service ../scripts/luma-terminal ../scripts/luma-firefox-theme ../scripts/luma-backgrounds ../scripts/luma-store ../scripts/luma-login-theme ../scripts/luma-spotlight DESTINATION bin)
 install(TARGETS luma-desktop luma-file-chooser luma-auth RUNTIME DESTINATION bin)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/wallpaper.png" qmldir fonts.conf DESTINATION share/luma/desktop)
+install(FILES ../compositor/src/render/glass.frag DESTINATION share/luma/desktop)
 install(FILES SceneRenderer.js SceneShaders.js DESTINATION share/luma/desktop)
 install(FILES icons/fluent/LICENSE icons/fluent/SOURCES.txt DESTINATION share/luma/desktop/icons/fluent)
 install(DIRECTORY ./ DESTINATION share/luma/desktop FILES_MATCHING PATTERN "*.qml" PATTERN "*.svg" PATTERN "themes" EXCLUDE PATTERN "firefox" EXCLUDE)
@@ -75,8 +86,13 @@ install(FILES firefox/luma-caption.css DESTINATION share/luma/firefox)
 if(BUILD_TESTING)
     find_program(QML_TEST_RUNNER NAMES qmltestrunner6 qmltestrunner HINTS "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS}" /usr/lib/qt6/bin)
     if(QML_TEST_RUNNER)
+        add_test(NAME NetworkSettings COMMAND "${QML_TEST_RUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/network-tests")
+        set_tests_properties(NetworkSettings PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
         add_test(NAME LumaAuthorization COMMAND "${QML_TEST_RUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/auth-tests")
         set_tests_properties(LumaAuthorization PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+        add_test(NAME LauncherRefresh COMMAND "${QML_TEST_RUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/launcher-tests")
+        set_tests_properties(LauncherRefresh PROPERTIES TIMEOUT 20
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/launcher-test-config")
         add_test(NAME SharedLoginFace COMMAND "${QML_TEST_RUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/login-tests")
         set_tests_properties(SharedLoginFace PROPERTIES TIMEOUT 20 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
         add_test(NAME WallpaperPagination COMMAND "${QML_TEST_RUNNER}"

@@ -1,6 +1,7 @@
 #pragma once
 #include <QDBusObjectPath>
 #include <QDBusConnection>
+#include <QElapsedTimer>
 #include <QMap>
 #include <QObject>
 #include <QTimer>
@@ -14,6 +15,7 @@ class QuickWifi final : public QObject {
     Q_PROPERTY(bool enabled READ enabled NOTIFY changed)
     Q_PROPERTY(bool wired READ wired NOTIFY changed)
     Q_PROPERTY(bool scanning READ scanning NOTIFY changed)
+    Q_PROPERTY(bool canScan READ canScan NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QString ssid READ ssid NOTIFY changed)
     Q_PROPERTY(QVariantList links READ links NOTIFY changed)
@@ -29,6 +31,7 @@ class QuickWifi final : public QObject {
     bool enabled() const { return m_enabled; }
     bool wired() const { return m_wired; }
     bool scanning() const { return m_scanning; }
+    bool canScan() const { return m_enabled && m_serviceIssue.isEmpty() && m_adapterIssue.isEmpty(); }
     bool busy() const { return m_busy; }
     QString ssid() const { return m_ssid; }
     QVariantList links() const { return m_links; }
@@ -46,6 +49,7 @@ class QuickWifi final : public QObject {
   public:
     Q_INVOKABLE void scan();
     Q_INVOKABLE void selectAdapter(const QString &id);
+    Q_INVOKABLE void setAdapterEnabled(const QString &id, bool enabled);
     Q_INVOKABLE void toggle();
     Q_INVOKABLE void join(const QString &name, const QString &passphrase, bool autoConnect);
     Q_INVOKABLE void disconnectWifi();
@@ -63,7 +67,12 @@ class QuickWifi final : public QObject {
         int strength = 0;
         bool connected = false;
     };
+    struct Adapter {
+        QString path;
+        bool wifi, controlsRadio, enabled, active, canToggle;
+    };
     void update(const Objects &objects, const QMap<QString, Settings> &profiles);
+    void requestScan(quint64 token, bool retry);
     void endScan(const QString &issue = {});
     void finish(const QString &error = {});
     void watchActivation(const QString &active, const QString &save, int attempts);
@@ -73,10 +82,13 @@ class QuickWifi final : public QObject {
     const bool m_private;
     QString m_ssid, m_device, m_adapter, m_preferred, m_scanIssue, m_serviceIssue, m_adapterIssue;
     QVariantList m_links, m_adapters;
+    QMap<QString, Adapter> m_devices;
     quint64 m_scanToken = 0;
-    bool m_selecting = false;
+    bool m_selecting = false, m_scanQueued = false;
     QVariantList m_networks;
     QMap<QString, AccessPoint> m_points;
+    QMap<QString, qint64> m_lastSeen;
+    QElapsedTimer m_sinceScan;
     qint64 m_lastScan = -1;
     QTimer m_scanPoll;
     int m_polls = 0;
