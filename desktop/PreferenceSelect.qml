@@ -11,7 +11,7 @@ ComboBox {
     hoverEnabled: true
     background: Rectangle {
         radius: 6
-        color: box.hovered || box.down ? Theme.hover : "#11ffffff"
+        color: box.hovered || box.down ? Theme.hover : Theme.light ? "#acffffff" : "#11ffffff"
         border.color: box.visualFocus || box.down ? Theme.tint : Theme.line
     }
     indicator: Icon {
@@ -46,7 +46,7 @@ ComboBox {
         contentItem: Text {
             text: entry.modelData
             textFormat: Text.PlainText
-            color: Theme.text
+            color: box.currentIndex === entry.index ? Theme.text : Theme.panelText
             font.family: Theme.fontFamily
             font.pixelSize: Theme.px(13)
             verticalAlignment: Text.AlignVCenter

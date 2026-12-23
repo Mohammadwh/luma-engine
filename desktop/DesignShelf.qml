@@ -10,12 +10,14 @@ Column {
     property string selected: ""
     signal pick(var entry)
     readonly property bool motion: category === "motion"
+    readonly property bool wallpaper: motion || category === "picture"
     readonly property bool cursor: category === "cursor"
-    readonly property int cols: Math.max(1,Math.min(motion?4:cursor?5:8,Math.floor((width+9)/(motion?205:cursor?145:90))))
+    readonly property int cols: Math.max(1,Math.min(wallpaper?4:cursor?5:8,Math.floor((width+9)/(wallpaper?205:cursor?145:90))))
     readonly property int pageSize: cursor ? cols*2 : Math.max(1,entries.length)
     property int offset: 0
     spacing: 10
     Row {
+        visible: !!shelf.heading || next.visible
         width: parent.width; height: 34; spacing: 6
         QuickLabel {
             width: parent.width-(next.visible?100:0); height: parent.height
@@ -48,7 +50,7 @@ Column {
                 objectName: "preset-"+shelf.category+"-"+modelData.key
                 readonly property bool current: shelf.selected===String(modelData.key)
                 width: Math.floor((shelf.width-8*(shelf.cols-1))/shelf.cols)
-                height: shelf.motion ? Math.round((width-10)*9/16)+41 : shelf.cursor?102:105
+                height: shelf.wallpaper ? Math.round((width-10)*9/16)+41 : shelf.cursor?102:105
                 activeFocusOnTab: true
                 hoverEnabled: true
                 text: modelData.name
@@ -71,11 +73,12 @@ Column {
                         clip: true
                         Image {
                             anchors.fill: parent
-                            anchors.margins: shelf.motion?0:6
+                            anchors.margins: shelf.wallpaper?0:6
+                            sourceSize.width: shelf.category === "picture" ? 640 : -1
                             source: card.modelData.icon
                             asynchronous: true
                             mipmap: true
-                            fillMode: shelf.motion?Image.PreserveAspectCrop:Image.PreserveAspectFit
+                            fillMode: shelf.wallpaper?Image.PreserveAspectCrop:Image.PreserveAspectFit
                         }
                         Loader {
                             anchors.fill: parent

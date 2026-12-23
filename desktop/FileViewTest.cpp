@@ -1,3 +1,4 @@
+#include "AccentIcons.h"
 #include "FileModel.h"
 #include <QClipboard>
 #include <QDir>
@@ -547,6 +548,138 @@ class FileViewTest : public QObject {
         store.insert("options", QVariantMap{{"smoothScroll",false}});
         scroll(-120);
         QCOMPARE(y(), start + 133.);
+    }
+
+    void liveFilePaletteAndPlaces() {
+        const QDir home = QDir::home();
+        for (const auto *name : {"Projects", "Documents", "Downloads", "Pictures", "Desktop", "Music", "Videos"})
+            QVERIFY(home.mkpath(name));
+        FileModel model;
+        const auto folder = home.filePath("Documents");
+        QVERIFY(model.navigate(folder));
+        QQmlPropertyMap store;
+        auto change = [&](int palette, int pack) {
+            store.insert("options", QVariantMap{{"material", false}, {"animations", false},
+                                               {"palette", palette}, {"iconPack", pack}});
+        };
+        change(9, 0);
+        QQmlApplicationEngine engine;
+        AccentIcons::install(&engine, QDir(QStringLiteral(LUMA_QML_DIR "/icons")));
+        engine.rootContext()->setContextProperty("filesModel", &model);
+        engine.rootContext()->setContextProperty("lumaAppearance", &store);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(LUMA_QML_DIR "/Files.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->resize(966, 840);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto item = [&](const QString &name) { return findItem(window->contentItem(), name); };
+        // Private previews intentionally skip host disk discovery.
+        auto *drives = item("files-sidebar-drives");
+        QVERIFY(drives);
+        const QVariantMap disk{{"path","/"},{"label","System (/)"},{"ratio",.4},{"space","60 GB free"}};
+        QVERIFY(drives->setProperty("model", QVariantList{disk}));
+        QStringList icons{"files-place-this-pc-icon", "files-drive-icon-/"};
+        for (const auto &place : model.places())
+            icons << "files-place-icon-" + place.toMap().value("path").toString();
+        QVERIFY(icons.contains("files-place-icon-" + folder));
+
+        // An empty Item can still have the expected width and height. Look for
+        // painted pixels against the background next to each icon, including
+        // the selected row. Use the actual frame size for fractional scaling.
+        auto missingArt = [&]() -> QString {
+            const auto frame = window->grabWindow();
+            if (frame.isNull()) return "empty frame";
+            const qreal scale = qreal(frame.width()) / window->width();
+            for (const auto &name : icons) {
+                auto *art = item(name);
+                if (!art || !art->isVisible() || art->width() < 12 || art->height() < 12)
+                    return name;
+                const auto area = art->mapRectToScene(art->boundingRect());
+                const auto box = QRectF(area.topLeft() * scale, area.size() * scale).toAlignedRect();
+                if (box.left() < 2 || !frame.rect().contains(box)) return name;
+                int ink = 0;
+                for (int y = box.top(); y <= box.bottom(); ++y) {
+                    const auto bg = frame.pixelColor(box.left()-2, y);
+                    for (int x = box.left(); x <= box.right(); ++x) {
+                        const auto pixel = frame.pixelColor(x, y);
+                        if (qAbs(pixel.red()-bg.red()) + qAbs(pixel.green()-bg.green()) +
+                            qAbs(pixel.blue()-bg.blue()) > 90) ++ink;
+                    }
+                }
+                if (ink < 12) return name;
+            }
+            return {};
+        };
+        for (const int palette : {9, 8, 9}) {
+            change(palette, 0);
+            for (const auto *name : {"files-canvas", "files-pathbar", "files-toolbar"}) {
+                auto *surface = item(name);
+                QVERIFY2(surface && surface->isVisible(), name);
+                QTRY_COMPARE(surface->property("color").value<QColor>().lightness() > 150, palette == 8);
+            }
+            QTRY_COMPARE(missingArt(), QString());
+            QCOMPARE(model.path(), folder);
+        }
+        change(8, 1);
+        QTRY_COMPARE(missingArt(), QString());
+    }
+
+    void folderArtwork() {
+        const auto dir = QDir::home().filePath("Artwork");
+        QVERIFY(QDir().mkpath(dir + "/Album"));
+        const auto photo = dir + "/Album/Photo.png";
+        QImage picture(120, 80, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        QVERIFY(picture.save(photo));
+        FileModel model;
+        QVERIFY(model.navigate(dir));
+        model.setViewMode(1);
+        QQmlPropertyMap store;
+        auto thumbnails = [&](bool enabled) {
+            store.insert("options", QVariantMap{{"material",false},{"animations",false},
+                                               {"filesThumbnails",enabled}});
+        };
+        thumbnails(true);
+        QQmlApplicationEngine engine;
+        AccentIcons::install(&engine, QDir(QStringLiteral(LUMA_QML_DIR "/icons")));
+        engine.rootContext()->setContextProperty("filesModel", &model);
+        engine.rootContext()->setContextProperty("lumaAppearance", &store);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(LUMA_QML_DIR "/Files.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto artwork = [&]() { return findItem(window->contentItem(), "folderArtwork"); };
+        auto populated = [&]() { return artwork() && artwork()->property("populated").toBool(); };
+        // Verify the actual rendered photo, not only the async provider result.
+        auto photoVisible = [&]() {
+            auto *icon = findItem(window->contentItem(), "files-icon-0");
+            if (!icon || !icon->isVisible()) return false;
+            const auto frame = window->grabWindow();
+            if (frame.isNull()) return false;
+            const qreal scale = qreal(frame.width()) / window->width();
+            const auto area = icon->mapRectToScene(icon->boundingRect());
+            const auto box = QRectF(area.topLeft()*scale, area.size()*scale).toAlignedRect() & frame.rect();
+            int red = 0;
+            for (int y = box.top(); y <= box.bottom(); ++y)
+                for (int x = box.left(); x <= box.right(); ++x) {
+                    const auto pixel = frame.pixelColor(x,y);
+                    if (pixel.red() > 200 && pixel.green() < 60 && pixel.blue() < 60) ++red;
+                }
+            return red > 100;
+        };
+        QTRY_VERIFY(populated());
+        QTRY_VERIFY(photoVisible());
+        thumbnails(false);
+        QTRY_VERIFY(!artwork());
+        QTRY_VERIFY(!photoVisible());
+        thumbnails(true);
+        QTRY_VERIFY(populated());
+        QVERIFY(QFile::remove(photo));
+        QTRY_VERIFY(artwork() && !populated());
+        QTRY_VERIFY(!photoVisible());
+        QCOMPARE(model.path(), dir);
+        QCOMPARE(model.count(), 1);
     }
 
     void liveFilePreferences() {

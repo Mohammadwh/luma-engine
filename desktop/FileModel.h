@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
@@ -114,6 +115,8 @@ class FileModel final : public QAbstractListModel {
     Q_INVOKABLE bool newFile(const QString &name);
     Q_INVOKABLE QVariantMap properties(int index) const;
     Q_INVOKABLE int previewText(int index);
+    Q_INVOKABLE int folderPreview(int index, bool textEnabled);
+    Q_INVOKABLE void cancelFolderPreview(int token);
     Q_INVOKABLE QVariantMap folderProperties(const QString &directory) const;
     Q_INVOKABLE void copyPath(const QString &path);
     Q_INVOKABLE void copySelection(const QVariantList &selection, bool pathsOnly);
@@ -164,6 +167,7 @@ class FileModel final : public QAbstractListModel {
     void busyChanged();
     void draggingChanged();
     void previewReady(int request, const QVariantMap &sample);
+    void folderPreviewReady(int token, const QVariantMap &sample);
 
   private:
     struct Tab {
@@ -186,6 +190,17 @@ class FileModel final : public QAbstractListModel {
     QString query, status;
     QFileInfoList entries, visible;
     mutable QCache<int, QVariantMap> cells{256};
+    struct FolderRequest {
+        QString directory, file;
+        bool textEnabled;
+    };
+    QHash<int, FolderRequest> folderRequests;
+    QList<int> folderQueue;
+    QSet<int> changedFolders;
+    QFileSystemWatcher folderWatcher;
+    QTimer folderDelay;
+    int folderSerial = 0, folderWorkers = 0;
+    void startFolderPreviews();
     QFileSystemWatcher watcher;
     QTimer debounce, toast, diskPoll;
     QVariantList storage;

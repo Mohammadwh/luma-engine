@@ -48,23 +48,11 @@ for app in luma-desktop luma-compositor luma-file-chooser luma-auth luma-cast.so
     libs=$(ldd "$stage/bin/$app")
     if grep -q 'not found' <<<"$libs"; then echo "$libs"; fail "Missing libraries for $app"; fi
 done
-echo '[4/5] Installing session and login theme'
+echo '[4/5] Installing session, login theme and next-boot services'
 dest=$(sed -n 's/^TryExec=//p' desktop/luma.desktop)
-sudo bash scripts/install-session.sh "$stage" --upgrade
-echo '[5/5] Configuring services for next boot'
+sudo bash scripts/install-arch-session.sh "$stage"
+echo '[5/5] Checking the installed session and display'
 test -x "$dest"
-if [[ ! -e /etc/systemd/system/display-manager.service && ! -L /etc/systemd/system/display-manager.service ]]; then
-    sudo systemctl enable sddm.service
-    sudo systemctl set-default graphical.target
-elif [[ $(basename "$(readlink -f /etc/systemd/system/display-manager.service)") != sddm.service ]]; then
-    echo 'Existing display manager preserved. The Luma sign-in theme requires SDDM.'
-elif [[ $(systemctl get-default) != graphical.target ]]; then
-    sudo systemctl set-default graphical.target
-fi
-if ! systemctl is-enabled --quiet systemd-networkd.service && ! systemctl is-enabled --quiet iwd.service && ! systemctl is-enabled --quiet dhcpcd.service; then
-    sudo systemctl enable NetworkManager.service
-fi
-sudo systemctl enable bluetooth.service
 if ! compgen -G '/dev/dri/card*' >/dev/null; then
     echo 'WARNING: No DRM card detected. Check the GPU driver and VM 3D acceleration before rebooting.'
 fi

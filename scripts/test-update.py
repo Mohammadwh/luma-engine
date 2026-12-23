@@ -13,17 +13,17 @@ from unittest.mock import patch, Mock
 
 module = runpy.run_path(str(Path(__file__).with_name("luma-update")))
 api = module["main"].__globals__
-name = "luma-0.15.0-arch-x86_64.tar.zst"
+name = "luma-0.16.0-arch-x86_64.tar.zst"
 asset = dict(name=name, state="uploaded", size=1024, digest="sha256:"+"0"*64,
-             browser_download_url=f"https://github.com/Mohammadwh/luma-engine/releases/download/v0.15.0/{name}")
+             browser_download_url=f"https://github.com/Mohammadwh/luma-engine/releases/download/v0.16.0/{name}")
 
 
 class UpdateTests(unittest.TestCase):
     def test_version_and_channel(self):
         version = api["parts"]
-        self.assertGreater(version("v0.15.0"), version("v0.10.3-r4"))
-        self.assertGreater(version("v0.15.0-r12"), version("v0.15.0-r2"))
-        meta = dict(tag_name="v0.15.0", draft=False, prerelease=False, assets=[asset])
+        self.assertGreater(version("v0.16.0"), version("v0.10.3-r4"))
+        self.assertGreater(version("v0.16.0-r12"), version("v0.16.0-r2"))
+        meta = dict(tag_name="v0.16.0", draft=False, prerelease=False, assets=[asset])
         self.assertEqual(api["select"](meta)[1], asset)
         for changes in [dict(tag_name="main"), dict(draft=True), dict(prerelease=True),
                         dict(assets=[asset,asset]), dict(assets=[dict(asset,digest="")]),
@@ -50,7 +50,7 @@ class UpdateTests(unittest.TestCase):
     def test_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            current, previous = base/"luma-0.15.0", base/"luma-0.10.3"
+            current, previous = base/"luma-0.16.0", base/"luma-0.10.3"
             current.mkdir()
             (current/"PREVIOUS").write_text(previous.name)
             service = base/"service"
@@ -79,7 +79,7 @@ class ScheduleTests(unittest.TestCase):
         self.clock = datetime(2026, 12, 21, 8, 10).timestamp()
         self.system = patch.dict(api, DATA=self.data, UNITS=self.units, SYSTEMD=self.base,
                                  PACMAN_LOCK=self.base / "lock", systemctl=self.control,
-                                 ROOT=self.base / "luma-0.15.0", SESSIONS=self.base, time=Mock())
+                                 ROOT=self.base / "luma-0.16.0", SESSIONS=self.base, time=Mock())
         self.system.start()
         self.addCleanup(self.system.stop)
         api["time"].time.return_value = self.clock
@@ -95,7 +95,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertFalse(result["autoPackages"])
         self.assertIn("OnCalendar=Fri *-*-* 23:17:00", (self.units / "luma-auto-update.timer").read_text())
         self.assertIn("Persistent=true", (self.units / "luma-auto-update.timer").read_text())
-        self.assertIn("/luma-0.15.0/bin/luma-update scheduled", (self.units / "luma-auto-update.service").read_text())
+        self.assertIn("/luma-0.16.0/bin/luma-update scheduled", (self.units / "luma-auto-update.service").read_text())
         self.control.assert_any_call("enable", "luma-auto-update.timer")
         self.control.assert_any_call("restart", "luma-auto-update.timer")
         self.assertEqual(api["schedule"](["1","1","1","0","8","09"])["nextRun"], "2026-12-22 08:09")
@@ -162,9 +162,9 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(custom.read_text(), "# user supplied")
         custom.unlink()
         api["schedule"](args)
-        with patch.dict(api, ROOT=self.base / "luma-0.15.0"):
+        with patch.dict(api, ROOT=self.base / "luma-0.16.0"):
             api["configure"](api["read_plan"](), rebind=True)
-            self.assertIn("luma-0.15.0/bin/luma-update scheduled", custom.read_text())
+            self.assertIn("luma-0.16.0/bin/luma-update scheduled", custom.read_text())
         original = custom.read_bytes()
         self.control.side_effect = ValueError("systemd failed")
         with self.assertRaises(ValueError):
@@ -248,10 +248,10 @@ class ScheduleTests(unittest.TestCase):
         install = Mock(return_value="Luma installed.")
         with patch.dict(api, upgrade=run, apply=install, installed=lambda: "v0.12.0",
                         fetch=lambda *a: "{}",
-                        select=lambda _: ("v0.15.0",asset)):
+                        select=lambda _: ("v0.16.0",asset)):
             result = api["update_all"]()
             self.assertTrue(result["archUpdated"] and result["lumaUpdated"])
-            install.assert_called_once_with("v0.15.0",asset)
+            install.assert_called_once_with("v0.16.0",asset)
         with patch.dict(api, upgrade=run, fetch=Mock(side_effect=ValueError("Offline"))):
             result = api["update_all"]()
             self.assertTrue(result["archUpdated"] and result["lumaError"])

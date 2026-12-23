@@ -79,20 +79,20 @@ Item {
         }
         contentItem: RowLayout {
             spacing: 13
-            Icon { Layout.leftMargin: 13; size: 21; name: row.glyph; color: row.selected ? Theme.tint : Theme.text }
+            Icon { Layout.leftMargin: 13; size: 21; name: row.glyph; color: row.selected ? Theme.tint : Theme.panelText }
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 spacing: 1
                 QuickLabel { Layout.fillWidth: true; text: row.text }
-                QuickLabel { Layout.fillWidth: true; visible: !!text; text: row.caption; font.pixelSize: Theme.px(12); color: Theme.muted }
+                QuickLabel { Layout.fillWidth: true; visible: !!text; text: row.caption; font.pixelSize: Theme.px(12); color: Theme.panelMuted }
             }
             Icon {
                 Layout.rightMargin: 12
                 size: 17
                 visible: !!row.tail || row.selected
                 name: row.tail || "check"
-                color: row.selected ? Theme.tint : Theme.text
+                color: row.selected ? Theme.tint : Theme.panelText
             }
         }
     }
@@ -131,7 +131,7 @@ Item {
                 height: 12
                 radius: 6
                 y: 4
-                color: toggle.switched ? "#10141c" : Theme.muted
+                color: toggle.switched ? Theme.tintInk : Theme.panelMuted
                 Behavior on x { NumberAnimation { duration: Theme.ms(110) } }
             }
         }
@@ -359,6 +359,8 @@ Item {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.px(14)
                 color: Theme.text
+                selectionColor: Theme.selection
+                selectedTextColor: Theme.text
                 echoMode: TextInput.Password
                 maximumLength: 64
                 inputMethodHints: Qt.ImhHiddenText | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
@@ -382,7 +384,7 @@ Item {
                     radius: 4
                     color: remember.checked ? Theme.tint : "transparent"
                     border.color: remember.visualFocus ? Theme.text : Theme.muted
-                    Icon { anchors.centerIn: parent; size: 14; visible: remember.checked; name: "check"; color: Theme.base }
+                    Icon { anchors.centerIn: parent; size: 14; visible: remember.checked; name: "check"; color: Theme.tintInk }
                 }
                 contentItem: QuickLabel { leftPadding: 26; text: remember.text }
             }

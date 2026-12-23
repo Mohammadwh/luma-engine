@@ -250,6 +250,63 @@ class AppMenuTest : public QObject {
         QTRY_VERIFY(find(panel.contentItem(), "launcher-copyName"));
     }
 
+    void activeControlColors() {
+        AppActions actions;
+        QQmlEngine engine;
+        const auto service = panelService(engine, actions);
+        QVERIFY(service);
+        service->setProperty("popup", "quick");
+        auto palette = [&](int id, const QString &accent) {
+            service->setProperty("options", QVariantMap{{"material",false},{"animations",false},
+                {"quickTiles","wifi,mic,airplane"},{"palette",id},{"accent",accent}});
+        };
+        palette(8, "#0067c0");
+        QQuickView panel(&engine, nullptr);
+        panel.setResizeMode(QQuickView::SizeRootObjectToView);
+        panel.resize(402, 440);
+        panel.setSource(qml("QuickPanel"));
+        QCOMPARE(panel.status(), QQuickView::Ready);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        const auto tile = [&](const char *name) { return find(panel.contentItem(), name); };
+        const auto whiteOnBlue = [](QQuickWindow &view, QQuickItem *item) {
+            if (!item) return false;
+            const auto frame = view.grabWindow();
+            if (frame.isNull()) return false;
+            const qreal scale = qreal(frame.width()) / view.width();
+            const auto area = item->mapRectToScene(item->boundingRect());
+            const auto box = QRectF(area.topLeft()*scale, area.size()*scale).toAlignedRect() & frame.rect();
+            int white = 0, blue = 0;
+            for (int y = box.top(); y <= box.bottom(); ++y)
+                for (int x = box.left(); x <= box.right(); ++x) {
+                    const auto color = frame.pixelColor(x,y);
+                    if (color.red() > 210 && color.green() > 210 && color.blue() > 210) ++white;
+                    if (color.blue() > 150 && color.red() < 65 && color.green() < 145) ++blue;
+                }
+            return blue > 100 && white >= 3;
+        };
+        for (auto name : {"quick-tile-wifi","quick-more-wifi","quick-tile-mic"}) {
+            QTRY_VERIFY(tile(name));
+            QCOMPARE(tile(name)->property("ink").value<QColor>(), QColor(Qt::white));
+            QTRY_VERIFY(whiteOnBlue(panel, tile(name)));
+        }
+        QVERIFY(tile("quick-tile-airplane"));
+        QVERIFY(tile("quick-tile-airplane")->property("ink").value<QColor>().lightness() < 80);
+        QQuickView button(&engine, nullptr);
+        button.setInitialProperties({{"primary",true},{"text","LivelyWallpaper.app"}});
+        button.setSource(qml("QuickButton"));
+        QCOMPARE(button.status(), QQuickView::Ready);
+        button.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&button));
+        QTRY_VERIFY(whiteOnBlue(button, button.rootObject()));
+        palette(9, "#4cc2ff");
+        QTRY_VERIFY(button.rootObject()->property("ink").value<QColor>().lightness() < 80);
+        palette(8, "#00ffee");
+        QTRY_COMPARE(button.rootObject()->property("ink").value<QColor>(), QColor(Qt::white));
+        palette(8, "#0067c0");
+        QTRY_VERIFY(whiteOnBlue(button, button.rootObject()));
+    }
+
     void quickSettings() {
         AppActions actions;
         QQmlEngine engine;

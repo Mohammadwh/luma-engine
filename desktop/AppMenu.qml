@@ -51,6 +51,7 @@ Menu {
                 spacing: 9
                 Icon {
                     name: command.modelData[0]
+                    color: Theme.panelText
                     size: 17
                     Layout.leftMargin: 5
                 }
@@ -59,7 +60,7 @@ Menu {
                     textFormat: Text.PlainText
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.px(14)
-                    color: Theme.text
+                    color: Theme.panelText
                     elide: Text.ElideRight
                     Layout.fillWidth: true
                 }
@@ -69,7 +70,7 @@ Menu {
                     textFormat: Text.PlainText
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.px(12)
-                    color: Theme.muted
+                    color: Theme.panelMuted
                     Layout.rightMargin: 6
                 }
             }

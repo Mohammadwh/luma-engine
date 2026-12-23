@@ -106,7 +106,7 @@ Dialog {
     }
 
     component Caption: Text {
-        color: Theme.text
+        color: Theme.panelText
         font.family: Theme.fontFamily
         font.pixelSize: Theme.px(14)
         textFormat: Text.PlainText
@@ -119,19 +119,19 @@ Dialog {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         Layout.preferredHeight: 36
-        color: Theme.text
+        color: Theme.panelText
         font.family: Theme.fontFamily
         font.pixelSize: Theme.px(14)
         selectionColor: Theme.selection
         selectedTextColor: Theme.text
-        placeholderTextColor: Theme.muted
+        placeholderTextColor: Theme.panelMuted
         selectByMouse: true
         leftPadding: 11
         rightPadding: 11
         onAccepted: dialog.submit()
         background: Rectangle {
             radius: Math.min(6, Theme.radius)
-            color: Qt.darker(Theme.panel, 1.25)
+            color: Theme.panelLight ? Qt.lighter(Theme.panel, 1.06) : Qt.darker(Theme.panel, 1.25)
             border.color: field.activeFocus ? Theme.tint : Theme.rim
         }
     }
@@ -149,7 +149,7 @@ Dialog {
             horizontalAlignment: Text.AlignHCenter
             text: control.text
             font.weight: control.primary ? Font.DemiBold : Font.Medium
-            color: control.primary ? (Theme.tint.hslLightness > 0.62 ? "#11121b" : Theme.text) : Theme.text
+            color: control.primary ? Theme.tintInk : Theme.panelText
         }
         background: Rectangle {
             color: control.primary ? (control.hovered ? Qt.lighter(Theme.tint, 1.1) : Theme.tint)
@@ -193,7 +193,7 @@ Dialog {
                 Caption {
                     Layout.fillWidth: true
                     text: dialog.job.label
-                    color: Theme.muted
+                    color: Theme.panelMuted
                     font.pixelSize: Theme.px(13)
                     elide: Text.ElideMiddle
                 }
@@ -248,7 +248,7 @@ Dialog {
                         size: 14
                         name: "check"
                         stroke: 2.4
-                        color: "#11121b"
+                        color: Theme.tintInk
                     }
                 }
                 contentItem: Caption {
@@ -286,7 +286,7 @@ Dialog {
                 Layout.fillWidth: true
                 Caption {
                     Layout.fillWidth: true
-                    color: Theme.muted
+                    color: Theme.panelMuted
                     text: target.text
                     elide: Text.ElideMiddle
                     font.pixelSize: Theme.px(13)
@@ -334,7 +334,7 @@ Dialog {
             Layout.fillWidth: true
             visible: !dialog.running && !!text
             text: dialog.job.error
-            color: "#ffbac2"
+            color: Theme.panelLight ? "#a1172c" : "#ffbac2"
             font.pixelSize: Theme.px(13)
             wrapMode: Text.Wrap
             maximumLineCount: 3

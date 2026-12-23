@@ -348,7 +348,7 @@ Rectangle {
         Accessible.name: text
         background: Rectangle {
             radius: 7
-            color: btn.down ? "#28ffffff" : btn.hovered ? "#18ffffff" : btn.selected ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, .28) : "transparent"
+            color: btn.down ? Theme.line : btn.hovered ? Theme.hover : btn.selected ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, .28) : "transparent"
             border.color: btn.visualFocus || btn.selected ? Theme.tint : "transparent"
             Behavior on color {
                 ColorAnimation {
@@ -411,9 +411,9 @@ Rectangle {
         height: 28
         width: words.implicitWidth + 40
         background: Rectangle {
-            color: action.down ? "#28ffffff" : action.hovered ? "#25ffffff" : "#10ffffff"
+            color: action.down ? Theme.line : action.hovered ? Theme.hover : (Theme.panelLight ? "#9affffff" : "#10ffffff")
             radius: 6
-            border.color: action.visualFocus ? Theme.tint : "#1dffffff"
+            border.color: action.visualFocus ? Theme.tint : Theme.line
         }
         contentItem: Item {
             Caption {
@@ -460,7 +460,7 @@ Rectangle {
         font.pixelSize: Theme.px(14)
         color: Theme.text
         selectionColor: Theme.selection
-        selectedTextColor: "#ffffff"
+        selectedTextColor: Theme.text
         placeholderText: desk.runMode ? "Run a program with arguments, then press Enter" : "Search apps and folders"
         placeholderTextColor: Theme.muted
         background: Rectangle {

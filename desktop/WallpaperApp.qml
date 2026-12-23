@@ -272,8 +272,8 @@ DesktopWindow {
                 contentItem: Item {
                     Row {
                         anchors.centerIn: parent; spacing: 8
-                        WallpaperMark { filled: root.tab === 2; ink: root.tab === 2 ? Theme.base : Theme.text }
-                        QuickLabel { text: "Saved"; color: root.tab === 2 ? Theme.base : Theme.text }
+                        WallpaperMark { filled: root.tab === 2; ink: root.tab === 2 ? Theme.tintInk : Theme.text }
+                        QuickLabel { text: "Saved"; color: root.tab === 2 ? Theme.tintInk : Theme.text }
                     }
                 }
                 onClicked: root.changeTab(2)

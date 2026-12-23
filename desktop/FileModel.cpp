@@ -369,6 +369,30 @@ FileModel::FileModel(QObject *parent) : QAbstractListModel(parent) {
     hidden = preferences.value("showHidden", false).toBool();
     const QString projects = QDir::home().filePath("Projects");
     pages.append(Tab{{available(projects) ? projects : QDir::homePath()}});
+    // Only watch folders whose artwork has been requested by live delegates.
+    // A changed child never resets the parent list or disturbs selection.
+    folderDelay.setSingleShot(true);
+    folderDelay.setInterval(150);
+    const auto changed = [this](const QString &path) {
+        for (auto it = folderRequests.cbegin(); it != folderRequests.cend(); ++it)
+            if (path == it->directory || path == it->file) changedFolders.insert(it.key());
+        if (!folderDelay.isActive()) folderDelay.start();
+    };
+    connect(&folderWatcher, &QFileSystemWatcher::directoryChanged, this, changed);
+    connect(&folderWatcher, &QFileSystemWatcher::fileChanged, this, changed);
+    connect(&folderDelay, &QTimer::timeout, this, [this] {
+        for (int id : std::as_const(changedFolders))
+            if (!folderQueue.contains(id)) folderQueue.append(id);
+        changedFolders.clear();
+        startFolderPreviews();
+    });
+    connect(this, &QAbstractItemModel::modelAboutToBeReset, this, [this] {
+        folderQueue.clear();
+        folderRequests.clear();
+        changedFolders.clear();
+        auto paths = folderWatcher.directories() + folderWatcher.files();
+        if (!paths.isEmpty()) folderWatcher.removePaths(paths);
+    });
     debounce.setSingleShot(true);
     debounce.setInterval(175);
     connect(&watcher, &QFileSystemWatcher::directoryChanged, this, [this] {
@@ -484,8 +508,8 @@ QVariantMap FileModel::properties(int index) const {
 namespace {
 // Read only a bounded, UTF-8 sample. Use the opened descriptor for the final
 // check so a changed entry cannot turn the preview into a blocking FIFO read.
-QVariantMap readSample(const QString &path) {
-    const int fd = ::open(QFile::encodeName(path).constData(),
+QVariantMap readSample(const QString &path, int directory = AT_FDCWD) {
+    const int fd = ::openat(directory, QFile::encodeName(path).constData(),
                           O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
     if (fd < 0) return {};
     const auto closeFile = qScopeGuard([fd] { ::close(fd); });
@@ -507,7 +531,131 @@ QVariantMap readSample(const QString &path) {
     if (decoder.hasError()) return {};
     return {{"text", text}, {"truncated", clipped}};
 }
+
+// A small copy keeps QML from reopening an untrusted path on the render thread.
+QString folderImage(int directory, const QString &name) {
+    const int fd = ::openat(directory, QFile::encodeName(name).constData(),
+                            O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
+    if (fd < 0) return {};
+    auto closeFile = qScopeGuard([fd] { ::close(fd); });
+    struct stat st {};
+    if (::fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 16*1024*1024)
+        return {};
+    QFile file;
+    if (!file.open(fd, QIODevice::ReadOnly)) return {};
+    QImageReader reader(&file);
+    if (reader.format().startsWith("svg")) return {};
+    reader.setAutoTransform(true);
+    const auto size = reader.size();
+    if (size.isEmpty() || qint64(size.width()) * size.height() > 32000000 ||
+        size.width() > 16384 || size.height() > 16384) return {};
+    constexpr int extent = 320;
+    if (size.width() > extent || size.height() > extent)
+        reader.setScaledSize(size.scaled(extent, extent, Qt::KeepAspectRatio).expandedTo({1,1}));
+    auto image = reader.read();
+    if (image.isNull()) return {};
+    if (image.width() > extent || image.height() > extent)
+        image = image.scaled(extent, extent, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    QBuffer bytes;
+    if (!bytes.open(QIODevice::WriteOnly) || !image.save(&bytes, "JPEG", 81)) return {};
+    return QStringLiteral("data:image/jpeg;base64,") + QString::fromLatin1(bytes.data().toBase64());
+}
+
+QVariantMap folderSample(const QString &path, bool textEnabled, bool hidden) {
+    const int fd = ::open(QFile::encodeName(path).constData(), O_DIRECTORY|O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    if (fd < 0) return {};
+    DIR *dir = ::fdopendir(fd);
+    if (!dir) { ::close(fd); return {}; }
+    auto closeDir = qScopeGuard([dir] { ::closedir(dir); });
+    QStringList pictures;
+    QString document;
+    // Do not materialize an entire large directory, descend into subfolders,
+    // start external tools or follow linked files during a scroll.
+    for (int i = 0; i < 128; ++i) {
+        const auto *entry = ::readdir(dir);
+        if (!entry) break;
+        if ((!hidden && entry->d_name[0] == '.') ||
+            (entry->d_type != DT_REG && entry->d_type != DT_UNKNOWN)) continue;
+        struct stat st {};
+        if (::fstatat(fd, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode)) continue;
+        const auto name = QFile::decodeName(entry->d_name);
+        const auto suffix = QFileInfo(name).suffix().toLower();
+        if (photos.contains(suffix) && suffix != "svg" && suffix != "svgz" && st.st_size <= 16*1024*1024) {
+            pictures.append(name);
+        } else if (document.isEmpty() || name < document) {
+            document = name;
+        }
+    }
+    pictures.sort(Qt::CaseInsensitive);
+    for (const auto &name : pictures.mid(0, 3)) {
+        const auto image = folderImage(fd, name);
+        if (!image.isEmpty()) return {{"image", image}, {"name", name}};
+    }
+    if (document.isEmpty() && !pictures.isEmpty()) document = pictures.first();
+    if (document.isEmpty()) return {};
+    QString suffix = QFileInfo(document).suffix().toUpper().left(6);
+    static const QSet<QString> plain{"TXT","MD","CSV","RST"};
+    const auto text = textEnabled && plain.contains(suffix)
+        ? readSample(document, fd).value("text").toString().left(200) : QString();
+    return {{"name", document}, {"extension", suffix.isEmpty() ? QStringLiteral("FILE") : suffix},
+            {"text", text}};
+}
 } // namespace
+
+int FileModel::folderPreview(int index, bool textEnabled) {
+    if (index < 0 || index >= count() || folderRequests.size() >= 256) return 0;
+    const auto &file = visible.at(index);
+    if (file.isSymLink() || !file.isDir()) return 0;
+    const int token = ++folderSerial;
+    folderRequests.insert(token, FolderRequest{file.absoluteFilePath(), {}, textEnabled});
+    folderQueue.append(token);
+    startFolderPreviews();
+    return token;
+}
+
+void FileModel::cancelFolderPreview(int token) {
+    auto request = folderRequests.take(token);
+    if (request.directory.isEmpty()) return;
+    folderQueue.removeAll(token);
+    changedFolders.remove(token);
+    for (const auto &other : std::as_const(folderRequests))
+        if (other.directory == request.directory) return;
+    folderWatcher.removePath(request.directory);
+    if (!request.file.isEmpty()) folderWatcher.removePath(request.file);
+}
+
+void FileModel::startFolderPreviews() {
+    // Limit expensive raster decodes even on desktops with many CPU cores.
+    while (folderWorkers < 2 && !folderQueue.isEmpty()) {
+        const int id = folderQueue.takeFirst();
+        if (!folderRequests.contains(id)) continue;
+        const auto request = folderRequests.value(id);
+        ++folderWorkers;
+        auto *job = new QFutureWatcher<QVariantMap>(this);
+        connect(job, &QFutureWatcher<QVariantMap>::finished, this, [this,id,job] {
+            --folderWorkers;
+            job->deleteLater();
+            auto it = folderRequests.find(id);
+            if (it != folderRequests.end()) {
+                const auto sample = job->result();
+                const auto file = sample.isEmpty() ? QString() : QDir(it->directory).filePath(sample["name"].toString());
+                if (it->file != file && !it->file.isEmpty()) folderWatcher.removePath(it->file);
+                it->file = file;
+                if (!folderWatcher.directories().contains(it->directory)) folderWatcher.addPath(it->directory);
+                if (!file.isEmpty() && !folderWatcher.files().contains(file)) folderWatcher.addPath(file);
+                emit folderPreviewReady(id, sample);
+            }
+            startFolderPreviews();
+        });
+        QPromise<QVariantMap> result;
+        result.start();
+        job->setFuture(result.future());
+        QThreadPool::globalInstance()->start([result=std::move(result),request,showHidden=hidden]() mutable {
+            result.addResult(folderSample(request.directory, request.textEnabled, showHidden));
+            result.finish();
+        }, -1);
+    }
+}
 
 int FileModel::previewText(int index) {
     static const QSet<QString> formats{"txt","md","markdown","csv","log","json","xml","html","css",
@@ -661,8 +809,6 @@ QVariantList FileModel::places() const {
             out.append(QVariantMap{{"label", label}, {"icon", icon}, {"path", dir}});
         }
     };
-    for (const auto &dir : pinnedPlaces())
-        add(displayName(dir), "folder", dir);
     add("Home", "home", QDir::homePath());
     add("Projects", "folder", QDir::home().filePath("Projects"));
     add("Documents", "file", QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
@@ -671,6 +817,13 @@ QVariantList FileModel::places() const {
     add("Desktop", "grid", QStandardPaths::writableLocation(QStandardPaths::DesktopLocation));
     add("Music", "music", QStandardPaths::writableLocation(QStandardPaths::MusicLocation));
     add("Videos", "video-camera", QStandardPaths::writableLocation(QStandardPaths::MoviesLocation));
+    // Move pinned standard locations, retaining their specialized icon.
+    const auto pinned = pinnedPlaces();
+    for (auto it = pinned.crbegin(); it != pinned.crend(); ++it) {
+        if (!added.contains(*it)) add(displayName(*it), "folder", *it);
+        for (int i = 0; i < out.size(); ++i)
+            if (out.at(i).toMap()["path"] == *it) { out.move(i, 0); break; }
+    }
     return out;
 }
 

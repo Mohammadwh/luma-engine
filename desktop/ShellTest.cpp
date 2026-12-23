@@ -734,7 +734,8 @@ class ShellTest : public QObject {
         service->setProperty("popup",QString());
         preset.resize(710, 1220);
         QTRY_VERIFY(findItem(preset.contentItem(), "bar-preset-5"));
-        QVERIFY(!findItem(preset.contentItem(), "bar-preset-6"));
+        QTRY_VERIFY(findItem(preset.contentItem(), "bar-preset-7"));
+        QVERIFY(!findItem(preset.contentItem(), "bar-preset-8"));
         const QVariantMap manual{{"barHeight",72},{"barStart",1},{"barStartScale",115},
                                  {"barIconSize",33},{"barFinish",2},{"barColor","#214060"},
                                  {"barPillColor","#3477aa"},{"barSpacing",14}};
@@ -765,6 +766,20 @@ class ShellTest : public QObject {
             }
             for (auto it=manual.cbegin();it!=manual.cend();++it)
                 QCOMPARE(options.value(it.key()),it.value());
+        }
+        for (int i : {6, 7}) {
+            QVERIFY(click(&preset,"bar-preset-" + QString::number(i)));
+            QTRY_COMPARE(preset.rootObject()->property("selected").toInt(), i);
+            const auto options = service->property("options").toMap();
+            QCOMPARE(options.value("barAppearance").toInt(), i - 5);
+            QCOMPARE(options.value("barHeight").toInt(), 48);
+            QCOMPARE(options.value("barSearch").toInt(), 1);
+            QCOMPARE(options.value("barIconSize").toInt(), 24);
+            QVERIFY(options.value("barColor").toString().isEmpty());
+            auto *surface = findItem(bar.contentItem(), "bar-surface");
+            QVERIFY(surface);
+            QTRY_COMPARE(surface->width(), bar.rootObject()->width());
+            QTRY_COMPARE(surface->property("color").value<QColor>().lightness() > 128, i == 6);
         }
         QVERIFY(click(&preset, "bar-preset-3"));
         QTRY_VERIFY(findItem(bar.contentItem(),"bar-finder")->isVisible());

@@ -136,7 +136,7 @@ Column {
                         border.color: swatch.current || swatch.visualFocus ? Theme.text : swatch.hovered ? Theme.tint : "transparent"
                         Rectangle {
                             anchors.centerIn: parent; width: 24; height: 24; radius: 12; color: swatch.modelData[1]
-                            Icon { anchors.centerIn: parent; visible: swatch.current; name: "check"; color: "#101520"; size: 16 }
+                            Icon { anchors.centerIn: parent; visible: swatch.current; name: "check"; color: Theme.inkFor(swatch.modelData[1]); size: 16 }
                         }
                     }
                 }
@@ -193,7 +193,7 @@ Column {
                 onClicked: { page.picture = ""; page.chosen = key }
                 background: Rectangle {
                     radius: 10
-                    color: card.current ? Qt.alpha(Theme.accent,.2) : card.hovered ? Theme.hover : "#101520"
+                    color: Qt.tint("#101520", card.current ? Qt.alpha(Theme.accent,.2) : card.hovered ? Theme.hover : "transparent")
                     border.width: card.current || card.visualFocus ? 2 : 1
                     border.color: card.visualFocus ? Theme.text : card.current ? Theme.tint : Theme.line
                 }
@@ -205,7 +205,7 @@ Column {
                     QuickLabel {
                         anchors { bottom: parent.bottom; left: parent.left; right: parent.right; bottomMargin: 4 }
                         horizontalAlignment: Text.AlignHCenter
-                        text: card.text; color: card.current ? Theme.tint : "#dae4f6"
+                        text: card.text; color: card.current && !Theme.light ? Theme.tint : "#dae4f6"
                         font.pixelSize: Theme.px(12); font.weight: Font.DemiBold
                     }
                 }
@@ -213,7 +213,7 @@ Column {
                     visible: card.current
                     anchors { top: parent.top; right: parent.right; margins: 6 }
                     width: 18; height: 18; radius: 9; color: Theme.tint
-                    Icon { anchors.centerIn: parent; name: "check"; color: Theme.base; size: 14 }
+                    Icon { anchors.centerIn: parent; name: "check"; color: Theme.tintInk; size: 14 }
                 }
             }
         }

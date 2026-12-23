@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
+#include <utility>
 
 #define CHECK(expr)                                                                                     \
     do {                                                                                                \
@@ -358,5 +359,49 @@ int main(int argc, char **argv) {
     QGuiApplication::clipboard()->setMimeData(broken);
     CHECK(browser.paste(snips.path()) && finish());
     CHECK(snips.entryList({"*.png"}, QDir::Files) == images);
+
+    // Updating a visible folder should not require rescanning the parent.
+    CHECK(home.mkpath("Samples/Folder"));
+    const auto sampleFolder = home.filePath("Samples/Folder/");
+    CHECK(picture.save(sampleFolder + ".hidden.png"));
+    CHECK(QFile::link(snips.filePath(images.first()),sampleFolder + "link.png"));
+    CHECK(::mkfifo(QFile::encodeName(sampleFolder + "fifo.txt").constData(),0600) == 0);
+    FileModel samples;
+    if (samples.showHidden()) samples.toggleHidden();
+    CHECK(samples.navigate(home.filePath("Samples")));
+    CHECK(samples.count() == 1 && samples.folderPreview(-1,true) == 0);
+    int expected = 0;
+    QVariantMap art;
+    bool ready = false;
+    QObject::connect(&samples,&FileModel::folderPreviewReady,&app,[&](int token,const QVariantMap &data) {
+        if (token == expected) { art = data; ready = true; }
+    });
+    auto waitForArt = [&] {
+        QDeadlineTimer deadline(3000);
+        while (!ready && !deadline.hasExpired()) {
+            app.processEvents();
+            QThread::msleep(2);
+        }
+        return std::exchange(ready,false);
+    };
+    expected = samples.folderPreview(0,true);
+    CHECK(expected && waitForArt() && art.isEmpty());
+    CHECK(write("Samples/Folder/Readme.txt","First sentence"));
+    CHECK(waitForArt() && art.value("text") == "First sentence" && art.value("extension") == "TXT");
+    CHECK(picture.save(sampleFolder + "Photo.png"));
+    CHECK(waitForArt() && art.value("name") == "Photo.png");
+    const auto dataUrl = art.value("image").toByteArray();
+    CHECK(dataUrl.startsWith("data:image/jpeg;base64,"));
+    const auto thumbnail = QImage::fromData(QByteArray::fromBase64(dataUrl.mid(dataUrl.indexOf(',')+1)));
+    CHECK(!thumbnail.isNull() && thumbnail.width() <= 320 && thumbnail.height() <= 320);
+    CHECK(QFile::remove(sampleFolder + "Photo.png"));
+    CHECK(waitForArt() && art.value("extension") == "TXT");
+    samples.cancelFolderPreview(expected);
+    expected = samples.folderPreview(0,false);
+    CHECK(expected && waitForArt() && art.value("text").toString().isEmpty());
+    samples.cancelFolderPreview(expected);
+    CHECK(home.mkpath("Downloads"));
+    samples.togglePlace(home.filePath("Downloads"));
+    CHECK(samples.places().first().toMap()["icon"] == "download");
     return 0;
 }

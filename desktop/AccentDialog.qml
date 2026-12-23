@@ -107,7 +107,7 @@ Dialog {
         contentItem: Label {
             text: button.text
             font.weight: Font.Medium
-            color: button.primary ? Theme.base : Theme.text
+            color: button.primary ? Theme.tintInk : Theme.panelText
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
         }
@@ -299,7 +299,7 @@ Dialog {
                 spacing: 5
                 Label {
                     text: picker.valid ? "Hex" : "Use #RRGGBB"
-                    color: picker.valid ? Theme.muted : "#ffb8ac"
+                    color: picker.valid ? Theme.panelMuted : (Theme.panelLight ? "#a1172c" : "#ffb8ac")
                 }
                 TextField {
                     id: hex
@@ -320,7 +320,7 @@ Dialog {
                     background: Rectangle {
                         color: Theme.base
                         radius: Math.min(6, Theme.radius)
-                        border.color: !picker.valid ? "#ffb8ac" : hex.activeFocus ? Theme.tint : Theme.rim
+                        border.color: !picker.valid ? (Theme.light ? "#a1172c" : "#ffb8ac") : hex.activeFocus ? Theme.tint : Theme.rim
                     }
                     onTextChanged: {
                         // Don't quantize the HSV controls when they update this field.

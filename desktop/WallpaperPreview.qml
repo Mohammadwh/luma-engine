@@ -167,6 +167,7 @@ Item {
                 readonly property bool enabledByUser: !!Theme.options.wallpaperAudio
                 text: enabledByUser ? "Audio response on" : "React to system audio"
                 primary: enabledByUser
+                ink: primary ? Theme.tintInk : "#ffffff"
                 background: Rectangle {
                     radius: 7
                     color: parent.primary ? Theme.tint : "#da101019"
@@ -178,6 +179,7 @@ Item {
                 objectName: "wall-pause"
                 visible: page.live && page.canSave && !video.item?.failed
                 anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 16
+                ink: "#ffffff"
                 text: page.manualPause ? "Play" : "Pause"
                 background: Rectangle { radius: 7; color: "#bc101019"; border.color: Theme.line }
                 onClicked: page.manualPause = !page.manualPause

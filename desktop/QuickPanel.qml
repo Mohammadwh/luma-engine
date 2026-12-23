@@ -294,7 +294,7 @@ Rectangle {
                             : field === "bluetooth" && controls.blue.connectedName ? controls.blue.connectedName : entry[0]
                         readonly property int tileHeight: root.compact ? 43 : 50
                         readonly property int moreWidth: split ? Math.min(39, Math.round(width*.39)) : 0
-                        readonly property color foreground: active ? "#10141c" : Theme.text
+                        readonly property color foreground: active ? Theme.tintInk : Theme.panelText
                         width: Math.floor((gridScroll.width - (grid.columns-1)*grid.columnSpacing)/grid.columns)
                         height: tileHeight + (root.tileLabels ? (root.compact ? 22 : 24) + Math.max(0,Theme.px(14)-14) : 0)
                         readonly property point shift: root.previewShift(index)
@@ -314,7 +314,7 @@ Rectangle {
                             width: parent.width
                             height: tile.tileHeight
                             radius: Theme.options.quickRadius ?? 6
-                            color: tile.active ? Theme.tint : Theme.contrast ? "#22ffffff" : "#0fffffff"
+                            color: tile.active ? Theme.tint : Qt.alpha(Theme.panelText, Theme.contrast ? .13 : .06)
                             border.color: tile.active ? Qt.lighter(Theme.tint,1.12) : Theme.line
                             Behavior on color { ColorAnimation { duration: Theme.ms(115) } }
                             QuickButton {
@@ -341,7 +341,7 @@ Rectangle {
                                 x: action.width
                                 height: parent.height * .54
                                 width: 1
-                                color: tile.active ? "#49000000" : Theme.line
+                                color: tile.active ? Qt.alpha(Theme.tintInk,.29) : Theme.line
                             }
                             QuickButton {
                                 id: more
@@ -366,7 +366,7 @@ Rectangle {
                             text: tile.title
                             horizontalAlignment: Text.AlignHCenter
                             font.pixelSize: Theme.px(root.compact ? 12 : 13)
-                            color: tile.available ? Theme.text : Theme.muted
+                            color: tile.available ? Theme.panelText : Theme.panelMuted
                             ToolTip.visible: !root.dragging && truncated && labelHover.hovered
                             ToolTip.text: text
                             HoverHandler { id: labelHover }

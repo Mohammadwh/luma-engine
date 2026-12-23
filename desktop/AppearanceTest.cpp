@@ -38,6 +38,8 @@ class AppearanceTest : public QObject {
         Appearance store;
         QVERIFY(store.reset());
         QCOMPARE(store.options().value("accent").toString(), QString("#2aabee"));
+        QCOMPARE(store.options().value("barAppearance").toInt(), 1);
+        QCOMPARE(store.options().value("barSearch").toInt(), 1);
     }
     void switchMovies() {
         Appearance store;
@@ -51,7 +53,7 @@ class AppearanceTest : public QObject {
         view.setSource(QUrl::fromLocalFile(root+"WallpaperView.qml"));
         QCOMPARE(view.status(),QQuickView::Ready);
         view.show();
-        for (auto clip : {"eclipse","silk"}) {
+        for (auto clip : {"eclipse","win-glow-1","win-sunrise-1","blue-bloom","silk"}) {
             const auto url=QUrl::fromLocalFile(root+"motion/"+clip+".mp4");
             QVERIFY(store.setWallpaper(url));
             QTRY_VERIFY(view.findChild<QObject*>("wallpaperPlayer"));
@@ -143,6 +145,27 @@ class AppearanceTest : public QObject {
         QCOMPARE(view.rootObject()->property("tint").toString(),QString("#c7a6fa"));
         view.setSource(QUrl::fromLocalFile(root+"Personalization.qml"));
         QCOMPARE(view.status(),QQuickView::Ready);
+        // The palette cards and saved overrides must agree with the rendered
+        // surface. A white user-selected background used to be clamped dark.
+        auto renderedColor = [&](const char *name) {
+            QQmlExpression expr(qmlContext(view.rootObject()),view.rootObject(),QString::fromLatin1(name));
+            return expr.evaluate().value<QColor>();
+        };
+        QVERIFY(store.apply({{"barInk","#ffffff"}}));
+        click("appearance-preset-8");
+        QCOMPARE(renderedColor("Theme.base"), QColor("#f3f5fa"));
+        QVERIFY(renderedColor("Theme.text").lightness() < 80);
+        QVERIFY(store.options()["barInk"].toString().isEmpty());
+        click("appearance-preset-9");
+        QCOMPARE(renderedColor("Theme.base"), QColor("#202126"));
+        QVERIFY(renderedColor("Theme.text").lightness() > 200);
+        QCOMPARE(store.options()["barAppearance"].toInt(),2);
+        QVERIFY(store.apply({{"baseColor","#ffffff"},{"panelColor","#fcfcfc"},{"barColor","#ffffff"}}));
+        QCOMPARE(renderedColor("Theme.base"), QColor("#ffffff"));
+        QCOMPARE(renderedColor("Theme.panel"), QColor("#fcfcfc"));
+        QCOMPARE(renderedColor("Theme.barColor"), QColor("#ffffff"));
+        QVERIFY(renderedColor("Theme.text").lightness() < 80);
+        QVERIFY(store.reset());
         view.rootObject()->setProperty("active","effects");
         auto themes=store.cursorThemes();
         qInfo()<<"Xcursor designs"<<themes.size();
@@ -155,6 +178,25 @@ class AppearanceTest : public QObject {
             QCOMPARE(store.options()["pointerSize"].toInt(),64);
         }
         view.rootObject()->setProperty("active","background");
+        int section = 0;
+        for (const QString family : {"bloom","glow","captured","sunrise","flow"}) {
+            click("win-motion-" + QString::number(section++));
+            const QStringList variants = family == "bloom" ? QStringList{"light","dark"}
+                                                            : QStringList{"1","2","3","4"};
+            for (const auto &variant : variants) {
+                const bool still = family == "bloom" || family == "captured";
+                const auto base = root + (still ? "backgrounds/" : "motion/") + "win-" + family + "-" + variant;
+                const auto path = QUrl::fromLocalFile(base + (still ? ".jpg" : ".mp4"));
+                QVERIFY(QFile::exists(base + (still ? ".jpg" : ".webp")));
+                click((still ? "preset-picture-" : "preset-motion-") + path.toString());
+                QCOMPARE(store.wallpaperUrl(),path);
+                QCOMPARE(store.options()["wallpaperMode"].toInt(),0);
+            }
+        }
+        view.rootObject()->setProperty("active","color");
+        view.rootObject()->setProperty("active","background");
+        auto *flow = findItem(view.rootObject(),"win-motion-4");
+        QVERIFY(flow && flow->property("primary").toBool());
         for (auto name : {"borealis","eclipse","solstice","silk","eclipse-night","blue-bloom"}) {
             const auto path=QUrl::fromLocalFile(root+"motion/"+name+".mp4");
             click("preset-motion-"+path.toString());
@@ -200,7 +242,7 @@ class AppearanceTest : public QObject {
         QVERIFY(!store.options()["liquidGlass"].toBool());
         QVERIFY(store.apply({{"liquidGlass",true},{"glassStrength",180}}));
         QCOMPARE(store.options()["glassStrength"].toInt(),100);
-        for (int p = 0; p < 8; ++p) {
+        for (int p = 0; p < 10; ++p) {
             QVERIFY(store.apply({{"palette",p},{"accent","#087860"}}));
             QCOMPARE(store.options()["palette"].toInt(),p);
             QVERIFY(store.options()["liquidGlass"].toBool());
@@ -368,6 +410,8 @@ class AppearanceTest : public QObject {
         file.close();
         Appearance store;
         QCOMPARE(store.options().value("barEdge").toInt(), 1);
+        QCOMPARE(store.options().value("barAppearance").toInt(), 0);
+        QCOMPARE(store.options().value("barSearch").toInt(), 0);
         QCOMPARE(store.options().value("barAutoHide").toInt(), 0);
         QVERIFY(store.apply({{"barEdge",3}, {"cursorMode",3}, {"barAutoHide",1},
                              {"cursorDuration",900}, {"windowClose",42}}));
@@ -566,7 +610,16 @@ class AppearanceTest : public QObject {
     void migrateBundledMedia() {
         const QString old="/usr/local/lib/luma-0.9.0/share/luma/desktop/";
         const auto root=QStringLiteral(LUMA_QML_DIR "/");
-        for (const auto *file : {"motion/eclipse.mp4","logos/luma.png","backgrounds/arch.webp"})
+        for (const QString stem : {"win-bloom-light","win-bloom-dark","win-captured-1",
+                                   "win-captured-2","win-captured-3","win-captured-4"}) {
+            const auto still = "backgrounds/" + stem + ".jpg";
+            QCOMPARE(Appearance::installedMedia(old+"motion/"+stem+".mp4",root),root+still);
+            QCOMPARE(Appearance::installedMedia(old+still,root),root+still);
+            const auto userVideo = "/home/user/motion/" + stem + ".mp4";
+            QCOMPARE(Appearance::installedMedia(userVideo,root),userVideo);
+        }
+        for (const auto *file : {"motion/eclipse.mp4","motion/blue-bloom.mp4","motion/win-glow-1.mp4",
+                                 "logos/luma.png","backgrounds/arch.webp"})
             QCOMPARE(Appearance::installedMedia(old+file,root),QFileInfo(root+file).absoluteFilePath());
         for (const auto &file : QStringList{old+"motion/missing.mp4",old+"motion/../logos/luma.png",
                                             "/home/user/motion/eclipse.mp4",old+"icons/test.svg"})
@@ -949,6 +1002,11 @@ int main(int argc, char **argv) {
     for (const auto &file : source.entryList({"*.qml", "qmldir", "login-*.jpg"}, QDir::Files)) {
         if (!QFile::copy(source.filePath(file), temp.filePath(file)))
             return 1;
+    }
+    // Load the same poster URLs as the installed gallery without copying
+    // all of the HD videos into a temporary home for each test run.
+    for (const QString folder : {"motion", "backgrounds", "logos"}) {
+        if (!QFile::link(source.filePath(folder), temp.filePath(folder))) return 1;
     }
     if (!QDir().mkpath(temp.filePath("icons"))) return 1;
     const QDir icons(source.filePath("icons"));

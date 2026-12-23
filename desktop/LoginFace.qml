@@ -138,7 +138,7 @@ Rectangle {
         focus: false
         asynchronous: true
         active: (face.enfield || face.playTemplate) && !face.preview && face.visible
-        source: face.enfield ? "file:///usr/local/lib/luma-0.15.0/share/luma/desktop/Enfield.qml"
+        source: face.enfield ? "file:///usr/local/lib/luma-0.16.0/share/luma/desktop/Enfield.qml"
                             : face.motionComponent
         onLoaded: if (!face.enfield) item.templateId = Qt.binding(() => face.templateId)
     }

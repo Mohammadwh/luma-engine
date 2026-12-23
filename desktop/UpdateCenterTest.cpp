@@ -27,13 +27,13 @@ class UpdateCenterTest final : public QObject {
             QtObject {
                 signal changed()
                 property bool ready: true
-                property string status: "Running shell 0.15.0."
+                property string status: "Running shell 0.16.0."
                 function refresh() {}
                 function restart() { request = "restart-shell" }
                 property bool busy: false
                 property string operation: ""
                 property string notice: ""
-                property string revision: "0.15.0"
+                property string revision: "0.16.0"
                 property string latest: "v1.0.0"
                 property bool available: true
                 property bool canRollback: true

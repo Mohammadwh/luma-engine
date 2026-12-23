@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 namespace {
-const QString helper = QStringLiteral("/usr/local/lib/luma-0.15.0/bin/luma-login-theme");
+const QString helper = QStringLiteral("/usr/local/lib/luma-0.16.0/bin/luma-login-theme");
 const QString theme = QStringLiteral("/usr/share/sddm/themes/luma-eclipse/");
 const QString selection = QStringLiteral("/etc/sddm.conf.d/zz-luma.conf");
 const QByteArray marker = QByteArrayLiteral("# Managed by Luma login\n");
@@ -261,7 +261,7 @@ void LoginSettings::runHelper(bool enable, const QByteArray &image) {
         }
     });
     if (enable && pending.value("Enfield").toBool()) {
-        proc->start("/usr/local/lib/luma-0.15.0/bin/luma-store",QStringList{"--activate-enfield"});
+        proc->start("/usr/local/lib/luma-0.16.0/bin/luma-store",QStringList{"--activate-enfield"});
         return;
     }
     proc->start("/usr/bin/pkexec",{"--disable-internal-agent",helper,enable ? "activate" : "restore"});

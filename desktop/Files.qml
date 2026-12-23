@@ -56,24 +56,31 @@ DesktopWindow {
     component PlaceIcon: Item {
         id: placeArt
         required property string name
-        property int size: 24
+        property int size: 22
         property color fallbackColor: Theme.text
         implicitWidth: size
         implicitHeight: size
+        readonly property bool fluent: Theme.iconPack === 0 &&
+            ["monitor", "grid", "download", "file", "image"].includes(name)
+        Loader {
+            anchors.fill: parent
+            active: placeArt.fluent
+            sourceComponent: ExplorerPlaceArt { symbol: placeArt.name }
+        }
         Image {
             id: packArt
             anchors.fill: parent
-            source: Theme.placeIcon(placeArt.name)
+            source: placeArt.fluent ? "" : Theme.placeIcon(placeArt.name)
             sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
             fillMode: Image.PreserveAspectFit
-            visible: status === Image.Ready
+            visible: packArt.status === Image.Ready
         }
         Icon {
             anchors.centerIn: parent
             name: placeArt.name
             size: placeArt.size
             color: placeArt.fallbackColor
-            visible: !packArt.source.toString() || packArt.status === Image.Error
+            visible: !placeArt.fluent && packArt.status !== Image.Ready
         }
     }
 
@@ -265,13 +272,13 @@ DesktopWindow {
         width: 17
         height: 17
         radius: 4
-        color: marked ? Theme.tint : Theme.panel
+        color: marked ? Theme.tint : ExplorerStyle.surface
         border.color: marked ? Theme.tint : Theme.muted
         Icon {
             anchors.centerIn: parent
             visible: parent.marked
             name: parent.partial ? "minus" : "check"
-            color: Theme.base
+            color: Theme.tintInk
             size: 14
         }
     }
@@ -812,6 +819,7 @@ DesktopWindow {
         required property string hint
         property bool active: false
         property bool dropdown: false
+        property color ink: active ? Theme.tintInk : Theme.text
         implicitHeight: 35
         implicitWidth: contentItem.implicitWidth + 16
         hoverEnabled: true
@@ -822,28 +830,30 @@ DesktopWindow {
         ToolTip.text: hint
         opacity: enabled ? 1 : 0.42
         background: Rectangle {
-            color: btn.down ? "#2effffff" : btn.active ? Theme.selection : btn.hovered ? Theme.hover : "transparent"
+            color: btn.active ? (btn.down ? Qt.darker(Theme.tint, 1.08) : Theme.tint)
+                 : btn.down ? Qt.alpha(btn.ink,.14) : btn.hovered ? Theme.hover : "transparent"
             radius: 6
-            border.color: btn.visualFocus ? Theme.accent : "transparent"
+            border.color: btn.visualFocus ? (btn.active ? btn.ink : ExplorerStyle.focus) : "transparent"
         }
         contentItem: RowLayout {
             spacing: 9
             Icon {
                 name: btn.symbol
                 size: 19
-                color: Theme.text
+                color: btn.ink
                 Layout.alignment: Qt.AlignCenter
             }
             LabelText {
                 visible: !!btn.text
                 text: btn.text
+                color: btn.ink
                 font.pixelSize: Theme.px(14)
             }
             Icon {
                 visible: btn.dropdown && root.width >= 610
                 name: "chevron-down"
                 size: 13
-                color: Theme.muted
+                color: btn.active ? btn.ink : Theme.muted
                 Layout.alignment: Qt.AlignCenter
             }
         }
@@ -851,6 +861,7 @@ DesktopWindow {
     component Field: TextField {
         id: fieldControl
         readonly property bool editMenuOpen: editMenu.menuOpen
+        property color fieldColor: ExplorerStyle.field
         EditMenu {
             id: editMenu
             field: fieldControl
@@ -858,15 +869,15 @@ DesktopWindow {
         color: Theme.text
         font.pixelSize: Theme.px(15)
         placeholderTextColor: Theme.muted
-        selectionColor: Theme.selection
-        selectedTextColor: "white"
+        selectionColor: Theme.tint
+        selectedTextColor: Theme.tintInk
         selectByMouse: true
         leftPadding: 13
         rightPadding: 10
         background: Rectangle {
-            color: "#0effffff"
+            color: fieldControl.fieldColor
             radius: 6
-            border.color: parent.activeFocus ? Theme.accent : "#36ccc9ed"
+            border.color: parent.activeFocus ? Theme.tint : Theme.line
         }
     }
     headerContent: Component {
@@ -915,7 +926,7 @@ DesktopWindow {
                         }
                     }
                     background: Rectangle {
-                        color: tab.chosen ? Qt.alpha(Theme.tint,.13) : tab.hovered ? Theme.hover : "transparent"
+                        color: tab.chosen ? ExplorerStyle.chrome : tab.hovered ? Theme.hover : "transparent"
                         border.color: tab.chosen ? Theme.line : "transparent"
                         radius: 8
                         height: parent.height + 9
@@ -966,9 +977,10 @@ DesktopWindow {
         anchors.fill: parent
         Rectangle {
             id: pathBar
+            objectName: "files-pathbar"
             width: parent.width
             height: root.compact ? 50 : 62
-            color: "#0cffffff"
+            color: ExplorerStyle.chrome
             FolderTarget {
                 directory: filesModel.path
                 addressPart: true
@@ -1020,8 +1032,8 @@ DesktopWindow {
                         anchors.fill: parent
                         visible: !root.editing
                         radius: 6
-                        color: "#0effffff"
-                        border.color: "#36ccc9ed"
+                        color: ExplorerStyle.field
+                        border.color: Theme.line
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.IBeamCursor
@@ -1067,7 +1079,7 @@ DesktopWindow {
                                             }
                                             background: Rectangle {
                                                 radius: 4
-                                                color: crumb.hovered ? "#20ffffff" : "transparent"
+                                                color: crumb.hovered ? Theme.hover : "transparent"
                                             }
                                             onClicked: part.path === filesModel.path ? root.editPath() : filesModel.navigate(part.path)
                                             Destination {
@@ -1126,10 +1138,11 @@ DesktopWindow {
         }
         Rectangle {
             id: toolbar
+            objectName: "files-toolbar"
             anchors.top: pathBar.bottom
             width: parent.width
             height: root.compact ? 43 : 49
-            color: "#09ffffff"
+            color: ExplorerStyle.toolbar
             ContextTarget {
                 objectName: "files-toolbar-context"
                 onRequested: pos => root.pc ? pcMenu.present(pos) : overflow.present(pos)
@@ -1291,8 +1304,8 @@ DesktopWindow {
             visible: root.navigationPane
             width: visible ? Math.min(Theme.options.filesSidebarWidth ?? 242, root.compact ? 164 : Math.floor(root.width * .32)) : 0
             anchors.top: toolbar.bottom
-            anchors.bottom: status.top
-            color: Qt.rgba(Theme.tint.r, Theme.tint.g, Theme.tint.b, .045)
+            anchors.bottom: statusBar.top
+            color: ExplorerStyle.chrome
             ContextTarget {
                 onRequested: pos => viewMenu.present(pos)
             }
@@ -1317,29 +1330,25 @@ DesktopWindow {
                     width: parent.width - 22
                     spacing: 3
                     AbstractButton {
-                        id: pcPlace
-                        objectName: "files-this-pc"
-                        width: side.width; height: 40
-                        text: "This PC"
+                        id: quickAccess
+                        objectName: "files-quick-access"
+                        width: side.width; height: 36
+                        text: "Quick access"
+                        checkable: true
+                        checked: true
                         hoverEnabled: true
-                        onClicked: filesModel.navigate(root.computer)
-                        TapHandler {
-                            acceptedButtons: Qt.MiddleButton
-                            onTapped: filesModel.openTab(root.computer)
-                        }
-                        FolderTarget { directory: root.computer }
                         background: NavHighlight {
-                            selected: root.pc; focused: pcPlace.visualFocus; hovered: pcPlace.hovered
+                            selected: false; focused: quickAccess.visualFocus; hovered: quickAccess.hovered
                         }
                         contentItem: RowLayout {
-                            spacing: 14
-                            PlaceIcon {
-                                objectName: "files-place-this-pc-icon"
-                                Layout.leftMargin: rail.narrow ? 11 : 24
-                                name: "monitor"
-                                fallbackColor: root.pc ? Theme.text : Theme.tint
+                            spacing: 6
+                            Icon {
+                                Layout.leftMargin: 3
+                                name: quickAccess.checked ? "chevron-down" : "chevron-right"
+                                size: 14; color: Theme.text
                             }
-                            LabelText { text: pcPlace.text; Layout.fillWidth: true }
+                            ExplorerPlaceArt { symbol: "star" }
+                            LabelText { text: quickAccess.text; Layout.fillWidth: true }
                         }
                     }
                     Repeater {
@@ -1348,8 +1357,11 @@ DesktopWindow {
                             id: location
                             required property var modelData
                             readonly property bool active: filesModel.path === modelData.path
+                            readonly property bool pinned: filesModel.pinnedPlaces.includes(modelData.path)
+                            visible: quickAccess.checked
+                            Accessible.name: modelData.label
                             width: side.width
-                            height: 40
+                            height: 36
                             hoverEnabled: true
                             onClicked: filesModel.navigate(modelData.path)
                             TapHandler {
@@ -1370,39 +1382,80 @@ DesktopWindow {
                                 hovered: location.hovered
                             }
                             contentItem: RowLayout {
-                                spacing: 14
+                                spacing: rail.narrow ? 4 : 8
                                 PlaceIcon {
                                     objectName: "files-place-icon-" + location.modelData.path
-                                    Layout.leftMargin: rail.narrow ? 11 : 24
+                                    Layout.leftMargin: rail.narrow ? 6 : 35
                                     name: location.modelData.icon || "folder"
                                 }
                                 LabelText {
                                     text: location.modelData.label
                                     Layout.fillWidth: true
                                 }
-                                LabelText {
-                                    visible: filesModel.pinnedPlaces.includes(location.modelData.path)
-                                    text: "★"
-                                    color: Theme.tint
-                                    font.pixelSize: Theme.px(12)
-                                    Layout.rightMargin: 12
+                                AbstractButton {
+                                    id: pinPlace
+                                    objectName: "files-pin-place-" + location.modelData.path
+                                    Layout.preferredWidth: rail.narrow ? 16 : 26
+                                    Layout.preferredHeight: 28
+                                    Layout.rightMargin: rail.narrow ? 1 : 4
+                                    hoverEnabled: true
+                                    Accessible.name: (location.pinned ? "Unpin " : "Pin ") + location.modelData.label
+                                    ToolTip.text: Accessible.name
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 450
+                                    onClicked: filesModel.togglePlace(location.modelData.path)
+                                    background: Rectangle {
+                                        radius: 4
+                                        color: pinPlace.hovered ? Theme.hover : "transparent"
+                                        border.color: pinPlace.visualFocus ? Theme.tint : "transparent"
+                                    }
+                                    contentItem: Item {
+                                        ExplorerPlaceArt {
+                                            anchors.centerIn: parent
+                                            width: 15; height: 15
+                                            symbol: "pin"
+                                            filled: location.pinned
+                                            ink: pinPlace.hovered ? Theme.tint : Theme.muted
+                                            opacity: location.pinned || pinPlace.visualFocus || pinPlace.hovered ? 1
+                                                : location.hovered ? .9
+                                                : ["grid","download","file","image"].includes(location.modelData.icon) ? .65 : 0
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                    Item {
-                        width: 1
-                        height: 10
-                    }
-                    Divider {
-                        width: side.width - 18
-                        x: 9
-                    }
-                    Item {
-                        width: 1
-                        height: 9
+                    Item { width: 1; height: 4 }
+                    Divider { width: side.width - 18; x: 9 }
+                    Item { width: 1; height: 4 }
+                    AbstractButton {
+                        id: pcPlace
+                        objectName: "files-this-pc"
+                        width: side.width; height: 36
+                        text: "This PC"
+                        hoverEnabled: true
+                        onClicked: filesModel.navigate(root.computer)
+                        TapHandler {
+                            acceptedButtons: Qt.MiddleButton
+                            onTapped: filesModel.openTab(root.computer)
+                        }
+                        FolderTarget { directory: root.computer }
+                        background: NavHighlight {
+                            selected: root.pc; focused: pcPlace.visualFocus; hovered: pcPlace.hovered
+                        }
+                        contentItem: RowLayout {
+                            spacing: 8
+                            PlaceIcon {
+                                objectName: "files-place-this-pc-icon"
+                                Layout.leftMargin: rail.narrow ? 10 : 24
+                                name: "monitor"
+                                fallbackColor: root.pc ? Theme.text : Theme.tint
+                            }
+                            LabelText { text: pcPlace.text; Layout.fillWidth: true }
+                        }
                     }
                     Repeater {
+                        objectName: "files-sidebar-drives"
                         model: filesModel.drives
                         AbstractButton {
                             id: drive
@@ -1472,7 +1525,7 @@ DesktopWindow {
             }
         }
         Rectangle {
-            id: status
+            id: statusBar
             objectName: "files-status"
             ContextTarget {
                 objectName: "files-status-context"
@@ -1481,7 +1534,7 @@ DesktopWindow {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            color: "#0affffff"
+            color: ExplorerStyle.toolbar
             height: root.height >= 440 && (Theme.options.filesStatus ?? true) ? 31 : 0
             visible: height > 0
             Divider {}
@@ -1512,6 +1565,15 @@ DesktopWindow {
                 text: filesModel.mounting ? "Mounting…" : filesModel.busy ? "Working…" : root.pc ? "" : filesModel.dragging ? "Ctrl to copy   ·   Shift to move" : root.compact ? "" : root.viewNames[root.mode]
             }
         }
+        Rectangle {
+            objectName: "files-canvas"
+            anchors.left: rail.right
+            anchors.top: toolbar.bottom
+            anchors.bottom: statusBar.top
+            anchors.right: preview.left
+            color: ExplorerStyle.canvas
+            opacity: Theme.liquid ? .12 : Theme.material ? .78 : 1
+        }
         Flickable {
             id: computerView
             objectName: "files-pc-page"
@@ -1519,7 +1581,7 @@ DesktopWindow {
             anchors.left: rail.right
             anchors.right: parent.right
             anchors.top: toolbar.bottom
-            anchors.bottom: status.top
+            anchors.bottom: statusBar.top
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             contentHeight: sections.implicitHeight + 34
@@ -1609,6 +1671,7 @@ DesktopWindow {
             radius: 7; color: Theme.panel; border.color: Theme.line
             LabelText {
                 id: pcMessage
+                color: Theme.panelText
                 anchors.centerIn: parent
                 width: parent.width - 20
                 text: filesModel.message
@@ -1621,7 +1684,7 @@ DesktopWindow {
             anchors.left: rail.right
             anchors.top: toolbar.bottom
             anchors.right: preview.left
-            anchors.bottom: status.top
+            anchors.bottom: statusBar.top
             clip: true
             readonly property bool vertical: root.mode <= 3
             readonly property bool secondary: root.mode === 7 || root.mode === 8
@@ -1735,7 +1798,7 @@ DesktopWindow {
                                 height: row.tiles ? browser.tileHeight : parent.height - 4
                                 radius: ExplorerStyle.items ? ExplorerStyle.radius : 5
                                 objectName: "files-entry-" + cell.modelData.position
-                                color: cell.targeted ? Qt.alpha(Theme.accent, .62) : ExplorerStyle.fill(cell.selected, hover.hovered)
+                                color: ExplorerStyle.fill(cell.selected || cell.targeted, hover.hovered || cell.targeted)
                                 border.width: cell.targeted ? 2 : 1
                                 border.color: ExplorerStyle.outline(cell.selected, cell.targeted ||
                                     (root.cursorIndex === cell.modelData.position && listing.activeFocus))
@@ -1752,8 +1815,18 @@ DesktopWindow {
                                     y: cell.vertical ? 3 : (parent.height - height) / 2
                                     width: cell.iconExtent
                                     height: width
+                                    Loader {
+                                        id: folderCover
+                                        anchors.fill: parent
+                                        active: cell.modelData.folder && cell.iconExtent >= 44 && root.thumbnails
+                                        sourceComponent: FolderArtwork {
+                                            entryIndex: cell.modelData.position
+                                            textEnabled: Theme.options.filesTextPreview ?? true
+                                        }
+                                    }
                                     Image {
                                         anchors.fill: parent
+                                        visible: !folderCover.item || !folderCover.item.populated
                                         source: cell.modelData.folder ? Theme.icon("folder") : cell.modelData.archive ? Theme.icon("archive") : ""
                                         sourceSize.width: cell.iconExtent * 2
                                         fillMode: Image.PreserveAspectFit
@@ -1765,8 +1838,8 @@ DesktopWindow {
                                         anchors.centerIn: parent
                                         width: thumb.status === Image.Ready ? thumb.paintedWidth : parent.width * (large ? .73 : .85)
                                         height: thumb.status === Image.Ready ? thumb.paintedHeight : (large ? parent.height * .90 : parent.height)
-                                        border.color: "#44ffffff"
-                                        color: large ? Theme.text : typeColor
+                                        border.color: Theme.line
+                                        color: large ? (Theme.light ? ExplorerStyle.canvas : Theme.text) : typeColor
                                         readonly property color typeColor: cell.ext === "pdf" ? "#c64359" : cell.picture ? "#344977" : ["mkv", "mov", "mp4", "webm"].includes(cell.ext) ? Theme.selection : ["docx", "doc", "odt", "txt", "md"].includes(cell.ext) ? "#345fb9" : ["xls", "xlsx", "ods", "csv"].includes(cell.ext) ? "#1f876c" : Qt.tint(Theme.panel, Qt.rgba(Theme.tint.r, Theme.tint.g, Theme.tint.b, .33))
                                         radius: Math.min(8, cell.iconExtent / 7)
                                         Loader {
@@ -1805,7 +1878,7 @@ DesktopWindow {
                                             text: cell.ext ? cell.ext.toUpperCase().slice(0, documentIcon.large ? 4 : 2) : "•"
                                             font.weight: Font.DemiBold
                                             font.pixelSize: Math.max(8, Math.min(28, cell.iconExtent * (documentIcon.large ? .19 : .38)))
-                                            color: "white"
+                                            color: Theme.inkFor(documentIcon.typeColor)
                                         }
                                     }
                                     Image {
@@ -1886,7 +1959,7 @@ DesktopWindow {
                 width: listing.width
                 height: browser.headerHeight
                 visible: browser.hasDetails
-                color: Theme.panel
+                color: ExplorerStyle.surface
                 Row {
                     Repeater {
                         model: [0, 1, 3, 2]
@@ -2242,6 +2315,7 @@ DesktopWindow {
                 border.color: Theme.line
                 LabelText {
                     id: msg
+                    color: Theme.panelText
                     anchors.centerIn: parent
                     width: parent.width - 20
                     text: filesModel.message
@@ -2258,11 +2332,11 @@ DesktopWindow {
             property var sample: ({})
             readonly property bool textReady: typeof sample.text === "string"
             anchors.top: toolbar.bottom
-            anchors.bottom: status.top
+            anchors.bottom: statusBar.top
             anchors.right: parent.right
             visible: !root.pc && root.previewEnabled && !root.compact
             width: visible ? Math.min(352, root.width * .28) : 0
-            color: Qt.alpha(ExplorerStyle.preview, Theme.liquid ? .47 : .80)
+            color: Qt.alpha(ExplorerStyle.preview, ExplorerStyle.previewLight !== Theme.light ? .97 : Theme.liquid ? .47 : .80)
             clip: true
 
             function refresh() {
@@ -2296,12 +2370,13 @@ DesktopWindow {
             Rectangle {
                 width: 1
                 height: parent.height
-                color: Theme.line
+                color: ExplorerStyle.previewLine
             }
             LabelText {
                 x: 17
                 height: 44
                 text: "Preview"
+                color: ExplorerStyle.previewText
                 font.weight: Font.DemiBold
             }
             Tool {
@@ -2310,6 +2385,7 @@ DesktopWindow {
                 y: 5
                 symbol: "x"
                 hint: "Close preview"
+                ink: ExplorerStyle.previewText
                 onClicked: root.previewEnabled = false
             }
             Flickable {
@@ -2331,9 +2407,9 @@ DesktopWindow {
                         visible: !preview.textReady
                         width: parent.width
                         height: Math.max(88, Math.min(260, preview.height * .39))
-                        color: Qt.alpha(Theme.base, .47)
+                        color: Qt.alpha(ExplorerStyle.previewText, .045)
                         radius: 8
-                        border.color: Theme.line
+                        border.color: ExplorerStyle.previewLine
                         Image {
                             id: previewImage
                             objectName: "files-preview-image"
@@ -2353,11 +2429,12 @@ DesktopWindow {
                                   preview.entry.archive ? "archive" :
                                   ["wav","mp3","flac"].includes(preview.entry.extension) ? "music" : "file"
                             size: 46
-                            color: root.hasSelection ? Theme.tint : Theme.muted
+                            color: root.hasSelection && ExplorerStyle.previewLight === Theme.light ? Theme.tint : ExplorerStyle.previewMuted
                         }
                     }
                     LabelText {
                         topPadding: 5
+                        color: ExplorerStyle.previewText
                         width: parent.width
                         font.weight: Font.DemiBold
                         text: preview.entry.label || (root.hasSelection ? root.selected.length + " selected" : "Select a file to preview")
@@ -2367,7 +2444,7 @@ DesktopWindow {
                     LabelText {
                         width: parent.width
                         text: root.readableSize(preview.entry)
-                        color: Theme.muted
+                        color: ExplorerStyle.previewMuted
                         font.pixelSize: Theme.px(13)
                         visible: !!text
                         wrapMode: Text.Wrap
@@ -2375,7 +2452,7 @@ DesktopWindow {
                     LabelText {
                         width: parent.width
                         text: preview.entry.modified || ""
-                        color: Theme.muted
+                        color: ExplorerStyle.previewMuted
                         font.pixelSize: Theme.px(13)
                         visible: !!text
                     }
@@ -2384,14 +2461,14 @@ DesktopWindow {
                         width: parent.width
                         height: bodyText.implicitHeight + 24
                         radius: 7
-                        border.color: Theme.line
-                        color: Qt.tint(ExplorerStyle.preview, "#3b000000")
+                        border.color: ExplorerStyle.previewLine
+                        color: Qt.alpha(ExplorerStyle.previewText, .05)
                         Text {
                             id: bodyText
                             objectName: "files-preview-text"
                             x: 12; y: 12
                             width: Math.max(1, parent.width - 24)
-                            color: Theme.text
+                            color: ExplorerStyle.previewText
                             font.family: typeof lumaFonts !== "undefined" ? lumaFonts.monoFamily : "monospace"
                             font.pixelSize: Theme.px(13)
                             lineHeight: 1.28
@@ -2404,7 +2481,7 @@ DesktopWindow {
                         width: parent.width
                         text: "Preview limited to 12 KiB"
                         visible: !!preview.sample.truncated
-                        color: Theme.muted
+                        color: ExplorerStyle.previewMuted
                         font.pixelSize: Theme.px(12)
                     }
                 }
@@ -3076,6 +3153,7 @@ DesktopWindow {
             contentItem: ColumnLayout {
                 spacing: 10
                 LabelText {
+                    color: Theme.panelText
                     text: (info.dataMap.label || "") + " properties"
                     font.weight: Font.DemiBold
                     font.pixelSize: Theme.px(17)
@@ -3103,9 +3181,10 @@ DesktopWindow {
                                     width: 104
                                     text: fieldRow.modelData[0]
                                     font.pixelSize: Theme.px(14)
-                                    color: Theme.muted
+                                    color: Theme.panelMuted
                                 }
                                 LabelText {
+                                    color: Theme.panelText
                                     text: info.dataMap[fieldRow.modelData[1]] || ""
                                     width: parent.width - 104
                                     wrapMode: Text.Wrap
@@ -3118,6 +3197,7 @@ DesktopWindow {
                 RowLayout {
                     Layout.alignment: Qt.AlignRight
                     Tool {
+                        ink: Theme.panelText
                         objectName: "files-properties-copy"
                         symbol: "copy"
                         text: info.dataMap.path ? "Copy path" : "Copy paths"
@@ -3193,12 +3273,16 @@ DesktopWindow {
             contentItem: ColumnLayout {
                 spacing: 14
                 LabelText {
+                    color: Theme.panelText
                     text: operation.trash ? "Move to Trash?" : operation.rename ? "Rename" : operation.mode === "file" ? "New text document" : "New folder"
                     font.pixelSize: Theme.px(18)
                     font.weight: Font.DemiBold
                 }
                 Field {
                     id: newName
+                    fieldColor: Qt.alpha(Theme.panelText, .05)
+                    color: Theme.panelText
+                    placeholderTextColor: Theme.panelMuted
                     objectName: "files-name"
                     visible: !operation.trash
                     Layout.fillWidth: true
@@ -3206,6 +3290,7 @@ DesktopWindow {
                     onAccepted: operation.submit()
                 }
                 LabelText {
+                    color: Theme.panelText
                     visible: operation.trash
                     text: operation.items.length === 1 ? "Move “" + operation.original + "” to Trash?" : "Move " + operation.items.length + " selected items to Trash?"
                     Layout.fillWidth: true
@@ -3215,7 +3300,7 @@ DesktopWindow {
                 LabelText {
                     visible: operation.attempted && filesModel.message.length > 0
                     text: filesModel.message
-                    color: "#ffbac2"
+                    color: Theme.panelLight ? "#a1172c" : "#ffbac2"
                     Layout.fillWidth: true
                     maximumLineCount: 3
                     wrapMode: Text.Wrap
@@ -3224,6 +3309,7 @@ DesktopWindow {
                     Layout.alignment: Qt.AlignRight
                     Tool {
                         id: cancelButton
+                        ink: Theme.panelText
                         symbol: "x"
                         text: "Cancel"
                         hint: "Cancel"
@@ -3303,9 +3389,10 @@ DesktopWindow {
                 name: actionItem.symbol
                 size: 17
                 Layout.leftMargin: 5
-                color: Theme.text
+                color: Theme.panelText
             }
             LabelText {
+                color: Theme.panelText
                 text: actionItem.text
                 Layout.fillWidth: true
                 font.pixelSize: Theme.px(14)
@@ -3313,7 +3400,7 @@ DesktopWindow {
             LabelText {
                 text: actionItem.keys
                 Layout.rightMargin: 6
-                color: Theme.muted
+                color: Theme.panelMuted
                 font.pixelSize: Theme.px(12)
             }
         }

@@ -300,7 +300,7 @@ Column {
                                         anchors.centerIn: parent
                                         name: add.inUse && !add.hot ? "check" : "plus"
                                         size: 14; stroke: 2
-                                        color: add.hot ? Theme.base : Theme.tint
+                                        color: add.hot ? Theme.tintInk : Theme.tint
                                     }
                                 }
                             }

@@ -6,6 +6,7 @@ import QtQuick
 Item {
     id: mark
     property int logoStyle: Theme.options.barStart ?? 0
+    property bool fluent: !!Theme.options.barAppearance
     readonly property color ink: Theme.options.barStartColor || Theme.tint
     readonly property bool colored: !!Theme.options.barStartColor
     readonly property bool orb: logoStyle === 1
@@ -45,11 +46,12 @@ Item {
             model: 4
             Rectangle {
                 required property int index
-                width: Math.max(1, Math.floor((mark.width * (mark.orb ? .56 : .96) - tiles.spacing) / 2))
+                width: Math.max(1, Math.floor((mark.width * (mark.orb ? .56 : mark.fluent ? 1 : .96) - tiles.spacing) / 2))
                 height: width
-                radius: Math.min(1.7,width*.12)
+                radius: mark.fluent && mark.logoStyle === 0 ? .7 : Math.min(1.7,width*.12)
                 color: mark.colored ? mark.ink
                      : mark.orb || mark.logoStyle === 2 ? ["#fc815b","#92d456","#5ab2fa","#ffdb67"][index]
+                     : mark.fluent ? ["#13a7f5","#0794ec","#0586e1","#0076d4"][index]
                      : Qt.lighter(mark.ink, [1.14, 1, .92, .82][index])
             }
         }

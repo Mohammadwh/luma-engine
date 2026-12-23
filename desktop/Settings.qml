@@ -198,7 +198,7 @@ DesktopWindow {
                         radius: width/2
                         gradient: Gradient {
                             GradientStop { position: 0; color: Theme.tint }
-                            GradientStop { position: 1; color: Theme.selection }
+                            GradientStop { position: 1; color: Theme.light ? Qt.darker(Theme.tint,1.3) : Theme.selection }
                         }
                         border.color: Theme.line
                         Icon {
@@ -210,6 +210,7 @@ DesktopWindow {
                         }
                         QuickLabel {
                             id: avatarInitial
+                            color: "white"
                             visible: !!content.prefs?.monogram && !content.prefs?.anonymous
                             text: content.accountName.slice(0,1).toUpperCase()
                             font.pixelSize: Theme.px(18)
@@ -268,7 +269,7 @@ DesktopWindow {
                     Keys.onDownPressed: categories.incrementCurrentIndex()
                     Keys.onUpPressed: categories.decrementCurrentIndex()
                     background: Rectangle {
-                        color: find.activeFocus ? Theme.base : "#11ffffff"
+                        color: find.activeFocus ? Theme.base : Theme.light ? "#acffffff" : "#11ffffff"
                         radius: 6
                         border.color: Theme.line
                         Rectangle {
@@ -403,7 +404,7 @@ DesktopWindow {
                     implicitWidth: 4
                     implicitHeight: 28
                     radius: 2
-                    color: "#50e3ddff"
+                    color: Theme.light ? "#50304c70" : "#50e3ddff"
                 }
             }
             Column {
@@ -510,7 +511,7 @@ DesktopWindow {
                                             id: label
                                             horizontalAlignment: Text.AlignHCenter
                                             text: setting.modelData
-                                            color: setting.selected ? "#10141c" : Theme.text
+                                            color: setting.selected ? Theme.tintInk : Theme.panelText
                                         }
                                     }
                                 }

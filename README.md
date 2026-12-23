@@ -10,6 +10,28 @@ Start with a working Arch Linux x86_64 installation, an internet connection, gra
 
 The installer updates the system and may enable SDDM, Bluetooth and NetworkManager.
 
+### Prebuilt Arch release
+
+Download and verify the [0.16.0 release](https://github.com/Mohammadwh/luma-engine/releases/tag/v0.16.0) with curl, tar and zstd. The installer prompts before updating packages. After successful installation reboot and select **Luma (Eclipse 0.16.0)**.
+
+```bash
+(
+  set -e
+  mkdir -p "$HOME/luma-install-0.16.0"
+  cd "$HOME/luma-install-0.16.0"
+  url=https://github.com/Mohammadwh/luma-engine/releases/download/v0.16.0
+  pkg=luma-0.16.0-arch-x86_64
+  curl -fL --retry 3 -o "$pkg.tar.zst" "$url/$pkg.tar.zst"
+  curl -fL --retry 3 -o SHA256SUMS "$url/SHA256SUMS"
+  sha256sum -c SHA256SUMS
+  tar -xf "$pkg.tar.zst"
+  cd "$pkg"
+  sudo bash install.sh
+)
+```
+
+### Build from source
+
 ```bash
 # For a first installation from GitHub
 sudo pacman -Syu --needed git
@@ -19,17 +41,17 @@ cd luma-engine
 bash scripts/install-arch.sh
 ```
 
-Reboot and select **Luma (Eclipse 0.15.0)** on the sign-in screen.
+Reboot and select **Luma (Eclipse 0.16.0)** on the sign-in screen.
 
 The build log is in build-session/install-*.log. Use LUMA_JOBS=1 on low-memory machines. Repeat installation backs up the matching session under /usr/local/lib/.luma-backup.*. Custom greeter files and other display managers are preserved. Use a working graphics driver with DRM/KMS and enable 3D acceleration in a VM.
 
-On a fresh system the installer selects the bundled Luma greeter for the first boot. Upgrades leave the selected theme, image and user profile unchanged. To opt in on an older installation with no local SDDM theme selection, run `sudo /usr/local/lib/luma-0.15.0/bin/luma-login-theme install-default`. This does not reset an existing profile.
+On a fresh system the installer selects the bundled Luma greeter for the first boot. Upgrades leave the selected theme, image and user profile unchanged. To opt in on an older installation with no local SDDM theme selection, run `sudo /usr/local/lib/luma-0.16.0/bin/luma-login-theme install-default`. This does not reset an existing profile.
 
 Select **Settings → Personalization → Login screen** to preview **Eclipse Night** (left), **Blue Bloom** (centered) or **Sunrise** (right). Choose **Apply login screen** to publish the design to the shared SDDM sign-in screen. The same design is available to the profile owner on session lock. Choosing a custom image switches back to the regular design.
 
 ### If the session returns to sign-in
 
-Check `~/.local/share/sddm/wayland-session.log` and `sudo journalctl -b -u sddm` before retrying. If the primary GPU has no usable renderer, Luma switches to software mode automatically. To select it manually, try **Luma (Software)** in the session selector. This runs the desktop inside Weston using software rendering and still requires a working DRM/KMS display. It is slower and lacks native display configuration, screen sharing and some system controls. Choose **Luma (Eclipse 0.15.0)** to return to the native session.
+Check `~/.local/share/sddm/wayland-session.log` and `sudo journalctl -b -u sddm` before retrying. If the primary GPU has no usable renderer, Luma switches to software mode automatically. To select it manually, try **Luma (Software)** in the session selector. This runs the desktop inside Weston using software rendering and still requires a working DRM/KMS display. It is slower and lacks native display configuration, screen sharing and some system controls. Choose **Luma (Eclipse 0.16.0)** to return to the native session.
 
 ## Luma Wallpaper
 
@@ -68,7 +90,12 @@ Open **Settings → Personalization → Icon Pack** to preview and switch packs.
 
 Imports accept static, self-contained SVGs up to 128 KiB and PNGs up to 2 MiB, with a maximum input size of 2048 × 2048 pixels and a 24 MiB total read limit. Luma saves copies up to 256 × 256 pixels under `$XDG_DATA_HOME/luma/icon-packs` (normally `~/.local/share/luma/icon-packs`). Reimport after editing the source folder. Local profiles and Undo can recall imported packs. Exported profiles use Fluent for custom packs, so import the folder separately on another machine.
 
-## Desktop controls in the current source
+## Desktop controls in 0.16.0
+
+- **Settings → Personalization → Taskbar** offers Windows 11 Light and Dark alongside the six earlier layouts. New profiles start with the light taskbar. Applying a Windows 11 layout centers the controls on a 48 px bar and preserves auto-hide, tray order and pinned apps. Use **Taskbar appearance** to change the colors independently.
+- **Personalization → Colors & themes** includes Windows 11 Light and Dark. Custom window, menu and taskbar colors support light backgrounds.
+- **Personalization → Background → Windows 11** includes six original still images in Bloom and Captured Motion. Glow, Sunrise and Flow offer twelve silent, 12-second loops at 1080p and 24 fps. Hover over a video to preview it. Select a tile to apply it to the chosen display. Blue Bloom and the other Luma Motion backgrounds remain animated.
+- The [Windows 11 image catalog](https://github.com/bartekl1/windows-ui-assets/blob/main/Tables/Windows%2011%20Wallpapers.md) identifies the source images. To rebuild the clips offline from local copies, run `bash scripts/make-win-motion.sh INPUT_DIR` with `img20.jpg` through `img23.jpg` and `img28.jpg` through `img35.jpg`. The unmodified stills use images 0, 19 and 24 through 27. Rendering uses C++17, OpenMP, FFmpeg and ImageMagick. Playback uses the bundled MP4 and WebP files.
 
 - **Settings → Personalization → Taskbar → Tray style** offers Fluent + Minimal (default), Fluent, Minimal and Glass. Drag the arrow, language, network, speaker, battery, clock or bell along any screen edge. Release outside the status area to cancel. Hidden devices keep their place. **Reset tray order** restores only the sequence.
 - Quick Settings opens from network, sound or battery. Right-click each for its own menu. New notification banners briefly tilt the bell, respecting Do Not Disturb, Game Mode and disabled animations.
@@ -79,6 +106,9 @@ Imports accept static, self-contained SVGs up to 128 KiB and PNGs up to 2 MiB, w
 - **Personalization → Motion & pointer** includes Lift and Focus. In **Windows & motion**, opt into application-specific controls for GTK and Firefox or request native frames for Code editors. Changes to those app profiles carry across sessions and desktops.
 
 ### Files, screen text and workspaces
+
+- **Quick access** puts pinned folders above This PC. Use the pin beside a shortcut to add or remove a favorite. Large folder icons can display a sample image or document. Disable thumbnails to hide folder previews or disable text previews to omit excerpts.
+- Active controls adapt to the desktop palette. Blue controls use white labels and symbols in the Windows 11 Light theme. The authorization prompt follows appearance changes while open.
 
 - **Luma Peek** opens the selected item in Files with **Space**. Use the arrow keys to browse and **Esc** to close. Peek supports local images, text, folder listings, the first PDF page and a video frame. **Ctrl+Space** toggles selection.
 - **Luma Drop** opens from Files with **Ctrl+Shift+D** or **Drop**. Add up to 256 local items across folders. Drag the group to an app or choose **Copy all to…**. Closing the shelf clears its list and leaves the originals in place.
@@ -93,7 +123,7 @@ Imports accept static, self-contained SVGs up to 128 KiB and PNGs up to 2 MiB, w
 - Open **Background apps → Pin**, select tray icons and choose **Done**, or drag an icon onto the taskbar. **Shift+right-click** removes a pin. Pins return when their apps start again.
 - Use the clock on a notification to **Snooze** for 5 or 15 minutes, 1 hour or 4 hours. **Snoozed → Show now** brings it back early. Pending reminders are cleared at sign-out.
 
-## 0.15.0 essentials
+## Session and launcher essentials
 
 - The launcher watches application entries for installs and removals. Use **Refresh** to rescan manually.
 - In **Settings → Network**, control Ethernet and Wi-Fi adapters individually and rescan nearby wireless networks.

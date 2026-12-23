@@ -80,10 +80,12 @@ Dialog {
         background: Rectangle {
             radius: Math.min(6, Theme.radius)
             border.color: action.visualFocus ? Theme.text : action.primary ? Theme.tint : Theme.line
-            color: action.down ? Theme.selection : action.primary ? (action.hovered ? Qt.lighter(Theme.selection, 1.25) : Theme.selection) : action.hovered ? Theme.hover : Theme.base
+            color: action.primary ? (action.down ? Qt.darker(Theme.tint, 1.08) : Theme.tint)
+                 : action.down ? Theme.selection : action.hovered ? Theme.hover : Theme.base
         }
         contentItem: Caption {
             text: action.text
+            color: action.primary ? Theme.tintInk : Theme.text
             horizontalAlignment: Text.AlignHCenter
         }
         Keys.onReturnPressed: clicked()

@@ -51,7 +51,7 @@ Column {
                 Layout.leftMargin: 12
                 name: nav.glyph
                 size: nav.colored ? 23 : 19
-                color: nav.colored ? Theme.tint : Theme.text
+                color: nav.colored ? Theme.tint : Theme.panelText
             }
             Column {
                 Layout.fillWidth: true
@@ -60,20 +60,21 @@ Column {
                 QuickLabel {
                     width: parent.width
                     text: nav.text
+                    color: Theme.panelText
                     font.weight: nav.detail ? Font.DemiBold : Font.Normal
                 }
                 QuickLabel {
                     visible: !!text
                     width: parent.width
                     text: nav.detail
-                    color: Theme.muted
+                    color: Theme.panelMuted
                     font.pixelSize: Theme.px(12)
                 }
             }
             Icon {
                 Layout.rightMargin: 12
                 visible: nav.arrow
-                color: Theme.muted
+                color: Theme.panelMuted
                 size: 15
                 name: "chevron-right"
             }
@@ -87,6 +88,7 @@ Column {
         border.color: Theme.line
     }
     component Heading: QuickLabel {
+        color: Theme.panelText
         width: parent.width - 34
         x: 17
         height: home.lineHeight
@@ -241,7 +243,7 @@ Column {
                             anchors.margins: 10
                             width: 31; height: 31; radius: 6
                             color: "#c1151525"
-                            Icon { anchors.centerIn: parent; name: "image"; size: 17 }
+                            Icon { anchors.centerIn: parent; name: "image"; size: 17; color: "white" }
                         }
                     }
                 }
@@ -257,7 +259,7 @@ Column {
                             required property var modelData
                             objectName: "home-theme-" + index
                             readonly property bool selected: index === Theme.palette
-                            width: Math.min(37,Math.floor((parent.parent.width - 34 - 21)/8))
+                            width: Math.min(37, Math.floor((parent.parent.width - 34 - parent.spacing * (Theme.palettes.length - 1)) / Theme.palettes.length))
                             height: width
                             anchors.verticalCenter: parent.verticalCenter
                             hoverEnabled: true
@@ -266,7 +268,7 @@ Column {
                             ToolTip.text: modelData[0]
                             ToolTip.visible: hovered
                             enabled: !!Theme.store
-                            onClicked: Theme.store.apply({palette:index,accent:modelData[2],baseColor:"",panelColor:"",barColor:""})
+                            onClicked: Theme.store.apply(Theme.paletteChange(index))
                             background: Rectangle {
                                 radius: width/2
                                 color: "transparent"
@@ -277,7 +279,7 @@ Column {
                                     anchors.margins: 4
                                     radius: width/2
                                     color: swatch.modelData[2]
-                                    Icon { visible: swatch.selected; anchors.centerIn: parent; name: "check"; size: Math.min(16,parent.width); color: "white"; stroke: 2.5 }
+                                    Icon { visible: swatch.selected; anchors.centerIn: parent; name: "check"; size: Math.min(16,parent.width); color: Theme.inkFor(swatch.modelData[2]); stroke: 2.5 }
                                 }
                             }
                         }
@@ -375,7 +377,7 @@ Column {
                         Rectangle {
                             width: parent.width * meter.percent
                             height: 5; radius: 3
-                            color: meter.percent >= .95 ? "#ffa879" : Theme.tint
+                            color: meter.percent >= .95 ? (Theme.panelLight ? "#b34212" : "#ffa879") : Theme.tint
                         }
                     }
                     QuickLabel {

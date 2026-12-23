@@ -4,9 +4,9 @@ set -euo pipefail
 umask 022
 root="$(cd "$(dirname "$0")/.." && pwd)"
 stage="$(realpath -e "${1:-$root/build-session/stage}")"
-dest=/usr/local/lib/luma-0.15.0
+dest=/usr/local/lib/luma-0.16.0
 sessions=/usr/share/wayland-sessions
-entry="$sessions/luma-0.15.0.desktop"
+entry="$sessions/luma-0.16.0.desktop"
 if [[ $EUID != 0 ]]; then
     echo "Install as an administrator with sudo scripts/install-session.sh '$stage'" >&2
     exit 1
@@ -65,7 +65,7 @@ test -f "$stage/share/luma/desktop/TaskMenu.qml"
 test -f "$stage/share/luma/desktop/Launcher.qml"
 test -f "$stage/share/luma/desktop/Personalization.qml"
 test -f "$stage/share/luma/desktop/Snip.qml"
-for asset in IconPackPanel.qml LumaGlyph.qml icons/wallpaper.svg icons/fluent/{line-search.svg,app-folder.svg,app-wallpaper.svg,app-download.svg,app-file.svg,app-grid.svg,app-hard-drive.svg,app-home.svg,app-image.svg,app-monitor.svg,app-video-camera.svg,LICENSE,SOURCES.txt} \
+for asset in FolderArtwork.qml ExplorerPlaceArt.qml IconPackPanel.qml LumaGlyph.qml icons/wallpaper.svg icons/fluent/{line-search.svg,app-folder.svg,app-wallpaper.svg,app-download.svg,app-file.svg,app-grid.svg,app-hard-drive.svg,app-home.svg,app-image.svg,app-monitor.svg,app-video-camera.svg,LICENSE,SOURCES.txt} \
              SettingsHome.qml TerminalLogo.qml BackgroundGallery.qml QuickShellPage.qml QuickPanelEditor.qml CaptureFace.qml CaptureOptions.qml StartLogo.qml StartLogoEditor.qml StorePage.qml WidgetEditor.qml WidgetLayer.qml WidgetFace.qml NativeCard.qml Timepiece.qml Equalizer.qml WidgetCatalog.qml MediaOptions.qml {Feed,System,Planner,Decor,Photo}{Face,Options}.qml LoginEditor.qml LoginFace.qml LoginSync.qml LoginMotion.qml Enfield.qml BarHint.qml SmoothWheel.qml ExplorerStyle.qml TaskbarStyles.qml AppsPage.qml GeneralSettings.qml DeviceSettings.qml DisplayPage.qml GlassPane.qml TaskbarPreview.qml \
              fonts.conf WallpaperView.qml InteractiveSurface.qml WorkshopBrowser.qml interactive/{tidal-glass,ember-dunes}/{index.html,preview.webp} ScenePlayer.qml SceneGpuView.qml SceneShaders.js SceneRenderer.js \
              interactive/prism-tide/{project.json,scene.json,preview.webp,prism.obj,shaders/lagoon.frag,shaders/crystal.{vert,frag}} \
@@ -98,8 +98,8 @@ for part in Main.qml LoginFace.qml metadata.desktop theme.conf wallpaper.png; do
         # Replace known, unmodified stock QML files as a matched pair.
         if [[ ${2:-} == --upgrade && ! -L "$greeter/$part" && -f "$greeter/$part" ]]; then
             digest=$(sha256sum "$greeter/$part" | cut -d' ' -f1)
-            if { [[ "$part" == Main.qml ]] && [[ "$digest" =~ ^(dce93a1ab17fcaf5bfb86b8a9773f0342b1af7bf2109bab8399afe533e306a51|54734150c2f8ccdc5e2477483f1fa3b8be79b40b893a9bd4344f2edbb1a2f4ab|bb1ad276d36c567f99b6594cc17a83cd24993d643cf053a8b5c339fa5985609f|7cc77cfff0df816da6e8bd8d0a9dcd869ab32e65fedb14fb53a189facffcd758|22ac4f9b3d88dc4676b79ddb744917703b0c13ed0f2cf0d1dd1caa1a93a782ce|33bad8223d86f316dad6dd28ba691dde51031e137cc7122cb9e3759056dbebf5|e9f7d803d3022c2a65c8785cf1848f91a17f76986c15faa67ef2bdb67fdd4eca|41f3a97e38caf6445bd8b965e53c3375260928da0de987798738ac44ac9d51f2|f91d2ceefd1600c0e5f4bcb28896387933cf4b0df1c75e0388cbe59c24d682d6|18bb5c85cacf05771185a36f1d8e47e1e9a7b8f8e1a274692a14605bdf344aff|6b37a048b6cfba0e418f2b24224b8c5d03d29c1053b5a4f579a910ed2c2debc1)$ ]]; } ||
-               { [[ "$part" == LoginFace.qml ]] && [[ "$digest" =~ ^(f2565bb2ea88be91ed7a905e673267b11afbd185363b099c05478a662ab22aa2|f69e82a078973d18cc5bcf8e82672ea4798b6d85f9b40b8d6e3d11d872e6f0c7|80f0646fc6edb168c20ffe029a050b7874db6dcef6c342f194c2820d64b678ba|9ccf83e5bd824dda4c600d62b7cc2c10b4908d802afd54c37d7339ac141d7102|4610bc2cbf0dd1a7c820080a01573f34ec853be95ccdee8cd01f0beff4d2b583)$ ]]; } ||
+            if { [[ "$part" == Main.qml ]] && [[ "$digest" =~ ^(b8fa3be896c0b626ad46378e75edc1ef7a664b9b0daa7a1854783be24330e6a8|dce93a1ab17fcaf5bfb86b8a9773f0342b1af7bf2109bab8399afe533e306a51|54734150c2f8ccdc5e2477483f1fa3b8be79b40b893a9bd4344f2edbb1a2f4ab|bb1ad276d36c567f99b6594cc17a83cd24993d643cf053a8b5c339fa5985609f|7cc77cfff0df816da6e8bd8d0a9dcd869ab32e65fedb14fb53a189facffcd758|22ac4f9b3d88dc4676b79ddb744917703b0c13ed0f2cf0d1dd1caa1a93a782ce|33bad8223d86f316dad6dd28ba691dde51031e137cc7122cb9e3759056dbebf5|e9f7d803d3022c2a65c8785cf1848f91a17f76986c15faa67ef2bdb67fdd4eca|41f3a97e38caf6445bd8b965e53c3375260928da0de987798738ac44ac9d51f2|f91d2ceefd1600c0e5f4bcb28896387933cf4b0df1c75e0388cbe59c24d682d6|18bb5c85cacf05771185a36f1d8e47e1e9a7b8f8e1a274692a14605bdf344aff|6b37a048b6cfba0e418f2b24224b8c5d03d29c1053b5a4f579a910ed2c2debc1)$ ]]; } ||
+               { [[ "$part" == LoginFace.qml ]] && [[ "$digest" =~ ^(0079be266919cd228846cd9afd69f48b8a719183b7a828006b3556fb3f865c72|f2565bb2ea88be91ed7a905e673267b11afbd185363b099c05478a662ab22aa2|f69e82a078973d18cc5bcf8e82672ea4798b6d85f9b40b8d6e3d11d872e6f0c7|80f0646fc6edb168c20ffe029a050b7874db6dcef6c342f194c2820d64b678ba|9ccf83e5bd824dda4c600d62b7cc2c10b4908d802afd54c37d7339ac141d7102|4610bc2cbf0dd1a7c820080a01573f34ec853be95ccdee8cd01f0beff4d2b583)$ ]]; } ||
                { [[ "$part" == theme.conf ]] && [[ "$digest" == 36a1475a1c6bd20a33cf2af82e7f684c60ebec89761477c6f1bf733b49a2ef04 ]]; }; then
                 refresh_greeter+=("$part")
                 continue
@@ -161,7 +161,11 @@ for name in tidal-glass ember-dunes; do
         install -Dm644 "$assets/interactive/$name/$asset" "$pending/share/luma/desktop/interactive/$name/$asset"
     done
 done
-for name in borealis eclipse silk solstice eclipse-night blue-bloom; do
+for name in win-bloom-{light,dark} win-captured-{1..4}; do
+    install -Dm644 "$assets/backgrounds/$name.jpg" "$pending/share/luma/desktop/backgrounds/$name.jpg"
+done
+for name in borealis eclipse silk solstice eclipse-night blue-bloom \
+            win-{glow,sunrise,flow}-{1..4}; do
     for ext in mp4 webp; do
         install -Dm644 "$assets/motion/$name.$ext" "$pending/share/luma/desktop/motion/$name.$ext"
     done
@@ -285,4 +289,4 @@ if [[ -f /var/lib/luma-update/schedule.json ]]; then
     "$dest/bin/luma-update" rebind >/dev/null || echo "Check the automatic update schedule in Settings." >&2
 fi
 if ! rmdir "$backup" 2>/dev/null; then echo "Previous files saved in $backup"; fi
-echo 'Luma (Eclipse 0.15.0) is now available in the session chooser.'
+echo 'Luma (Eclipse 0.16.0) is now available in the session chooser.'

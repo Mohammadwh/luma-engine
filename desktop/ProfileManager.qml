@@ -76,7 +76,7 @@ Column {
         ToolTip.delay: 400
         background: Rectangle {
             radius: Math.min(6, Theme.radius)
-            color: button.down ? Theme.hover : button.primary ? (button.danger ? "#b62432" : Theme.selection)
+            color: button.primary ? (button.danger ? "#b62432" : Theme.tint) : button.down ? Theme.hover
                 : button.hovered ? (button.danger ? "#40f45563" : Theme.hover) : "#0effffff"
             border.color: button.visualFocus ? Theme.text : button.primary ? (button.danger ? "#ff8790" : Theme.tint) : Theme.line
         }
@@ -86,6 +86,7 @@ Column {
                 visible: !button.symbol
                 anchors.centerIn: parent
                 text: button.text
+                color: button.primary ? (button.danger ? "#ffffff" : Theme.tintInk) : Theme.text
                 font.pixelSize: Theme.px(13)
             }
             Icon {
@@ -93,7 +94,7 @@ Column {
                 anchors.centerIn: parent
                 name: button.symbol
                 size: 16
-                color: button.danger ? "#ffb0b4" : Theme.text
+                color: button.primary ? label.color : button.danger ? (Theme.light ? "#ab1826" : "#ffb0b4") : Theme.text
             }
         }
     }

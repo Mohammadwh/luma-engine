@@ -356,6 +356,7 @@ Dialog {
                 visible: !!btn.symbol
                 anchors.centerIn: parent
                 name: btn.symbol
+                color: btn.primary ? Theme.tintInk : Theme.text
                 size: 17
             }
             Caption {
@@ -363,7 +364,7 @@ Dialog {
                 anchors.fill: parent
                 horizontalAlignment: Text.AlignHCenter
                 text: btn.text
-                color: btn.primary ? "#12131a" : Theme.text
+                color: btn.primary ? Theme.tintInk : Theme.text
                 font.weight: btn.primary ? Font.DemiBold : Font.Normal
             }
         }
@@ -412,12 +413,13 @@ Dialog {
                 Layout.preferredHeight: 17
                 radius: 4
                 border.color: control.visualFocus || control.hovered ? Theme.tint : Theme.muted
-                color: control.checked ? Theme.selection : Theme.base
+                color: control.checked ? Theme.tint : Theme.base
                 Icon {
                     anchors.centerIn: parent
                     size: 13
                     name: "check"
                     visible: control.checked
+                    color: Theme.tintInk
                 }
             }
             Caption {
@@ -482,7 +484,7 @@ Dialog {
                 id: folderError
                 Layout.fillWidth: true
                 visible: !!text
-                color: "#ffb9c0"
+                color: Theme.panelLight ? "#a1172c" : "#ffb9c0"
                 wrapMode: Text.Wrap
             }
             RowLayout {
@@ -1103,7 +1105,7 @@ Dialog {
                 Layout.fillWidth: true
                 font.pixelSize: Theme.px(13)
                 elide: Text.ElideMiddle
-                color: picker.warning ? "#ffb9c0" : Theme.muted
+                color: picker.warning ? (Theme.light ? "#a1172c" : "#ffb9c0") : Theme.muted
                 text: picker.selectionText()
             }
             Action {

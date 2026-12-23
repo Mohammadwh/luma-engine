@@ -26,10 +26,18 @@ Column {
         return {barHeight:height, barIconSize:Math.min(46,Math.round(24+(height-48)*.61))};
     }
     function applyStyle(index) {
-        if (index >= 0 && index < layouts.length) Theme.store.apply(layouts[index].values);
+        if (index < 0 || index >= layouts.length) return;
+        const values = layouts[index].values;
+        // Apply both color and geometry in one undoable edit. Preserve the
+        // user's visibility preference, pins and tray order in every layout.
+        Theme.store.apply(!values.barAppearance ? values : Object.assign({},values,{
+            barHeight:48,barIconSize:24,barSpacing:21,barTrayStyle:0,barFinish:0,
+            barOpacity:98,barStroke:0,barStart:0,barStartScale:100,
+            barColor:"",barInk:"",barPillColor:"",barActiveColor:"",barStartColor:""
+        }));
     }
 
-    // The full preview follows the current desktop. The six thumbnails
+    // The full preview follows the current desktop. The thumbnails
     // use a common scale so the distinction between layouts stays legible.
     component Piece: Rectangle {
         id: piece
@@ -40,16 +48,16 @@ Column {
         height: sample.thickness-2*sample.pad
         anchors.verticalCenter: parent.verticalCenter
         radius: Math.min(height/2,(sample.values.barRadius || 0)*(sample.tiny ? .45 : .64))
-        color: sample.lens ? Qt.alpha(Theme.barColor,.28)
-             : frosted ? Qt.alpha(Theme.barColor,(sample.trayStyle === 3 ? .48 : .79)*tintAmount)
-             : Qt.alpha(Theme.barColor,sample.tiny ? .91 : tintAmount)
+        color: sample.lens ? Qt.alpha(sample.surface,.28)
+             : frosted ? Qt.alpha(sample.surface,(sample.trayStyle === 3 ? .48 : .79)*tintAmount)
+             : Qt.alpha(sample.surface,sample.tiny ? .91 : tintAmount)
         border.color: frosted ? Qt.alpha(sample.ink,(sample.trayStyle === 3 ? .21 : .115)*tintAmount)
                     : sample.lens ? "transparent" : Theme.line
         GlassPane {
             previewBackdrop: true
             visible: sample.lens
             forced: sample.lens
-            surface: Theme.barColor
+            surface: sample.surface
             opacity: piece.tintAmount
         }
         Rectangle {
@@ -88,8 +96,9 @@ Column {
         readonly property int size: Math.max(6,Math.min(tiny ? 13 : Math.round((values.barIconSize ?? 24)*.64),thickness-2*pad-5,Math.floor(rail.width/(tiny ? 11 : 9))))
         readonly property int gap: tiny ? Math.min(7,rail.width/22) : Math.max(5,Math.round((values.barSpacing ?? 21)*.55))
         readonly property int count: side || labels || finder ? 2 : tiny ? 3 : rail.width < 460 ? 3 : 5
-        readonly property color ink: values.barInk || Theme.text
-        readonly property color accent: values.barPillColor || Theme.tint
+        readonly property color surface: Theme.barSurface(values)
+        readonly property color ink: Theme.barForeground(values)
+        readonly property color accent: Theme.barHighlight(values)
         Item {
             id: rail
             width: mini.side ? parent.height : parent.width
@@ -122,9 +131,11 @@ Column {
                     anchors.verticalCenter: parent.verticalCenter
                     Rectangle {
                         anchors.fill: parent; anchors.margins: -3; radius: 5
-                        color: Theme.barColor; visible: mini.geometry === 3
+                        color: mini.surface; visible: mini.geometry === 3
                     }
                     StartLogo {
+                        fluent: !!mini.values.barAppearance
+                        logoStyle: mini.values.barAppearance && mini.tiny ? 0 : Theme.options.barStart ?? 0
                         rotation: -rail.rotation
                         anchors.centerIn: parent
                         width: parent.width*Math.min(1.3,(card.prefs.barStartScale ?? 100)/100)
@@ -143,7 +154,7 @@ Column {
                     visible: !mini.side && !mini.tiny && (mini.values.showSearch ?? true) && rail.width >= 490
                     width: mini.values.barSearch === 1 ? 18 : 74
                     height: 17; radius: 9
-                    color: Qt.alpha(mini.ink,.14)
+                    color: mini.values.barAppearance && mini.values.barSearch === 1 ? "transparent" : Qt.alpha(mini.ink,.14)
                     Icon { name:"search"; size:10; x:4; anchors.verticalCenter:parent.verticalCenter; color:mini.ink }
                 }
                 Row {
@@ -161,7 +172,7 @@ Column {
                                 visible: app.index === 0 || mini.geometry === 3 || mini.labels
                                 anchors.fill: parent; anchors.margins: -Math.min(3,mini.gap/2)
                                 radius: (mini.values.barButtonRadius ?? 7)*.45
-                                color: app.index ? Theme.barColor : mini.values.barActiveColor || Theme.selection
+                                color: app.index ? mini.surface : mini.values.barActiveColor || Qt.alpha(mini.ink,.15)
                             }
                             Image {
                                 width: mini.size; height: width
@@ -266,7 +277,7 @@ Column {
             anchors.verticalCenter: parent.verticalCenter
             anchors.verticalCenterOffset: card.vertical ? 0 : (card.prefs.barEdge === 1 ? 22 : -22)
             QuickLabel {
-                id: caption; anchors.centerIn:parent
+                id: caption; anchors.centerIn:parent; color: "white"
                 text: card.selected >= 0 ? card.layouts[card.selected].name : "Custom"
                 font.pixelSize:12; font.weight:Font.Medium
             }
@@ -275,19 +286,20 @@ Column {
     Grid {
         id: gallery
         width: card.width
-        columns: width >= 980 ? 6 : width >= 470 ? 3 : 2
+        columns: width >= 670 ? 4 : width >= 310 ? 2 : 1
         spacing: 7
         Repeater {
-            model: card.layouts
+            model: [6, 7, 0, 1, 2, 3, 4, 5]
             AbstractButton {
                 id: preset
-                required property int index
-                required property var modelData
+                required property int modelData
+                readonly property int index: modelData
+                readonly property var layoutEntry: card.layouts[index]
                 readonly property bool current: card.selected === index
                 objectName: "bar-preset-" + index
                 height:73
                 width: (gallery.width+gallery.spacing)/gallery.columns-gallery.spacing
-                text: modelData.name
+                text: layoutEntry.name
                 Accessible.name: text + " taskbar layout"
                 Accessible.selected: current
                 hoverEnabled:true
@@ -299,8 +311,8 @@ Column {
                     border.color: preset.visualFocus ? Theme.text : preset.current ? Theme.tint : Theme.line
                 }
                 contentItem: Item {
-                    Mini { width: Math.min(parent.width-20,210); anchors.horizontalCenter:parent.horizontalCenter; y:5; height:34; tiny:true; values:preset.modelData.values; clip:true }
-                    QuickLabel { x:12; y:38; width:parent.width-36; height:28; text:preset.text; font.pixelSize:Theme.px(13) }
+                    Mini { width: Math.min(parent.width-20,210); anchors.horizontalCenter:parent.horizontalCenter; y:5; height:34; tiny:true; values:preset.layoutEntry.values; clip:true }
+                    QuickLabel { x:12; y:38; width:parent.width-36; height:28; text:preset.text; font.pixelSize:Theme.px(13); fontSizeMode:Text.HorizontalFit; minimumPixelSize:10 }
                     Icon { visible:preset.current; name:"check"; color:Theme.tint; size:15; anchors.right:parent.right; anchors.rightMargin:10; y:45 }
                 }
             }

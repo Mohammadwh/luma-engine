@@ -20,6 +20,20 @@ TestCase {
         function choose(index) { chosen = index }
     }
     Desktop.Authorize { id: dialog; agent: mock }
+    function test_palette() {
+        const input = findChild(dialog, "authAnswer")
+        const surface = findChild(dialog, "authSurface")
+        verify(surface !== null && input !== null)
+        mock.opened("org.example.test", "Test", "", ["a"], 0)
+        mock.prompt("Password", false)
+        compare(surface.color, Desktop.Theme.base)
+        compare(input.color, Desktop.Theme.panelText)
+        compare(input.background.color, Desktop.Theme.panel)
+        compare(input.selectedTextColor, Desktop.Theme.inkFor(input.selectionColor))
+        verify(Desktop.Theme.isLight(input.color) !== Desktop.Theme.isLight(input.background.color))
+        verify(Desktop.Theme.isLight(dialog.errorInk) !== Desktop.Theme.isLight(surface.color))
+        mock.dismissed()
+    }
     function test_request() {
         const input = findChild(dialog, "authAnswer")
         verify(input !== null)

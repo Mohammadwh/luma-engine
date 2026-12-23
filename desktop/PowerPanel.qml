@@ -106,6 +106,7 @@ Rectangle {
         }
         contentItem: LabelText {
             text: button.text
+            color: Theme.inkFor(button.surface)
             horizontalAlignment: Text.AlignHCenter
             font.weight: Font.Medium
         }
@@ -155,8 +156,8 @@ Rectangle {
         x: panel.inset
         y: title.y + title.height + 4
         width: parent.width - x * 2
-        height: (panel.confirming ? confirmation.y : choices.y) - y - 10
-        color: panel.failure ? "#ffacbb" : Theme.muted
+        height: implicitHeight
+        color: panel.failure ? (Theme.light ? "#a22037" : "#ffacbb") : Theme.muted
         font.pixelSize: panel.width < 360 ? 13 : 14
         verticalAlignment: Text.AlignTop
         wrapMode: Text.Wrap

@@ -97,7 +97,7 @@ Column {
                     x: control.active ? 24 : 4
                     anchors.verticalCenter: parent.verticalCenter
                     width: 14; height: 14; radius: 7
-                    color: control.active ? Theme.base : Theme.muted
+                    color: control.active ? Theme.tintInk : Theme.muted
                     Behavior on x { NumberAnimation { duration: Theme.ms(115) } }
                 }
             }
@@ -339,6 +339,7 @@ Column {
                     padding: 10
                     color: Theme.text
                     selectionColor: Theme.selection
+                    selectedTextColor: Theme.text
                     background: Rectangle {
                         radius: 5
                         color: Theme.base

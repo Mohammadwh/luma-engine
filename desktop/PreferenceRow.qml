@@ -24,6 +24,12 @@ Rectangle {
         if (current !== value) {
             const patch = {};
             patch[key] = value;
+            if (key === "barAppearance" && value) {
+                patch.barColor = "";
+                patch.barInk = "";
+                patch.barPillColor = "";
+                patch.barActiveColor = "";
+            }
             Theme.store.apply(patch);
         }
     }
@@ -32,7 +38,7 @@ Rectangle {
     objectName: "row-" + key
     height: stacked ? 82 : 56
     radius: 8
-    color: hit.hovered ? Theme.hover : "#0cffffff"
+    color: hit.hovered ? Theme.hover : Theme.light ? "#90ffffff" : "#0cffffff"
     border.color: Theme.line
     HoverHandler { id: hit }
     MouseArea {
@@ -115,12 +121,12 @@ Rectangle {
                 Rectangle {
                     anchors.centerIn: parent
                     width: 41; height: 22; radius: 11
-                    color: row.current ? Theme.selection : Theme.base
+                    color: row.current ? (Theme.light ? Theme.tint : Theme.selection) : Theme.base
                     border.color: sw.visualFocus ? Theme.text : row.current ? Theme.tint : Theme.muted
                     Rectangle {
                         x: row.current ? 23 : 4
                         y: 4; height: 14; width: 14; radius: 7
-                        color: row.current ? "#ffffff" : Theme.muted
+                        color: row.current ? (Theme.light ? Theme.tintInk : "#ffffff") : Theme.muted
                         Behavior on x { NumberAnimation { duration: Theme.ms(105) } }
                     }
                 }
@@ -157,7 +163,7 @@ Rectangle {
                 Rectangle {
                     Layout.leftMargin: 10
                     width: 18; height: 18; radius: 5
-                    color: row.paint; border.color: "#60ffffff"
+                    color: row.paint; border.color: Qt.alpha(Theme.text,.35)
                 }
                 Text {
                     text: row.current ? row.paint.toString().toUpperCase() : "Automatic"
@@ -192,7 +198,7 @@ Rectangle {
                     y: (level.height - height) / 2
                     width: level.availableWidth
                     height: 5; radius: 3
-                    color: "#46ffffff"
+                    color: Qt.alpha(Theme.text,.27)
                     Rectangle {
                         width: level.visualPosition * parent.width
                         height: parent.height
@@ -209,7 +215,7 @@ Rectangle {
                     Rectangle {
                         anchors.centerIn: parent
                         height: level.pressed ? 8 : 11
-                        width: height; radius: 6; color: Theme.selection
+                        width: height; radius: 6; color: Theme.light ? Theme.tint : Theme.selection
                     }
                 }
             }

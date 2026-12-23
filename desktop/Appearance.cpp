@@ -63,11 +63,19 @@ bool Appearance::setAppCaptions(const QString &app, bool remove) {
 QString Appearance::installedMedia(const QString &path, const QString &assets) {
     if (!path.startsWith("/usr/local/lib/luma-")) return path;
     static const QRegularExpression pattern(QStringLiteral(
-        R"(\A/usr/local/lib/luma-[0-9]+(?:\.[0-9]+){2}/share/luma/desktop/(interactive/moonlit-pines/scene\.pkg|interactive/prism-tide/scene\.json|interactive/(?:tidal-glass|ember-dunes)/index\.html|wallpaper\.png|(?:backgrounds|logos|motion)/[A-Za-z0-9_-]+\.(?:webp|png|mp4))\z)"));
+        R"(\A/usr/local/lib/luma-[0-9]+(?:\.[0-9]+){2}/share/luma/desktop/(interactive/moonlit-pines/scene\.pkg|interactive/prism-tide/scene\.json|interactive/(?:tidal-glass|ember-dunes)/index\.html|wallpaper\.png|backgrounds/win-(?:bloom-(?:light|dark)|captured-[1-4])\.jpg|(?:backgrounds|logos|motion)/[A-Za-z0-9_-]+\.(?:webp|png|mp4))\z)"));
     const auto match = pattern.match(path);
     if (!match.hasMatch()) return path;
     const auto base = assets.isEmpty() ? QCoreApplication::applicationDirPath()+"/../share/luma/desktop" : assets;
-    const QFileInfo file(QDir::cleanPath(base + "/" + match.captured(1)));
+    auto relative = match.captured(1);
+    // Migrate only the six retired bundled clips. User videos and Luma's
+    // own Blue Bloom always retain their original format.
+    static const QRegularExpression still(QStringLiteral(
+        R"(\Amotion/(win-(?:bloom-(?:light|dark)|captured-[1-4]))\.mp4\z)"));
+    const auto legacy = still.match(relative);
+    if (legacy.hasMatch())
+        relative = "backgrounds/" + legacy.captured(1) + ".jpg";
+    const QFileInfo file(QDir::cleanPath(base + "/" + relative));
     return file.isFile() && file.isReadable() ? file.absoluteFilePath() : path;
 }
 
@@ -151,6 +159,15 @@ QStringList trayOrder(const QVariant &value) {
     return order;
 }
 
+// Imported profiles are merged onto live settings. Restore pre-Windows 11
+// taskbar defaults before merging, without touching unrelated partial themes.
+void migrateTaskbar(QVariantMap &out, const QVariantMap &in) {
+    if (!in.isEmpty() && !in.contains("barAppearance")) {
+        out.insert("barAppearance", 0);
+        if (!in.contains("barSearch")) out.insert("barSearch", 0);
+    }
+}
+
 QVariantMap normalized(const QVariantMap &in) {
     const auto flag = [&](const char *key, bool fallback) {
         const auto v = in.value(key);
@@ -167,7 +184,7 @@ QVariantMap normalized(const QVariantMap &in) {
     const bool custom = !file.isEmpty() && image.isAbsolute() && !file.contains(QChar::Null)
                         && image.isFile() && image.isReadable();
     QVariantMap out{{"accent", accent.isValid() ? accent.name() : QStringLiteral("#2aabee")},
-            {"palette", number("palette", 0, 0, 7)},
+            {"palette", number("palette", 0, 0, 9)},
             {"opacity", number("opacity", 98, 82, 100)},
             {"radius", number("radius", 9, 0, 18)},
             {"dim", number("dim", 0, 0, 70)},
@@ -200,6 +217,9 @@ QVariantMap normalized(const QVariantMap &in) {
     out["rotationEnabled"] = flag("rotationEnabled",false);
     out["rotationPeriod"] = number("rotationPeriod",2,0,7);
     extendOptions(out, in);
+    // Previous installations used the theme surface and search box. Only new
+    // configurations and explicit resets should adopt the Windows 11 layout.
+    migrateTaskbar(out, in);
     const auto pack = in.value("customIconPack").toString();
     out["customIconPack"] = CustomIconPack::validId(pack) ? pack : QString();
     for (const auto *key : {"loginPicture", "barStartPicture"}) {
@@ -689,6 +709,7 @@ bool Appearance::loadProfile(const QString &input) {
     if (!wallpaper.isEmpty() && (!QFileInfo(wallpaper).isAbsolute() || !QFileInfo(wallpaper).isFile()
         || !playableBackground(wallpaper)))
         return report("This profile's background image is no longer available.");
+    migrateTaskbar(settings, settings);
     return commit(settings);
 }
 
@@ -774,6 +795,8 @@ bool Appearance::importProfile(const QUrl &file) {
             return report("The theme contains an unsupported setting or value.");
     }
     if (presetLogo(options)) options.insert("barStart",0);
+    if (options.contains("barShape") || options.contains("barHeight"))
+        migrateTaskbar(options, options);
     return commit(options);
 }
 

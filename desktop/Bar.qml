@@ -34,10 +34,16 @@ Item {
     readonly property int stroke: Theme.options.barStroke ?? 0
     readonly property int buttonRadius: Theme.options.barButtonRadius ?? 7
     readonly property bool finder: !!Theme.options.barFinder
-    readonly property color ink: Theme.options.barInk || Theme.text
-    readonly property color mutedInk: Theme.options.barInk ? Qt.alpha(ink, .72) : Theme.muted
-    readonly property color activeFill: Theme.options.barActiveColor || Theme.selection
-    readonly property color accent: Theme.options.barPillColor || Theme.tint
+    readonly property bool win11: !!Theme.options.barAppearance
+    readonly property bool light: Theme.isLight(Theme.barColor)
+    readonly property color ink: Theme.barForeground(Theme.options)
+    readonly property color mutedInk: Qt.alpha(ink, Theme.contrast ? 1 : .73)
+    readonly property color activeFill: Theme.options.barActiveColor || (win11
+        ? (light ? "#baffffff" : "#20ffffff") : light ? "#240067c0" : "#40589ee5")
+    readonly property color accent: Theme.barHighlight(Theme.options)
+    readonly property color hoverFill: win11 ? (light ? "#85ffffff" : "#19ffffff")
+                                                : Qt.alpha(ink, .10)
+    readonly property color outline: Qt.alpha(ink, Theme.contrast ? .55 : .13)
     readonly property var currentApp: Array.from(desk.tasks).find(t => t.active) || null
     readonly property bool reveal: !!Theme.options.barTrayHover
     readonly property bool trayVisible: !reveal || trayArea.hovered || linger.running || status.dragged !== null || desk.recordingState > 0 || sensor.visible
@@ -60,10 +66,12 @@ Item {
         radius: Math.min(height / 2, tile ? bar.buttonRadius : (Theme.options.barRadius ?? 0))
         readonly property bool glassy: bar.finish === 3 || Theme.liquid
         readonly property real tintAmount: (Theme.options.barOpacity ?? 98) / 100
-        color: glassy ? Qt.alpha(Theme.barColor, Theme.contrast ? .95 : .27 * tintAmount)
+        color: bar.win11 && statusSurface && !bar.finish && !Theme.contrast
+             ? Qt.alpha(Theme.barColor, (bar.light ? .84 : .88) * tintAmount)
+             : glassy ? Qt.alpha(Theme.barColor, Theme.contrast ? .95 : .27 * tintAmount)
              : frosted ? Qt.alpha(Theme.barColor, (bar.statusStyle === 3 ? .48 : .79) * tintAmount)
              : Theme.taskbarGlass
-        border.width: bar.stroke || (frosted ? 1 : glassy ? 0 : radius || bar.inset ? 1 : 0)
+        border.width: bar.stroke || (bar.win11 && !bar.shape ? 0 : frosted ? 1 : glassy ? 0 : radius || bar.inset ? 1 : 0)
         border.color: bar.stroke ? Qt.alpha(bar.ink, bar.finish === 4 ? .52 : .27)
                     : frosted ? Qt.alpha(bar.ink, (bar.statusStyle === 3 ? .21 : .115) * tintAmount) : Theme.line
         Rectangle {
@@ -192,7 +200,7 @@ Item {
             anchors.fill: parent
             // Status glyphs sit close to the outer edge of the tray. Keep their
             // hover surface inset so it never merges with the taskbar/window rim.
-            anchors.margins: button.statusControl ? 4 : bar.shape === 3 ? 1 : 0
+            anchors.margins: button.statusControl ? 4 : bar.win11 ? 2 : bar.shape === 3 ? 1 : 0
             Rectangle {
                 objectName: button.objectName + "-highlight"
                 anchors.centerIn: parent
@@ -203,13 +211,13 @@ Item {
                       : button.roundHighlight ? width : parent.height
                 radius: button.statusControl ? Math.min(8, height / 2, width / 2)
                       : button.roundHighlight ? width / 2 : bar.buttonRadius
-                color: button.statusControl && status.dragged === button ? Theme.panel
-                     : button.down ? Qt.lighter(bar.activeFill, 1.15) : button.selected ? bar.activeFill
+                color: button.statusControl && status.dragged === button ? Theme.barColor
+                     : button.down ? (bar.win11 ? Qt.alpha(bar.ink,.14) : Qt.lighter(bar.activeFill, 1.15)) : button.selected ? bar.activeFill
                      : !hot ? "transparent" : button.statusControl && !Theme.contrast
                      ? Qt.alpha(bar.ink, [.10,.16,.07,.14][bar.statusStyle])
-                     : bar.shape === 3 ? Qt.tint(Theme.barColor, Theme.hover) : Theme.hover
+                     : bar.shape === 3 ? Qt.tint(Theme.barColor, bar.hoverFill) : bar.hoverFill
                 border.color: button.visualFocus ? bar.accent :
-                              (!button.statusControl && button.selected) ? Theme.line : "transparent"
+                              (!button.statusControl && button.selected) ? bar.outline : "transparent"
                 Behavior on color {
                     ColorAnimation { duration: Theme.ms(button.statusControl ? 120 : 110); easing.type: Easing.OutCubic }
                 }
@@ -227,11 +235,11 @@ Item {
     }
 
     Rectangle {
-        visible: !barSurface.glassy && !barSurface.frosted && bar.shape === 0 && !bar.inset && !barSurface.radius && !bar.sideInset
+        visible: (bar.win11 || (!barSurface.glassy && !barSurface.frosted)) && bar.shape === 0 && !bar.inset && !barSurface.radius && !bar.sideInset
         width: parent.width
         y: bar.atTop ? parent.height - 1 : 0
         height: 1
-        color: Theme.line
+        color: bar.win11 && bar.light ? "#80ffffff" : bar.outline
     }
     // Empty areas and the gaps around buttons are taskbar targets too.
     MouseArea {
@@ -242,7 +250,7 @@ Item {
     Row {
         id: strip
         height: parent.height
-        spacing: bar.shape === 2 ? 10 : bar.compact ? 2 : 5
+        spacing: bar.shape === 2 ? 10 : bar.win11 ? 1 : bar.compact ? 2 : 5
         readonly property int leftBound: bar.sideInset + (bar.compact ? 7 : 12)
         readonly property int room: Math.max(0, tray.x - leftBound - 13)
         x: Theme.taskbarLeft || bar.finder ? leftBound : Math.round(Math.max(leftBound, Math.min(leftBound+room-width,(bar.width-width)/2)))
@@ -251,7 +259,7 @@ Item {
             objectName: "bar-launcher"
             contextTarget: "start"
             readonly property bool word: bar.startStyle === 2 && !bar.vertical && strip.room >= 260
-            width: word ? 95 : bar.step - 2
+            width: word ? 95 : bar.win11 ? bar.step : bar.step - 2
             text: "Start"
             selected: desk.popup === "launcher"
             onClicked: bar.finder ? desk.contextMenu("start", mapToItem(shellBar,width/2,height/2)) : desk.toggle("launcher")
@@ -342,26 +350,34 @@ Item {
             objectName: "bar-search"
             contextTarget: "search"
             visible: Theme.showSearch && strip.room > (bar.finder ? 700 : 420)
-            width: bar.finder || bar.vertical || Theme.options.barSearch === 1 ? 38 : strip.room > 810 ? 211 : strip.room > 580 ? 158 : 38
+            readonly property bool standalone: bar.win11 && Theme.options.barSearch === 1
+            width: standalone ? bar.step : bar.finder || bar.vertical || Theme.options.barSearch === 1 ? 38 : strip.room > 810 ? 211 : strip.room > 580 ? 158 : 38
             height: 36
             text: "Search"
             onClicked: desk.toggle("launcher")
             background: Rectangle {
-                radius: 18
-                color: search.down || search.hovered ? Theme.hover : Theme.panel
-                border.color: search.visualFocus ? Theme.accent : Theme.line
+                anchors.centerIn: parent
+                width: search.standalone ? Math.min(search.height+2,search.width-4) : search.width
+                height: search.height
+                radius: search.standalone ? bar.buttonRadius : 18
+                color: search.down || search.hovered ? bar.hoverFill
+                    : search.standalone ? "transparent" : bar.light ? "#afffffff" : "#25ffffff"
+                border.color: search.visualFocus ? bar.accent : search.standalone ? "transparent" : bar.outline
+                Behavior on color { ColorAnimation { duration: Theme.ms(120) } }
             }
             contentItem: Item {
                 Icon {
                     name: "search"
                     rotation: -bar.rotation
-                    size: 18
+                    size: search.standalone ? Math.min(bar.iconSize, 25) : 18
                     color: bar.ink
-                    x: parent.width > 40 ? 14 : 10
+                    scale: search.down ? .92 : 1
+                    transform: Scale { origin.x: search.standalone ? Math.min(bar.iconSize,25)/2 : 0; xScale: search.standalone ? -1 : 1 }
+                    x: search.standalone || parent.width <= 40 ? (parent.width-width)/2 : 14
                     anchors.verticalCenter: parent.verticalCenter
                 }
                 Caption {
-                    visible: parent.width > 40
+                    visible: !search.standalone && parent.width > 40
                     x: 42
                     height: parent.height
                     text: search.text
@@ -374,29 +390,29 @@ Item {
             objectName: "bar-overview"
             contextTarget: "overview"
             visible: (Theme.options.showTaskView ?? true) && strip.room > (bar.finder ? 420 : 202)
-            width: bar.step - 2
+            width: bar.win11 ? bar.step : bar.step - 2
             text: "Task view · Win+Tab"
             onClicked: desk.overview()
             contentItem: Item {
                 Item {
                     anchors.centerIn: parent
                     rotation: -bar.rotation
-                    width: Math.round(bar.iconSize * .84)
+                    width: Math.round(bar.iconSize * (bar.win11 ? 1 : .84))
                     height: width - 4
                     Rectangle {
                         x: 5
                         width: parent.width - 5
                         height: parent.height - 4
                         radius: 3
-                        color: Theme.tint
+                        color: bar.win11 ? (bar.light ? "#9ba9be" : "#667388") : bar.accent
                     }
                     Rectangle {
                         y: 4
                         width: parent.width - 5
                         height: parent.height - 4
                         radius: 3
-                        color: bar.ink
-                        border.color: Theme.base
+                        color: bar.win11 ? (bar.light ? "#313339" : "#eef3fa") : bar.ink
+                        border.color: Theme.barColor
                     }
                 }
             }
@@ -527,7 +543,7 @@ Item {
                 objectName: key ? "bar-window-" + key : "bar-pin-" + modelData.app
                 width: pins.step
                 height: bar.buttonHeight
-                roundHighlight: !pins.titles && (selected || bar.shape === 1 || bar.buttonRadius*2 >= Math.min(width,height))
+                roundHighlight: !bar.win11 && !pins.titles && (selected || bar.shape === 1 || bar.buttonRadius*2 >= Math.min(width,height))
                 text: title.includes(modelData.label) ? title : modelData.label + " · " + title
                 tip: windows.length && bar.previews ? "" : text
                 selected: modelData.active || ((desk.popup === "tasks" || desk.popup === "preview")
@@ -586,8 +602,8 @@ Item {
                     anchors.fill: parent
                     radius: 7
                     visible: pins.dropIndex === pin.index
-                    color: Theme.hover
-                    border.color: Theme.tint
+                    color: bar.hoverFill
+                    border.color: bar.accent
                     border.width: 2
                 }
                 contentItem: Item {
@@ -615,7 +631,7 @@ Item {
                         Rectangle {
                             visible: art.status !== Image.Ready
                             anchors.fill: parent
-                            color: Theme.selection
+                            color: Qt.tint(Theme.barColor, bar.activeFill)
                             radius: 7
                             Caption {
                                 anchors.centerIn: parent
@@ -643,15 +659,15 @@ Item {
                         width: Math.max(16, amount.implicitWidth + 7)
                         height: 16
                         radius: 8
-                        color: Theme.tint
-                        border.color: Theme.base
+                        color: bar.accent
+                        border.color: Theme.barColor
                         Caption {
                             id: amount
                             anchors.centerIn: parent
                             text: pin.windows.length > 99 ? "99+" : pin.windows.length
                             font.pixelSize: 10
                             font.weight: Font.Bold
-                            color: Theme.base
+                            color: Theme.inkFor(bar.accent)
                         }
                     }
                     Row {
@@ -756,9 +772,9 @@ Item {
                     anchors.centerIn: parent
                     spacing: 2
                     Icon { visible: sensor.audio.length; name: "mic"; rotation: -bar.rotation
-                           size: sensor.width < 30 && sensor.video.length ? 13 : 18; color: "#ffbd65" }
+                           size: sensor.width < 30 && sensor.video.length ? 13 : 18; color: bar.light ? "#904504" : "#ffbd65" }
                     Icon { visible: sensor.video.length; name: "video-camera"; rotation: -bar.rotation
-                           size: sensor.width < 30 && sensor.audio.length ? 13 : 18; color: "#51d9a8" }
+                           size: sensor.width < 30 && sensor.audio.length ? 13 : 18; color: bar.light ? "#006949" : "#51d9a8" }
                 }
             }
         }
@@ -770,7 +786,7 @@ Item {
                 + digits(Math.floor(desk.recordingSeconds / 60) % 60)
                 + ":" + digits(desk.recordingSeconds % 60)
             readonly property bool saving: desk.recordingState === 2
-            readonly property bool iconOnly: bar.vertical || bar.width < 520
+            readonly property bool iconOnly: bar.vertical || bar.width < 600
             function digits(n) { return n < 10 ? "0" + n : String(n); }
             visible: desk.recordingState > 0
             enabled: desk.recordingState === 1 || desk.recordingState === 3
@@ -809,7 +825,7 @@ Item {
                         text: recorder.saving ? (recorder.iconOnly ? "…" : "Saving…") : recorder.elapsed
                         font.pixelSize: Theme.px(13)
                         font.weight: Font.Medium
-                        color: recorder.saving ? Theme.muted : "white"
+                        color: recorder.saving ? Theme.panelMuted : "white"
                     }
                 }
             }
@@ -887,7 +903,7 @@ Item {
                         Rectangle {
                             visible: appIcon.status !== Image.Ready
                             anchors.fill: appIcon
-                            radius: 5; color: Theme.selection
+                            radius: 5; color: Qt.tint(Theme.barColor, bar.activeFill)
                             Caption {
                                 anchors.centerIn: parent
                                 text: live.text.slice(0, 1).toUpperCase()
@@ -899,7 +915,7 @@ Item {
                             visible: live.entry?.status === "NeedsAttention"
                             x: appIcon.x + appIcon.width - 5; y: appIcon.y - 1
                             width: 8; height: width; radius: 4
-                            color: Theme.tint; border.color: Theme.base
+                            color: bar.accent; border.color: Theme.barColor
                         }
                     }
                 }
@@ -982,8 +998,8 @@ Item {
                 height: Math.min(bar.buttonHeight, 34)
                 anchors.verticalCenter: parent.verticalCenter
                 radius: 7
-                color: Theme.hover
-                border.color: Theme.tint
+                color: bar.hoverFill
+                border.color: bar.accent
             }
             StatusButton {
                 id: arrow
@@ -1085,7 +1101,7 @@ Item {
                                     width: Math.round(Math.min(100, Math.max(0, desk.battery)) * .13)
                                     height: 6
                                     radius: 1
-                                    color: desk.battery < 15 ? "#ff756b" : bar.ink
+                                    color: desk.battery < 15 ? (bar.light ? "#b31821" : "#ff756b") : bar.ink
                                 }
                             }
                             Rectangle {
@@ -1203,8 +1219,8 @@ Item {
                         width: 8
                         height: width
                         radius: width / 2
-                        color: Theme.tint
-                        border.color: Theme.base
+                        color: bar.accent
+                        border.color: Theme.barColor
                     }
                 }
             }
@@ -1270,9 +1286,10 @@ Item {
         width: Math.min(bar.vertical ? bar.height - 6 : parent.width - 18, launchText.implicitWidth + 36)
         radius: 11
         color: Theme.panel
-        border.color: Theme.tint
+        border.color: bar.accent
         Caption {
             id: launchText
+            color: Theme.panelText
             anchors.centerIn: parent
             width: parent.width - 20
         }

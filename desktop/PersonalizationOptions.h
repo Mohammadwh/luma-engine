@@ -133,6 +133,7 @@ inline const QList<Section> &sections() {
             slider("altMotion","Transition duration",170,0,350," ms")
         }},
         {"taskbar", "Taskbar", "monitor", "Styles, position, groups, tray", {
+            choice("barAppearance","Taskbar appearance",{"Use theme","Windows 11 Light","Windows 11 Dark"},1),
             choice("barEdge","Screen edge",{"Bottom","Top","Left","Right"}),
             choice("taskbarLeft","Icon alignment",{"Center","Start"}),
             choice("barAutoHide","Auto-hide",{"Never","When maximized","Always","When covered"}),
@@ -168,7 +169,7 @@ inline const QList<Section> &sections() {
             color("barActiveColor","Active button color"),
             color("barInk","Text and status color"),
             toggle("showSearch","Search"),
-            choice("barSearch","Search style", {"Box","Icon"}),
+            choice("barSearch","Search style", {"Box","Icon"},1),
             toggle("showTaskView","Task view"),
             toggle("showDesktopEdge","Show desktop corner"),
             choice("barClock","Date and time layout",{"Stacked","Side by side"}),

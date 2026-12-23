@@ -37,7 +37,7 @@ Column {
     readonly property var notes: ({
         "color": "Liquid glass applies to Luma windows and panels. Adjust the blur with Frost. Other apps keep their original colors.",
         "windows": "Corner radius applies to all windowed apps, even with glass off. Caption settings apply to Luma windows. Press Win + Z for snap layouts.",
-        "taskbar": "Drag pinned apps or status icons on the taskbar to reorder them. Choose a screen edge after selecting your layout.",
+        "taskbar": "Choose a layout, then drag pinned apps or tray icons to reorder them. Auto-hide controls visibility when windows are maximized.",
         "effects": Theme.animations ? "Try your settings by opening Files or minimizing a window. The desktop file list and pointer effects are optional."
                                     : "Interface animations are off. Enable them in Windows & motion to see motion effects.",
         "switcher": "Hold Alt and press Tab to switch windows. Try Shift + Tab to cycle back.",
@@ -82,10 +82,7 @@ Column {
         openGroup("");
     }
     function applyPreset(index) {
-        return Theme.store.apply({
-            palette: index,
-            accent: presets[index][2], baseColor: "", panelColor: "", barColor: ""
-        });
+        return Theme.store.apply(Theme.paletteChange(index));
     }
     function changeColor(key, label, value) {
         picker.key = key;
@@ -256,7 +253,7 @@ Column {
         visible: !!text
         width: page.width
         text: Theme.store ? Theme.store.error : ""
-        color: "#ffb8ac"
+        color: Theme.light ? "#a1172c" : "#ffb8ac"
         wrapMode: Text.Wrap
     }
     RowLayout {
@@ -295,7 +292,7 @@ Column {
                     acceptedButtons: Qt.RightButton
                     onClicked: mouse => menu.showAt(preset, mouse.x, mouse.y, [
                         ["check", "Apply theme", () => preset.clicked()],
-                        ["image", "Keep my accent color", () => page.setOption("palette", preset.index)],
+                        ["image", "Keep my accent color", () => Theme.store.apply(Theme.paletteChange(preset.index, true))],
                         ["copy", "Copy accent color", () => appActions.copyText(preset.modelData[2])]
                     ])
                 }
@@ -551,6 +548,72 @@ Column {
         active: page.active === "effects"
         visible: active
         sourceComponent: CursorPicker {}
+    }
+    Loader {
+        width: page.width
+        active: page.active === "background"
+        visible: active
+        sourceComponent: Column {
+            id: windowsGallery
+            spacing: 9
+            readonly property var sets: [
+                {name:"Bloom", family:"bloom", still:true, variations:["light","dark"]},
+                {name:"Glow", family:"glow"},
+                {name:"Captured Motion", family:"captured", still:true},
+                {name:"Sunrise", family:"sunrise"},
+                {name:"Flow", family:"flow"}
+            ]
+            property int section: 0
+            readonly property var group: sets[section]
+            readonly property string current: page.customUrl ||
+                (Theme.options.wallpaperMode === 0 ? String(Theme.store?.wallpaperUrl || "") : "")
+            function revealSelection() {
+                const index = sets.findIndex(s => current.includes((s.still ? "/backgrounds/" : "/motion/") + "win-" + s.family + "-"));
+                if (index >= 0) section = index;
+            }
+            onCurrentChanged: revealSelection()
+            Component.onCompleted: revealSelection()
+            QuickLabel {
+                width: parent.width
+                text: windowsGallery.group.still ? "Windows 11  ·  Pictures" : "Windows 11  ·  Animated backgrounds"
+                font.pixelSize: Theme.px(16)
+                font.weight: Font.DemiBold
+                wrapMode: Text.Wrap
+            }
+            Flow {
+                width: parent.width
+                spacing: 6
+                Repeater {
+                    model: windowsGallery.sets
+                    QuickButton {
+                        required property int index
+                        required property var modelData
+                        objectName: "win-motion-" + index
+                        text: modelData.name
+                        framed: true
+                        primary: windowsGallery.section === index
+                        Accessible.selected: primary
+                        onClicked: windowsGallery.section = index
+                    }
+                }
+            }
+            DesignShelf {
+                width: parent.width
+                category: windowsGallery.group.still ? "picture" : "motion"
+                heading: ""
+                entries: {
+                    const set = windowsGallery.group;
+                    return (set.variations || ["1","2","3","4"]).map(v => {
+                        const path = (set.still ? "backgrounds/" : "motion/") + "win-" + set.family + "-" + v;
+                        return {key: Qt.resolvedUrl(path + (set.still ? ".jpg" : ".mp4")).toString(),
+                                icon: Qt.resolvedUrl(path + (set.still ? ".jpg" : ".webp")),
+                                name: set.name + " " + v.charAt(0).toUpperCase() + v.slice(1)};
+                    });
+                }
+                selected: windowsGallery.current
+                onPick: entry => page.selectedOutput ? Theme.store.setOutputWallpaper(page.selectedOutput,entry.key) : Theme.store.setWallpaper(entry.key)
+            }
+        }
     }
     Loader {
         width: page.width

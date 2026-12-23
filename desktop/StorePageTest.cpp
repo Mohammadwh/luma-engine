@@ -331,7 +331,7 @@ class StorePageTest final : public QObject {
         QVERIFY(QTest::qWaitForWindowExposed(&view));
         auto *root = view.rootObject();
         QSignalSpy used(root,SIGNAL(useTheme(int)));
-        QTRY_COMPARE(findItem(root,"store-grid")->property("count").toInt(),8);
+        QTRY_COMPARE(findItem(root,"store-grid")->property("count").toInt(),10);
         auto *apply = findItem(root,"store-get-palette:1");
         QVERIFY(apply && apply->isVisible());
         QCOMPARE(apply->property("text").toString(),QString("Apply theme"));

@@ -155,7 +155,7 @@ Column {
                     width: 15; height: 15; radius: 8
                     x: toggle.value ? 23 : 4
                     anchors.verticalCenter: parent.verticalCenter
-                    color: toggle.value ? Theme.base : Theme.text
+                    color: toggle.value ? Theme.tintInk : Theme.text
                     Behavior on x { NumberAnimation { duration: Theme.ms(120) } }
                 }
             }

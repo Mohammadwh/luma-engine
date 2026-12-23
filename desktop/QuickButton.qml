@@ -10,7 +10,7 @@ AbstractButton {
     property bool primary: false
     property bool framed: false
     property bool showLabel: !glyph
-    property color ink: primary ? Theme.base : Theme.text
+    property color ink: primary ? Theme.tintInk : Theme.text
     property bool inactive: false
     implicitWidth: showLabel ? Math.max(46, label.implicitWidth + 28) : 34
     implicitHeight: 34
@@ -26,7 +26,7 @@ AbstractButton {
     background: Rectangle {
         radius: 5
         color: button.primary ? button.down ? Qt.darker(Theme.tint,1.25) : button.hovered ? Qt.lighter(Theme.tint,1.07) : Theme.tint
-              : button.down ? Theme.line : button.hovered ? Theme.hover : button.framed ? "#0fffffff" : "transparent"
+              : button.down ? Theme.line : button.hovered ? Theme.hover : button.framed ? (Theme.light ? "#aaffffff" : "#0fffffff") : "transparent"
         border.color: button.visualFocus ? Theme.text : button.framed && !button.primary ? Theme.line : "transparent"
     }
     contentItem: Item {

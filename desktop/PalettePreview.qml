@@ -5,6 +5,7 @@ Rectangle {
     id: sample
     required property int presetIndex
     readonly property var colors: Theme.palettes[presetIndex] || Theme.palettes[0]
+    readonly property color ink: Theme.inkFor(sample.colors[1])
     radius: 5
     color: sample.colors[1]
     clip: true
@@ -30,7 +31,7 @@ Rectangle {
         height: parent.height * .58
         radius: 4
         color: sample.colors[1]
-        border.color: "#50ffffff"
+        border.color: Qt.alpha(sample.ink, .31)
         Rectangle {
             x: 4
             y: 5
@@ -47,7 +48,7 @@ Rectangle {
                 y: 6 + index * (parent.height - 15) / 2
                 width: parent.width * (index ? .34 : .45)
                 height: 2
-                color: index ? "#55ffffff" : "#aaffffff"
+                color: Qt.alpha(sample.ink, index ? .33 : .67)
                 radius: 1
             }
         }
@@ -60,7 +61,7 @@ Rectangle {
         Rectangle {
             width: parent.width * .31
             height: 2
-            color: "#77ffffff"
+            color: Qt.alpha(sample.ink, .47)
             anchors.centerIn: parent
         }
     }

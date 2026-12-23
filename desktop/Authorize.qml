@@ -19,6 +19,9 @@ Window {
     property string feedback
     property string question
     property bool echo: false
+    // A custom panel can have different luminance from the desktop.
+    readonly property color panelAccent: Theme.panelLight === Theme.light ? Theme.tint : Theme.panelText
+    readonly property color errorInk: Theme.light ? "#a22a16" : "#ffc4ab"
 
     function submit() {
         if (stage === "choose" || stage === "retry") {
@@ -86,7 +89,7 @@ Window {
         contentItem: Copy {
             id: label
             text: button.text
-            color: button.primary ? Theme.base : Theme.text
+            color: button.primary ? Theme.inkFor(button.background.color) : Theme.panelText
             font.weight: Font.DemiBold
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
@@ -95,11 +98,12 @@ Window {
         background: Rectangle {
             radius: Math.min(Theme.radius, 8)
             color: button.primary ? (button.hovered ? Qt.lighter(Theme.tint, 1.1) : Theme.tint)
-                                  : (button.hovered ? Theme.hover : Theme.panel)
+                                  : (button.hovered ? Qt.tint(Theme.panel, Qt.alpha(Theme.panelText, .08)) : Theme.panel)
             border.color: button.visualFocus ? Theme.text : Theme.line
         }
     }
     Rectangle {
+        objectName: "authSurface"
         anchors.fill: parent
         color: Theme.base
         radius: Theme.radius
@@ -130,7 +134,7 @@ Window {
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
                         y: 19; width: 23; height: 17; radius: 4; color: Theme.tint
-                        Rectangle { anchors.centerIn: parent; width: 4; height: 7; radius: 2; color: Theme.base }
+                        Rectangle { anchors.centerIn: parent; width: 4; height: 7; radius: 2; color: Theme.tintInk }
                     }
                 }
                 Column {
@@ -146,9 +150,9 @@ Window {
                 Column {
                     id: details
                     anchors.centerIn: parent; width: parent.width - 24; spacing: 5
-                    Copy { width: parent.width; text: win.action; color: Theme.tint; font.pixelSize: Theme.px(13) }
-                    Copy { width: parent.width; visible: !!text; text: win.program; color: Theme.muted; font.pixelSize: Theme.px(12) }
-                    Copy { width: parent.width; text: qsTr("Account   ·   %1").arg(account.currentText); font.weight: Font.DemiBold }
+                    Copy { width: parent.width; text: win.action; color: win.panelAccent; font.pixelSize: Theme.px(13) }
+                    Copy { width: parent.width; visible: !!text; text: win.program; color: Theme.panelMuted; font.pixelSize: Theme.px(12) }
+                    Copy { width: parent.width; color: Theme.panelText; text: qsTr("Account   ·   %1").arg(account.currentText); font.weight: Font.DemiBold }
                 }
             }
             ComboBox {
@@ -156,10 +160,13 @@ Window {
                 model: win.accounts
                 width: parent.width
                 visible: win.accounts.length > 1 && (win.stage === "choose" || win.stage === "retry")
-                palette.button: Theme.panel; palette.buttonText: Theme.text
-                palette.base: Theme.panel; palette.text: Theme.text
+                palette.button: Theme.panel; palette.buttonText: Theme.panelText
+                palette.base: Theme.panel; palette.text: Theme.panelText
+                palette.window: Theme.panel; palette.windowText: Theme.panelText
+                palette.highlight: win.panelAccent
+                palette.highlightedText: Theme.inkFor(win.panelAccent)
             }
-            Copy { width: parent.width; visible: !!text; text: win.feedback; color: "#ffc4ab" }
+            Copy { width: parent.width; visible: !!text; text: win.feedback; color: win.errorInk }
             Column {
                 width: parent.width; spacing: 6
                 visible: win.stage === "input"
@@ -169,14 +176,15 @@ Window {
                     objectName: "authAnswer"
                     width: parent.width; implicitHeight: Math.max(42, contentHeight + 16)
                     font.family: Theme.fontFamily; font.pixelSize: Theme.px(16)
-                    leftPadding: 12; color: Theme.text; selectionColor: Theme.selection
+                    leftPadding: 12; color: Theme.panelText; selectionColor: win.panelAccent
+                    selectedTextColor: Theme.inkFor(win.panelAccent)
                     echoMode: win.echo ? TextInput.Normal : TextInput.Password
                     passwordMaskDelay: 0
                     inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                     Accessible.name: win.question
                     background: Rectangle {
                         radius: Math.min(Theme.radius, 8); color: Theme.panel
-                        border.color: answer.activeFocus ? Theme.tint : Theme.line
+                        border.color: answer.activeFocus ? win.panelAccent : Theme.line
                     }
                     onAccepted: win.submit()
                 }
