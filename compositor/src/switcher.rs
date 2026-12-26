@@ -26,10 +26,9 @@ use smithay::{
     desktop::space::{
         constrain_space_element, ConstrainBehavior, ConstrainReference, SpaceElement,
     },
-    input::pointer::MotionEvent,
     output::Output,
     utils::{
-        user_data::UserDataMap, IsAlive, Logical, Point, Rectangle, Size, Transform, SERIAL_COUNTER,
+        user_data::UserDataMap, IsAlive, Logical, Point, Rectangle, Size, Transform,
     },
 };
 use std::{cell::RefCell, time::Instant};
@@ -443,19 +442,7 @@ impl<B: Backend> AnvilState<B> {
             // Let the active Wayland drag see the new destination even when
             // the pointer did not move between Alt-up and releasing the file.
             if self.dnd_icon.is_some() {
-                let pointer = self.pointer.clone();
-                let location = pointer.current_location();
-                let under = self.surface_under(location);
-                pointer.motion(
-                    self,
-                    under,
-                    &MotionEvent {
-                        location,
-                        serial: SERIAL_COUNTER.next_serial(),
-                        time: self.clock.now().as_millis(),
-                    },
-                );
-                pointer.frame(self);
+                self.refresh_drag_target();
             }
         }
     }

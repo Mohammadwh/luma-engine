@@ -48,9 +48,11 @@ Column {
         height: sample.thickness-2*sample.pad
         anchors.verticalCenter: parent.verticalCenter
         radius: Math.min(height/2,(sample.values.barRadius || 0)*(sample.tiny ? .45 : .64))
-        color: sample.lens ? Qt.alpha(sample.surface,.28)
+        color: sample.darkRail ? Theme.railTint(sample.values)
+             : sample.lens ? Qt.alpha(sample.surface,.28)
              : frosted ? Qt.alpha(sample.surface,(sample.trayStyle === 3 ? .48 : .79)*tintAmount)
              : Qt.alpha(sample.surface,sample.tiny ? .91 : tintAmount)
+        border.width: sample.darkRail ? 0 : 1
         border.color: frosted ? Qt.alpha(sample.ink,(sample.trayStyle === 3 ? .21 : .115)*tintAmount)
                     : sample.lens ? "transparent" : Theme.line
         GlassPane {
@@ -90,6 +92,7 @@ Column {
         readonly property bool labels: !!values.barLabels && !side
         readonly property bool finder: !!values.barFinder && !side
         readonly property bool lens: !tiny && (Theme.liquid || values.barFinish === 3)
+        readonly property bool darkRail: Theme.darkRail(values)
         readonly property int trayStyle: values.barTrayStyle ?? 0
         readonly property int thickness: tiny ? 24 : Math.round((values.barHeight ?? 48)*.64)
         readonly property int pad: tiny ? 0 : Math.min(Math.round((values.barMargin ?? 0)*.64),Math.max(0,(thickness-26)/2))
@@ -172,7 +175,7 @@ Column {
                                 visible: app.index === 0 || mini.geometry === 3 || mini.labels
                                 anchors.fill: parent; anchors.margins: -Math.min(3,mini.gap/2)
                                 radius: (mini.values.barButtonRadius ?? 7)*.45
-                                color: app.index ? mini.surface : mini.values.barActiveColor || Qt.alpha(mini.ink,.15)
+                                color: app.index ? mini.surface : mini.values.barActiveColor || Qt.alpha(mini.ink,mini.darkRail ? .095 : .15)
                             }
                             Image {
                                 width: mini.size; height: width

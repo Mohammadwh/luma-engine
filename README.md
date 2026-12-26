@@ -12,15 +12,15 @@ The installer updates the system and may enable SDDM, Bluetooth and NetworkManag
 
 ### Prebuilt Arch release
 
-Download and verify the [0.16.0 release](https://github.com/Mohammadwh/luma-engine/releases/tag/v0.16.0) with curl, tar and zstd. The installer prompts before updating packages. After successful installation reboot and select **Luma (Eclipse 0.16.0)**.
+Download and verify the [0.17.0 release](https://github.com/Mohammadwh/luma-engine/releases/tag/v0.17.0) with curl, tar and zstd. The installer prompts before updating packages. After successful installation reboot and select **Luma (Eclipse 0.17.0)**.
 
 ```bash
 (
   set -e
-  mkdir -p "$HOME/luma-install-0.16.0"
-  cd "$HOME/luma-install-0.16.0"
-  url=https://github.com/Mohammadwh/luma-engine/releases/download/v0.16.0
-  pkg=luma-0.16.0-arch-x86_64
+  mkdir -p "$HOME/luma-install-0.17.0"
+  cd "$HOME/luma-install-0.17.0"
+  url=https://github.com/Mohammadwh/luma-engine/releases/download/v0.17.0
+  pkg=luma-0.17.0-arch-x86_64
   curl -fL --retry 3 -o "$pkg.tar.zst" "$url/$pkg.tar.zst"
   curl -fL --retry 3 -o SHA256SUMS "$url/SHA256SUMS"
   sha256sum -c SHA256SUMS
@@ -41,17 +41,17 @@ cd luma-engine
 bash scripts/install-arch.sh
 ```
 
-Reboot and select **Luma (Eclipse 0.16.0)** on the sign-in screen.
+Reboot and select **Luma (Eclipse 0.17.0)** on the sign-in screen.
 
 The build log is in build-session/install-*.log. Use LUMA_JOBS=1 on low-memory machines. Repeat installation backs up the matching session under /usr/local/lib/.luma-backup.*. Custom greeter files and other display managers are preserved. Use a working graphics driver with DRM/KMS and enable 3D acceleration in a VM.
 
-On a fresh system the installer selects the bundled Luma greeter for the first boot. Upgrades leave the selected theme, image and user profile unchanged. To opt in on an older installation with no local SDDM theme selection, run `sudo /usr/local/lib/luma-0.16.0/bin/luma-login-theme install-default`. This does not reset an existing profile.
+On a fresh system the installer selects the bundled Luma greeter for the first boot. Upgrades leave the selected theme, image and user profile unchanged. To opt in on an older installation with no local SDDM theme selection, run `sudo /usr/local/lib/luma-0.17.0/bin/luma-login-theme install-default`. This does not reset an existing profile.
 
 Select **Settings → Personalization → Login screen** to preview **Eclipse Night** (left), **Blue Bloom** (centered) or **Sunrise** (right). Choose **Apply login screen** to publish the design to the shared SDDM sign-in screen. The same design is available to the profile owner on session lock. Choosing a custom image switches back to the regular design.
 
 ### If the session returns to sign-in
 
-Check `~/.local/share/sddm/wayland-session.log` and `sudo journalctl -b -u sddm` before retrying. If the primary GPU has no usable renderer, Luma switches to software mode automatically. To select it manually, try **Luma (Software)** in the session selector. This runs the desktop inside Weston using software rendering and still requires a working DRM/KMS display. It is slower and lacks native display configuration, screen sharing and some system controls. Choose **Luma (Eclipse 0.16.0)** to return to the native session.
+Check `~/.local/share/sddm/wayland-session.log` and `sudo journalctl -b -u sddm` before retrying. If the primary GPU has no usable renderer, Luma switches to software mode automatically. To select it manually, try **Luma (Software)** in the session selector. This runs the desktop inside Weston using software rendering and still requires a working DRM/KMS display. It is slower and lacks native display configuration, screen sharing and some system controls. Choose **Luma (Eclipse 0.17.0)** to return to the native session.
 
 ## Luma Wallpaper
 
@@ -90,8 +90,10 @@ Open **Settings → Personalization → Icon Pack** to preview and switch packs.
 
 Imports accept static, self-contained SVGs up to 128 KiB and PNGs up to 2 MiB, with a maximum input size of 2048 × 2048 pixels and a 24 MiB total read limit. Luma saves copies up to 256 × 256 pixels under `$XDG_DATA_HOME/luma/icon-packs` (normally `~/.local/share/luma/icon-packs`). Reimport after editing the source folder. Local profiles and Undo can recall imported packs. Exported profiles use Fluent for custom packs, so import the folder separately on another machine.
 
-## Desktop controls in 0.16.0
+## Desktop controls in 0.17.0
 
+- **Settings → Apps → Installed apps** shows **Uninstall** for managed Arch packages and Flatpak apps. Check the package name and installation scope before confirming. Progress follows transaction stages. Built-in components and unmanaged launchers are protected.
+- To install a new version from a local build without refreshing a running shell, use `sudo scripts/install-session.sh build-session/stage --upgrade --defer-shell-refresh`. Run the activation command printed by the installer when ready. Sign in to the new session for the compositor changes.
 - **Settings → Personalization → Taskbar** offers Windows 11 Light and Dark alongside the six earlier layouts. New profiles start with the light taskbar. Applying a Windows 11 layout centers the controls on a 48 px bar and preserves auto-hide, tray order and pinned apps. Use **Taskbar appearance** to change the colors independently.
 - **Personalization → Colors & themes** includes Windows 11 Light and Dark. Custom window, menu and taskbar colors support light backgrounds.
 - **Personalization → Background → Windows 11** includes six original still images in Bloom and Captured Motion. Glow, Sunrise and Flow offer twelve silent, 12-second loops at 1080p and 24 fps. Hover over a video to preview it. Select a tile to apply it to the chosen display. Blue Bloom and the other Luma Motion backgrounds remain animated.
@@ -130,6 +132,8 @@ Imports accept static, self-contained SVGs up to 128 KiB and PNGs up to 2 MiB, w
 - **Eclipse Night** and **Blue Bloom** include motion backgrounds. **Sunrise** can refresh its daily image from Microsoft Spotlight, with Bing and local fallbacks.
 
 ### Settings → Updates
+
+- **Update Luma** checks the latest stable GitHub release independently of Arch repositories. Review the version, choose **Install** and authorize the installation. Luma verifies the download, installs any missing dependencies and checks the new session before reporting success. **Cancel** leaves the installation unchanged. This manual action works during a pause and keeps your schedule.
 
 - **Check for updates** checks the desktop and Arch repositories together. **View packages** shows download sizes and versions. After confirmation, **Update all** downloads packages of 10 MiB or more individually, then smaller packages in parallel. It verifies the plan before a single full Arch upgrade, then checks for a new Luma release. AUR helpers are outside this workflow.
 - **Install updates automatically** is off by default. Choose Luma, Arch packages, or both. Set a local time and a daily or weekly schedule, then save with administrator approval. A persistent systemd timer runs even when Settings is closed. A missed run can start after boot. Package upgrades may require manual intervention. Luma never reboots automatically.

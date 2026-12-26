@@ -21,7 +21,7 @@ SESSIONS = Path("/usr/share/wayland-sessions")
 SERVICE = Path("/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.luma.service")
 REPO = "Mohammadwh/luma-engine"
 LATEST = "https://api.github.com/repos/" + REPO + "/releases/latest"
-VERSION = "0.16.0"
+VERSION = "0.17.0"
 MAX = 256 * 1024**2
 
 
@@ -31,7 +31,7 @@ def require(condition, message):
 
 
 def parts(tag):
-    match = re.fullmatch(r"v(\d{1,5})\.(\d{1,5})\.(\d{1,5})(?:-r(\d{1,5}))?", tag)
+    match = isinstance(tag, str) and re.fullmatch(r"v(\d{1,5})\.(\d{1,5})\.(\d{1,5})(?:-r(\d{1,5}))?", tag, re.ASCII)
     require(match, "Unrecognized release version.")
     return tuple(int(i or "0") for i in match.groups())
 
@@ -42,17 +42,19 @@ def installed():
 
 
 def select(info):
-    tag = info["tag_name"]
+    require(isinstance(info, dict) and isinstance(info.get("assets"), list), "Invalid GitHub release metadata.")
+    tag = info.get("tag_name")
     parts(tag)
-    require(not info["draft"] and not info["prerelease"], "Expected a stable release.")
+    require(info.get("draft") is False and info.get("prerelease") is False, "Expected a stable release.")
     version = tag[1:].split("-")[0]
     name = "luma-" + version + "-arch-x86_64.tar.zst"
-    matches = [a for a in info["assets"] if a["name"] == name and a["state"] == "uploaded"]
+    matches = [a for a in info["assets"] if isinstance(a, dict) and a.get("name") == name and a.get("state") == "uploaded"]
     require(len(matches) == 1, "The x86_64 package is not ready.")
     asset = matches[0]
     url = f"https://github.com/{REPO}/releases/download/{tag}/{name}"
-    require(asset["browser_download_url"] == url and 0 < asset["size"] <= MAX
-            and re.fullmatch("sha256:[0-9a-f]{64}", asset.get("digest") or ""), "Invalid package metadata.")
+    require(asset.get("browser_download_url") == url and type(asset.get("size")) is int and 0 < asset["size"] <= MAX
+            and isinstance(asset.get("digest"), str) and re.fullmatch("sha256:[0-9a-f]{64}", asset["digest"]),
+            "Invalid package metadata.")
     return tag, asset
 
 
@@ -111,9 +113,11 @@ def managed(prefix):
             "Invalid desktop entry.")
 
 
-def active():
-    managed(ROOT)
-    require(not entry(ROOT).is_symlink() and entry(ROOT).read_bytes() == stock(ROOT).read_bytes(),
+def active(prefix=None):
+    prefix = prefix or ROOT
+    managed(prefix)
+    session = entry(prefix)
+    require(not session.is_symlink() and session.is_file() and session.read_bytes() == stock(prefix).read_bytes(),
             "Sign in to the installed version of Luma first.")
 
 
@@ -122,6 +126,23 @@ def write_atomic(path, data):
         tmp.write(data)
         os.fchmod(tmp.fileno(), 0o644)
     os.replace(tmp.name, path)
+
+
+def activate():
+    # Keep both versions usable until the operator explicitly switches.
+    deferred = ROOT / "DEFERRED"
+    require(deferred.is_file() and not deferred.is_symlink(), "No deferred upgrade is pending.")
+    previous = VERSIONS / deferred.read_text().strip()
+    active(previous)
+    require(parts("v" + previous.name[5:]) < parts(installed()), "Invalid previous version.")
+    require(not os.path.lexists(ROOT / "PREVIOUS"), "A rollback version already exists.")
+    deferred.replace(ROOT / "PREVIOUS")
+    try:
+        entry(previous).unlink()
+    except OSError:
+        (ROOT / "PREVIOUS").replace(deferred)
+        raise
+    return "Upgrade activated. Compatible shells reload automatically. Sign in again for all changes."
 
 
 def rollback():
@@ -143,24 +164,53 @@ def rollback():
 
 def apply(tag, asset):
     require(parts(tag) > parts(installed()), "Already up to date.")
+    target = VERSIONS / ("luma-" + tag[1:].split("-")[0])
     with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="luma-release-") as directory:
         base = Path(directory)
         archive = base / "bundle"
+        progress(f"Downloading Luma {tag} ({format_size(asset['size'])})…")
         with archive.open("wb") as out:
             fetch(asset["browser_download_url"], asset["size"], out)
+        progress("Verifying the Luma download and extracting files…")
         root = unpack(archive, base, asset)
-        (root / "RELEASE").write_text(tag + "\n")
+        require((root / "RELEASE").is_file() and (root / "RELEASE").read_text().strip() == tag
+                and "TryExec=" + str(target / "bin/luma-compositor") in (root / "desktop/luma.desktop").read_text().splitlines(),
+                "The downloaded package does not match the requested release.")
+        revision = (root / "REVISION").read_text().strip()
+        progress("Checking Luma runtime dependencies…")
         deps = (root / "runtime.txt").read_text().split()
         require(deps and all(re.fullmatch("[a-z0-9][a-z0-9@+._-]*", d) for d in deps), "Invalid dependencies.")
         missing = sp.run(["/usr/bin/pacman", "-T", *deps], capture_output=True, text=True)
-        require(missing.returncode in (0,127), "Cannot check Arch dependencies.")
-        if missing.stdout.strip():
-            names = missing.stdout.split()
+        names = missing.stdout.split()
+        require(missing.returncode == (127 if names else 0), "Cannot check Arch dependencies.")
+        if names:
             require(set(names) <= set(deps), "Invalid package names.")
-            sp.run(["/usr/bin/pacman","-S","--needed","--noconfirm","--",*names], check=True, stdout=sp.DEVNULL)
-        sp.run(["/usr/bin/bash", "scripts/install-session.sh", str(root / "stage"), "--upgrade"],
-               cwd=root, check=True, stdout=sp.DEVNULL)
+            progress(f"Installing {len(names)} missing Luma dependencies…")
+            require(not PACMAN_LOCK.exists(), "Pacman is busy. Finish the other transaction first.")
+            result = sp.run(["/usr/bin/pacman", "-S", "--needed", "--noconfirm", "--", *names],
+                            stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+            require(result.returncode == 0, "Could not install required Luma dependencies. Check /var/log/pacman.log.")
+        progress(f"Installing Luma {tag}…")
+        result = sp.run(["/usr/bin/bash", "scripts/install-session.sh", str(root / "stage"), "--upgrade"],
+                        cwd=root, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+        require(result.returncode == 0, "The Luma installer failed. Check free space and the installed session.")
+        progress("Verifying the installed Luma session…")
+        try:
+            active(target)
+            require((target / "RELEASE").read_text().strip() == tag
+                    and (target / "REVISION").read_text().strip() == revision
+                    and os.access(target / "bin/luma-desktop", os.X_OK), "Incorrect installation.")
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"Could not verify the installed session for Luma {tag}. Check the installation before signing out.") from exc
     return tag + " installed. Compatible shells reload automatically. For a new compositor, close apps and use Start > Power > Restart compositor when available. Otherwise sign out and back in."
+
+
+def install_release(expected):
+    parts(expected)
+    progress("Rechecking the selected Luma release…")
+    tag, asset = select(json.loads(fetch(LATEST, 2**20)))
+    require(tag == expected, "The release changed. Check for updates again.")
+    return dict(message=apply(tag, asset))
 
 
 # checkupdates synchronizes its own disposable database. The live sync
@@ -342,8 +392,6 @@ def update_all():
         progress("Checking the Luma desktop release…")
         tag, asset = select(json.loads(fetch(LATEST, 2**20)))
         newer = parts(tag) > parts(installed())
-        if newer:
-            progress("Downloading and verifying Luma " + tag + "…")
         luma = apply(tag, asset) if newer else "Luma is up to date."
         return dict(archUpdated=True, lumaUpdated=newer, lumaMessage=luma, message=arch + " " + luma)
     except (ValueError, OSError, sp.SubprocessError, KeyError, TypeError, tarfile.TarError) as error:
@@ -569,6 +617,9 @@ def main(args):
     if args == ["health"]:
         return dict(message=health())
     if args == ["check"]:
+        # Another session or the automatic timer may already have upgraded us.
+        if ROOT.parent == VERSIONS:
+            active()
         tag, _ = select(json.loads(fetch(LATEST, 2**20)))
         newer = parts(tag) > parts(installed())
         return dict(tag=tag, available=newer, message=f"{tag} is available." if newer else "Luma is up to date.")
@@ -601,15 +652,15 @@ def main(args):
             return update_all()
         if args == ["upgrade"]:
             return dict(message=upgrade())
+        if args == ["activate"]:
+            return dict(message=activate())
         if args == ["rollback"]:
             plan = read_plan()
             if plan["autoInstall"]:
                 configure(dict(plan, autoInstall=False))
             return dict(message=rollback())
         require(len(args) == 2 and args[0] == "install", "Unknown operation.")
-        tag, asset = select(json.loads(fetch(LATEST, 2**20)))
-        require(tag == args[1], "The release changed. Check for updates again.")
-        return dict(message=apply(tag, asset))
+        return install_release(args[1])
 
 
 if __name__ == "__main__":

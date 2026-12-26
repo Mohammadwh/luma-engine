@@ -1,4 +1,6 @@
 #include "WidgetLayout.h"
+#include <QColor>
+#include <QFont>
 #include <QGuiApplication>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -13,6 +15,12 @@ QQuickItem *findItem(QQuickItem *parent, const QString &name) {
     if (parent->objectName() == name) return parent;
     for (auto *child : parent->childItems())
         if (auto *item = findItem(child,name)) return item;
+    return nullptr;
+}
+QQuickItem *findText(QQuickItem *parent, const QString &text) {
+    if (parent->property("text").toString() == text) return parent;
+    for (auto *child : parent->childItems())
+        if (auto *item = findText(child,text)) return item;
     return nullptr;
 }
 }
@@ -154,6 +162,54 @@ class WidgetLayoutTest final : public QObject {
         QTRY_VERIFY(!item("widget-add-clock")->isEnabled());
         trigger("widget-remove");
         QTRY_VERIFY(item("widget-add-clock")->isEnabled());
+    }
+
+    void minimalWidgetText() {
+        WidgetStore service;
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("lumaFaces",nativeCatalog());
+        engine.rootContext()->setContextProperty("lumaAppearance",&service);
+        service.options["palette"] = 8;
+        service.options["accent"] = "#0067c0";
+        const QVariantList cards{
+            QVariantMap{{"kind","weather"},{"text","Tehran, IR"},{"style",2},{"scale",169},{"x",0}},
+            QVariantMap{{"kind","ryoku_irisMedia"},{"style",2},{"x",1}}};
+        service.apply({{"desktopWidgets",cards}});
+        QQuickView view(&engine,nullptr);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.resize(900,600);
+        view.setSource(QUrl::fromLocalFile(QStringLiteral(LUMA_QML_DIR "/Background.qml")));
+        QCOMPARE(view.status(),QQuickView::Ready);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        auto *root = view.rootObject();
+        auto *loader = findItem(root,"widget-face-ryoku_irisMedia");
+        QVERIFY(loader);
+        auto *card = loader->property("item").value<QQuickItem *>();
+        QVERIFY(card);
+        // Supply a long RTL title without connecting to a running media player.
+        const QString track = QStringLiteral("کوچه‌های شهر در یک روز بارانی و خاطرات گذشته");
+        QVERIFY(card->setProperty("dataSource",QVariantMap{{"title",track},{"artist","Example artist"}}));
+        auto *title = findText(card,track);
+        auto *artist = findText(card,"Example artist");
+        QVERIFY(title && artist);
+        QTRY_COMPARE(title->property("lineCount").toInt(),2);
+        QVERIFY(title->property("font").value<QFont>().pixelSize() >= 14);
+        QCOMPARE(artist->property("font").value<QFont>().weight(),QFont::Normal);
+        QVERIFY(card->property("ink").value<QColor>().lightnessF() > .5);
+        for (auto *text : {findText(root,"Tehran, IR"),findText(card,"Music"),title,artist}) {
+            QVERIFY(text);
+            QCOMPARE(text->property("style").toInt(),0); // Text.Normal
+            QVERIFY(text->property("color").value<QColor>().lightnessF() < .5);
+        }
+        // Switch the theme with the same widgets configured.
+        service.options["palette"] = 9;
+        emit service.changed();
+        for (auto *text : {findText(root,"Tehran, IR"),findText(root,"Music")}) {
+            QVERIFY(text);
+            QCOMPARE(text->property("style").toInt(),0);
+            QVERIFY(text->property("color").value<QColor>().lightnessF() > .5);
+        }
     }
 
     void desktopWidgetsAreDisplayOnly() {

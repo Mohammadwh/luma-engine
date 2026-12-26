@@ -49,22 +49,21 @@ Item {
         return hours >= 24 ? Math.floor(hours/24)+"d "+(hours%24)+"h "+minutes+"m"
              : hours+"h "+String(minutes).padStart(2,"0")+"m";
     }
+    readonly property color heading: WidgetCatalog.heading(bright)
     component Ink: QuickLabel {
-        style: card.spec?.style === 2 ? Text.Outline : Text.Normal
-        styleColor: "#99060b14"
         font.pixelSize: 13
     }
     component Heading: Row {
         required property string glyph
         required property string caption
         x: 18; y: 17; spacing: 8
-        Icon { name: parent.glyph; size: 17; color: card.bright }
+        Icon { name: parent.glyph; size: 17; color: card.heading }
         Ink {
             text: parent.caption.toUpperCase()
             width: 220; height: 17
             font.pixelSize: 11; font.weight: Font.DemiBold
             font.letterSpacing: 1.4
-            color: card.bright
+            color: card.heading
         }
     }
     component NumberLine: Ink {
@@ -152,7 +151,7 @@ Item {
                 x: 18; y: 39; width: 72; height: 72; radius: 36
                 color: Qt.alpha(card.accent,.35)
                 border.color: Qt.alpha(card.bright,.72)
-                Icon { anchors.centerIn: parent; name: "user"; size: 34; color: card.bright }
+                Icon { anchors.centerIn: parent; name: "user"; size: 34; color: card.heading }
             }
             Ink {
                 x: 106; y: 42; width: 163; height: 40
@@ -226,7 +225,7 @@ Item {
                             Icon {
                                 anchors.centerIn: parent
                                 name: cell.modelData[0]; size: 20
-                                color: cell.activeToggle ? Theme.base : cell.enabledHere ? Theme.text : Theme.muted
+                                color: cell.activeToggle ? Theme.inkFor(card.bright) : cell.enabledHere ? Theme.text : Theme.muted
                             }
                         }
                         Ink {

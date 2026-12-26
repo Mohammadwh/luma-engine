@@ -404,8 +404,13 @@ void Desk::setInputPreferences(const QVariantMap &saved) {
     // display-time choice, without changing the user's saved finish or
     // enabling the more expensive glass effect for all application windows.
     const int trayStyle = options.value("barTrayStyle", 0).toInt();
-    if (!playing && !options.value("highContrast").toBool() && options.value("barShape").toInt() != 4 &&
-        (trayStyle == 3 || (trayStyle == 0 && options.value("barFinish").toInt() == 0)))
+    // The full-width Windows 11 Dark rail draws its own muted surface.
+    // Implicit tray glass would refract the whole layer and add a bright rim.
+    // Explicit Glass and Liquid Glass choices still take priority.
+    const int shape = options.value("barShape").toInt();
+    const bool darkRail = shape == 0 && options.value("barAppearance").toInt() == 2;
+    if (!playing && !options.value("highContrast").toBool() && shape != 4 &&
+        (trayStyle == 3 || (!darkRail && trayStyle == 0 && options.value("barFinish").toInt() == 0)))
         options["barFinish"] = 3;
     const auto theme=options.value("cursorTheme").toString();
     const auto size=qBound(16,options.value("pointerSize",24).toInt(),64);

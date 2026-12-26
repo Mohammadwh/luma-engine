@@ -692,6 +692,29 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
     }
 
+    pub(crate) fn refresh_drag_target(&mut self) {
+        // The first event enters a new target. GTK negotiates its action on
+        // motion inside the target, which normally needs another mouse move.
+        self.drag_motion();
+        self.drag_motion();
+    }
+
+    pub(crate) fn drag_motion(&mut self) {
+        let pointer = self.pointer.clone();
+        let location = pointer.current_location();
+        let under = self.surface_under(location);
+        pointer.motion(
+            self,
+            under,
+            &MotionEvent {
+                location,
+                serial: SCOUNTER.next_serial(),
+                time: self.clock.now().as_millis(),
+            },
+        );
+        pointer.frame(self);
+    }
+
     pub fn surface_under(
         &self,
         pos: Point<f64, Logical>,

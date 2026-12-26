@@ -12,6 +12,9 @@ class AppCatalog {
     QVariantList apps() const { return entries; }
     bool launch(const QString &id) const;
     bool available(const QString &id) const;
+    QString desktopFile(const QString &id) const {
+        return id.startsWith("app:") ? desktopFiles.value(desktopIds.value(id)) : QString();
+    }
     QString windowIcon(const QString &appId);
     QString taskForWindow(const QString &appId) const;
     QStringList notificationTargets(const QString &entry,const QString &name) const;

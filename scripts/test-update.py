@@ -2,6 +2,7 @@
 """Local fixture tests. No real network, package manager or session required."""
 import hashlib
 import io
+import json
 import runpy
 import subprocess
 import tarfile
@@ -13,23 +14,89 @@ from unittest.mock import patch, Mock
 
 module = runpy.run_path(str(Path(__file__).with_name("luma-update")))
 api = module["main"].__globals__
-name = "luma-0.16.0-arch-x86_64.tar.zst"
+name = "luma-0.17.0-arch-x86_64.tar.zst"
 asset = dict(name=name, state="uploaded", size=1024, digest="sha256:"+"0"*64,
-             browser_download_url=f"https://github.com/Mohammadwh/luma-engine/releases/download/v0.16.0/{name}")
+             browser_download_url=f"https://github.com/Mohammadwh/luma-engine/releases/download/v0.17.0/{name}")
 
 
 class UpdateTests(unittest.TestCase):
     def test_version_and_channel(self):
         version = api["parts"]
-        self.assertGreater(version("v0.16.0"), version("v0.10.3-r4"))
-        self.assertGreater(version("v0.16.0-r12"), version("v0.16.0-r2"))
-        meta = dict(tag_name="v0.16.0", draft=False, prerelease=False, assets=[asset])
+        self.assertGreater(version("v0.17.0"), version("v0.10.3-r4"))
+        self.assertGreater(version("v0.17.0-r12"), version("v0.17.0-r2"))
+        meta = dict(tag_name="v0.17.0", draft=False, prerelease=False, assets=[asset])
         self.assertEqual(api["select"](meta)[1], asset)
-        for changes in [dict(tag_name="main"), dict(draft=True), dict(prerelease=True),
+        for changes in [dict(tag_name="main"), dict(draft=True), dict(prerelease=True), dict(prerelease=0),
+                        dict(assets=None), dict(assets=[dict(asset, size=True)]), dict(assets=[dict(asset, digest=[])]),
                         dict(assets=[asset,asset]), dict(assets=[dict(asset,digest="")]),
                         dict(assets=[dict(asset,browser_download_url="https://example.com")])]:
             with self.assertRaises(ValueError):
                 api["select"](dict(meta,**changes))
+
+    def test_release_pin_and_current_version(self):
+        tag = "v" + api["VERSION"]
+        meta = dict(tag_name=tag, draft=False, prerelease=False, assets=[asset])
+        fetch = Mock(return_value=json.dumps(meta))
+        with patch.dict(api, fetch=fetch, installed=lambda: tag), patch.object(subprocess, "run") as run:
+            self.assertFalse(api["main"](["check"])["available"])
+            with self.assertRaisesRegex(ValueError, "changed"):
+                api["install_release"](tag + "-r1")
+            with self.assertRaisesRegex(ValueError, "Already up to date"):
+                api["install_release"](tag)
+            self.assertTrue(all(call.args[0] == api["LATEST"] for call in fetch.call_args_list))
+            run.assert_not_called()
+
+    def test_luma_only_transaction(self):
+        # Use a real compressed archive, but never invoke pacman or change the system.
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            tag = "v" + api["VERSION"]
+            target = base / ("luma-" + api["VERSION"])
+            entry = "TryExec=" + str(target / "bin/luma-compositor") + "\n"
+            files = {"RELEASE":tag, "REVISION":"a"*40, "runtime.txt":"qt6-base sddm",
+                     "desktop/luma.desktop":entry, "scripts/install-session.sh":"exit 1",
+                     "stage/share/luma/desktop/Authorize.qml":"", "stage/bin/luma-compositor":"",
+                     "stage/bin/luma-auth":"", "stage/bin/luma-desktop":""}
+            raw = io.BytesIO()
+            with tarfile.open(fileobj=raw, mode="w") as tar:
+                for path, text in files.items():
+                    item = tarfile.TarInfo(name.removesuffix(".tar.zst") + "/" + path)
+                    item.size = len(text.encode())
+                    tar.addfile(item, io.BytesIO(text.encode()))
+            blob = subprocess.check_output(["zstd", "-qc"], input=raw.getvalue())
+            package = dict(asset, size=len(blob), digest="sha256:" + hashlib.sha256(blob).hexdigest())
+            def fetch(url, limit, sink=None):
+                if url == api["LATEST"]:
+                    return json.dumps(dict(tag_name=tag, draft=False, prerelease=False, assets=[package]))
+                self.assertEqual((url, limit), (package["browser_download_url"], len(blob)))
+                sink.write(blob)
+            ok = subprocess.CompletedProcess([], 0, "", "")
+            fail = subprocess.CompletedProcess([], 1, "", "")
+            missing = subprocess.CompletedProcess([], 127, "sddm\n", "")
+            with patch.dict(api, VERSIONS=base, SESSIONS=base, PACMAN_LOCK=base/"lock",
+                            installed=lambda: "v0.15.0", fetch=fetch, managed=Mock(), progress=Mock(),
+                            upgrade=Mock(side_effect=AssertionError)), patch.object(subprocess, "run") as run:
+                for replies, message in [([missing, fail], "dependencies"), ([ok, fail], "installer failed"),
+                                         ([ok, ok], "verify the installed")]:
+                    run.side_effect = replies
+                    with self.assertRaisesRegex(ValueError, message):
+                        api["install_release"](tag)
+                self.assertEqual(run.call_args.args[0][1], "scripts/install-session.sh")
+                api["stock"](target).parent.mkdir(parents=True)
+                api["stock"](target).write_text(entry)
+                api["entry"](target).write_text(entry)
+                (target/"RELEASE").write_text(tag)
+                (target/"REVISION").write_text("a"*40)
+                (target/"bin").mkdir()
+                (target/"bin/luma-desktop").touch(mode=0o755)
+                run.reset_mock()
+                run.side_effect = [missing, ok, ok]
+                self.assertIn(tag + " installed", api["install_release"](tag)["message"])
+                check, deps, installer = [call.args[0] for call in run.call_args_list]
+                self.assertEqual(check, ["/usr/bin/pacman", "-T", "qt6-base", "sddm"])
+                self.assertEqual(deps, ["/usr/bin/pacman", "-S", "--needed", "--noconfirm", "--", "sddm"])
+                self.assertEqual(installer[:2], ["/usr/bin/bash", "scripts/install-session.sh"])
+                self.assertEqual(installer[-1], "--upgrade")
 
     def test_untrusted_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -47,10 +114,35 @@ class UpdateTests(unittest.TestCase):
                 api["unpack"](f,base,dict(asset,size=f.stat().st_size,digest="sha256:"+digest))
             self.assertFalse((base/"oops").exists())
 
+    def test_deferred_activation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            current, previous = base/"luma-0.17.0", base/"luma-0.16.0"
+            current.mkdir()
+            marker = current/"DEFERRED"
+            marker.write_text(previous.name)
+            with patch.dict(api, ROOT=current, VERSIONS=base, SESSIONS=base, managed=lambda p: None):
+                old = api["entry"](previous)
+                old.write_text("custom")
+                api["entry"](current).write_text("new")
+                source = api["stock"](previous)
+                source.parent.mkdir(parents=True)
+                source.write_text("original")
+                with self.assertRaises(ValueError):
+                    api["activate"]()
+                self.assertEqual(old.read_text(), "custom")
+                old.write_text("original")
+                api["activate"]()
+                self.assertFalse(old.exists())
+                self.assertEqual((current/"PREVIOUS").read_text(), previous.name)
+                self.assertEqual(api["entry"](current).read_text(), "new")
+                with self.assertRaises(ValueError):
+                    api["activate"]()
+
     def test_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            current, previous = base/"luma-0.16.0", base/"luma-0.10.3"
+            current, previous = base/"luma-0.17.0", base/"luma-0.10.3"
             current.mkdir()
             (current/"PREVIOUS").write_text(previous.name)
             service = base/"service"
@@ -79,7 +171,7 @@ class ScheduleTests(unittest.TestCase):
         self.clock = datetime(2026, 12, 21, 8, 10).timestamp()
         self.system = patch.dict(api, DATA=self.data, UNITS=self.units, SYSTEMD=self.base,
                                  PACMAN_LOCK=self.base / "lock", systemctl=self.control,
-                                 ROOT=self.base / "luma-0.16.0", SESSIONS=self.base, time=Mock())
+                                 ROOT=self.base / "luma-0.17.0", SESSIONS=self.base, time=Mock())
         self.system.start()
         self.addCleanup(self.system.stop)
         api["time"].time.return_value = self.clock
@@ -95,7 +187,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertFalse(result["autoPackages"])
         self.assertIn("OnCalendar=Fri *-*-* 23:17:00", (self.units / "luma-auto-update.timer").read_text())
         self.assertIn("Persistent=true", (self.units / "luma-auto-update.timer").read_text())
-        self.assertIn("/luma-0.16.0/bin/luma-update scheduled", (self.units / "luma-auto-update.service").read_text())
+        self.assertIn("/luma-0.17.0/bin/luma-update scheduled", (self.units / "luma-auto-update.service").read_text())
         self.control.assert_any_call("enable", "luma-auto-update.timer")
         self.control.assert_any_call("restart", "luma-auto-update.timer")
         self.assertEqual(api["schedule"](["1","1","1","0","8","09"])["nextRun"], "2026-12-22 08:09")
@@ -162,9 +254,9 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(custom.read_text(), "# user supplied")
         custom.unlink()
         api["schedule"](args)
-        with patch.dict(api, ROOT=self.base / "luma-0.16.0"):
+        with patch.dict(api, ROOT=self.base / "luma-0.17.0"):
             api["configure"](api["read_plan"](), rebind=True)
-            self.assertIn("luma-0.16.0/bin/luma-update scheduled", custom.read_text())
+            self.assertIn("luma-0.17.0/bin/luma-update scheduled", custom.read_text())
         original = custom.read_bytes()
         self.control.side_effect = ValueError("systemd failed")
         with self.assertRaises(ValueError):
@@ -248,10 +340,10 @@ class ScheduleTests(unittest.TestCase):
         install = Mock(return_value="Luma installed.")
         with patch.dict(api, upgrade=run, apply=install, installed=lambda: "v0.12.0",
                         fetch=lambda *a: "{}",
-                        select=lambda _: ("v0.16.0",asset)):
+                        select=lambda _: ("v0.17.0",asset)):
             result = api["update_all"]()
             self.assertTrue(result["archUpdated"] and result["lumaUpdated"])
-            install.assert_called_once_with("v0.16.0",asset)
+            install.assert_called_once_with("v0.17.0",asset)
         with patch.dict(api, upgrade=run, fetch=Mock(side_effect=ValueError("Offline"))):
             result = api["update_all"]()
             self.assertTrue(result["archUpdated"] and result["lumaError"])

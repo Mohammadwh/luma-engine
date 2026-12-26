@@ -37,10 +37,14 @@ class BarLayer final : public QObject {
     bool eventFilter(QObject *object,QEvent *event) override {
         if (object == view) {
             switch (event->type()) {
+            case QEvent::DragEnter:
+            case QEvent::DragMove:
             case QEvent::Enter:
             case QEvent::MouseMove:
                 if (!inside) { inside = true; schedule(); }
                 break;
+            case QEvent::DragLeave:
+            case QEvent::Drop:
             case QEvent::Leave:
                 hint.reset();
                 inside = false;

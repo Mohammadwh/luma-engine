@@ -18,6 +18,8 @@ Item {
     readonly property color bright: Qt.hsla(Math.max(0,accent.hslHue),accent.hslSaturation,
                                            Math.max(monochrome ? .62 : .74,accent.hslLightness),1)
     readonly property bool clear: finish === 2 && !Theme.contrast
+    readonly property bool darkCard: monochrome && !clear
+    readonly property color heading: darkCard ? bright : WidgetCatalog.heading(bright)
     readonly property var provider: typeof widgetData !== "undefined" ? widgetData : null
     readonly property string subscription: !preview && visible && provider &&
         (kind.startsWith("eq_") || ["waveform","spectrum","media","system","metric"].includes(kind))
@@ -76,9 +78,7 @@ Item {
         font.family: Theme.fontFamily
         font.pixelSize: 15
         textFormat: Text.PlainText
-        color: face.monochrome ? "#fcfcfc" : Theme.text
-        style: face.clear ? Text.Outline : Text.Normal
-        styleColor: "#88040610"
+        color: face.darkCard ? "#fcfcfc" : Theme.text
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
     }
@@ -87,7 +87,7 @@ Item {
         font.letterSpacing: face.monochrome ? 2 : 1.6
         font.family: face.monochrome ? "monospace" : Theme.fontFamily
         font.weight: Font.DemiBold
-        color: face.bright
+        color: face.heading
     }
     Loader {
         objectName: "widget-face-" + face.spec?.kind
@@ -137,7 +137,7 @@ Item {
     readonly property var extra: ({Capture: captureCard, Photo: photoCard, System: systemCard, Planner: plannerCard, Decor: decorCard, Feed: feedCard})
     Component {
         id: captureCard
-        CaptureFace { preview: face.preview; bright: face.bright; clear: face.clear }
+        CaptureFace { preview: face.preview; bright: face.heading }
     }
     Component {
         id: photoCard
@@ -159,13 +159,13 @@ Item {
     }
     Component {
         id: feedCard
-        FeedFace { spec: face.resolved; preview: face.preview; bright: face.bright; accent: face.accent }
+        FeedFace { spec: face.resolved; preview: face.preview; bright: face.heading; accent: face.accent }
     }
     Component {
         id: greeting
         Item {
             id: greetingBox
-            readonly property color ink: face.spec.color || "#e9eaec"
+            readonly property color ink: face.spec.color || (face.darkCard || !Theme.light ? "#e9eaec" : Theme.text)
             readonly property int hour: face.now.getHours()
             Column {
                 anchors.centerIn: parent
@@ -247,7 +247,7 @@ Item {
             Icon {
                 name: parent.night ? "moon" : "sun"
                 anchors { right: parent.right; rightMargin: 21; top: parent.top; topMargin: 16 }
-                size: 18; color: face.bright
+                size: 18; color: face.heading
             }
             Ink {
                 x: 18; y: 30; height: 78; width: parent.width - 36
@@ -338,7 +338,7 @@ Item {
                 Ink {
                     width: parent.width
                     text: Qt.formatDate(face.now,"d MMM yyyy")
-                    color: Theme.muted; font.pixelSize: 14
+                    color: face.darkCard ? "#bcbfce" : Theme.muted; font.pixelSize: 14
                 }
             }
         }
@@ -395,14 +395,13 @@ Item {
                             visible: parent.number > 0 && !!month.eventDays[parent.number]
                             anchors.horizontalCenter: parent.horizontalCenter
                             y: 21; width: 4; height: 4; radius: 2
-                            color: parent.today ? "#101427" : face.bright
+                            color: parent.today ? "#101427" : face.heading
                         }
                         Ink {
                             anchors.centerIn: parent
                             text: parent.index < 7 ? Qt.locale().dayName((month.first+parent.index)%7,Locale.ShortFormat).slice(0,3)
                                   : parent.number > 0 && parent.number <= month.count ? parent.number : ""
-                            color: parent.today ? "#0e101a" : parent.index < 7 ? face.bright : Theme.text
-                            style: parent.today ? Text.Normal : face.clear ? Text.Outline : Text.Normal
+                            color: parent.today ? "#0e101a" : parent.index < 7 ? face.heading : Theme.text
                             font.pixelSize: parent.index < 7 ? 11 : 13
                             font.weight: parent.today || parent.index < 7 ? Font.Bold : Font.Normal
                         }
@@ -584,10 +583,11 @@ Item {
                 Ink {
                     width: parent.width; maximumLineCount: 2; wrapMode: Text.Wrap
                     text: face.preview ? "Your music" : song.track || (song.active ? "Playing" : "Nothing playing")
-                    font.pixelSize: 18; font.weight: Font.DemiBold
+                    horizontalAlignment: Text.AlignLeft
+                    font.pixelSize: 15; font.weight: Font.Medium
                 }
                 Ink {
-                    width: parent.width; color: Theme.muted; font.pixelSize: 13
+                    width: parent.width; color: face.darkCard ? "#bcbfce" : Theme.muted; font.pixelSize: 13
                     text: face.preview ? "Artist" : face.provider?.artist || (song.active || song.track ? "" : "Start a player")
                     visible: text.length > 0
                 }

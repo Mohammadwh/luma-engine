@@ -211,6 +211,68 @@ class FileViewTest : public QObject {
         }
     }
 
+    void outgoingDrag() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath(QStringLiteral("نمونه #1 + 20%.txt"));
+        QFile source(path);
+        QVERIFY(source.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        source.close();
+        FileModel model;
+        QVERIFY(model.navigate(directory.path()));
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("filesModel", &model);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(LUMA_QML_DIR "/Files.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto item = [&](int n) {
+            return findItem(window->contentItem(), "files-entry-" + QString::number(n));
+        };
+        QTRY_VERIFY(item(0));
+        auto *input = findItem(window->contentItem(), "files-input");
+        QVERIFY(input);
+        int started = 0;
+        QList<QUrl> received;
+        bool grabbed = false;
+        connect(&model, &FileModel::draggingChanged, window, [&] {
+            if (!model.dragging()) return;
+            ++started;
+            const auto drags = window->findChildren<QDrag *>();
+            if (!drags.isEmpty()) {
+                const auto *mime = drags.last()->mimeData();
+                if (mime->hasFormat("text/uri-list"))
+                    received = mime->urls();
+            }
+            grabbed = input->property("pressed").toBool();
+            QTimer::singleShot(40, window, [window] {
+                QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, QPoint(10, 10));
+            });
+        });
+        // A download can change the sort order before the first motion.
+        const auto first = item(0)->mapToScene(item(0)->boundingRect().center()).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, first);
+        QFile other(directory.filePath("000.txt"));
+        QVERIFY(other.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        other.close();
+        QTest::qWait(320);
+        QCOMPARE(model.count(), 1);
+        QTest::mouseMove(window, first + QPoint(40, 0));
+        QTRY_COMPARE(started, 1);
+        QCOMPARE(received, QList<QUrl>{QUrl::fromLocalFile(path)});
+        QVERIFY(!grabbed);
+        QVERIFY(source.exists());
+        QTRY_COMPARE(model.count(), 2);
+        QTRY_VERIFY(item(1));
+        // A second drag must not need a preliminary click to clear the grab.
+        const auto next = item(1)->mapToScene(item(1)->boundingRect().center()).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, next);
+        QTest::mouseMove(window, next + QPoint(40, 0));
+        QTRY_COMPARE(started, 2);
+        QVERIFY(!input->property("pressed").toBool());
+        QVERIFY(source.exists());
+    }
+
     void contextMenus() {
         const QDir home = QDir::home();
         const auto work = home.filePath("Work");

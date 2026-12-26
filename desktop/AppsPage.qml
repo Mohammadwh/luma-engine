@@ -8,6 +8,7 @@ Column {
     objectName: "settings-apps"
     spacing: 8
     readonly property var backend: typeof lumaApps !== "undefined" ? lumaApps : null
+    readonly property var removal: backend?.removal ?? null
     readonly property bool compact: width < Theme.px(450)
     property bool defaults: false
     property string message: ""
@@ -176,72 +177,271 @@ Column {
         wrapMode: Text.Wrap
     }
     AppMenu { id: menu }
-    Repeater {
-        model: page.defaults ? [] : page.installed.slice(0, page.shown)
-        delegate: AbstractButton {
-            id: app
-            required property var modelData
-            objectName: "apps-launch-" + modelData.id
-            width: page.width
-            height: Math.max(51, Theme.px(43))
-            text: modelData.name
-            Accessible.name: "Open " + text
-            hoverEnabled: true
-            onClicked: page.open(modelData)
-            TapHandler {
-                acceptedButtons: Qt.RightButton
-                onTapped: event => {
-                    const item = app.modelData;
-                    const actions = [["arrow-right", "Open", () => page.open(item)]];
-                    if (item.id.startsWith("app:") || item.id==="files" || item.id==="photos") {
-                        const id = item.id.startsWith("app:") ? item.id.slice(4) : "luma-" + item.id + ".desktop";
-                        actions.push(["settings","Choose defaults for this app",() => {
-                            page.defaults = true;
-                            search.text = id;
-                            page.updateDefaults();
-                            search.forceActiveFocus();
-                            search.selectAll();
-                        }]);
+    Popup {
+        id: removalDialog
+        objectName: "apps-uninstall-dialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(Theme.px(450), (parent?.width || 480) - 24)
+        height: Math.min((parent?.height || 500) - 24, body.implicitHeight + topPadding + bottomPadding)
+        padding: width < 330 ? 14 : 22
+        modal: true
+        focus: true
+        closePolicy: Popup.NoAutoClose
+        visible: !!parent && phase !== "idle"
+        readonly property string phase: page.removal?.state || "idle"
+        readonly property bool waiting: phase === "checking" || phase === "removing"
+        readonly property string appName: page.removal?.appName || "this app"
+        readonly property int percent: page.removal?.progress ?? -1
+        readonly property bool canRetry: phase === "error" && Array.from(page.backend?.applications || []).some(
+            item => item.id === page.removal.appId && item.canUninstall)
+        function focusDefault() {
+            if (visible && !waiting) dismiss.forceActiveFocus(Qt.PopupFocusReason);
+        }
+        onOpened: focusDefault()
+        onPhaseChanged: Qt.callLater(focusDefault)
+        background: Rectangle { radius: 11; color: Theme.base; border.color: Theme.rim }
+        contentItem: ColumnLayout {
+            id: body
+            spacing: 15
+            Keys.onEscapePressed: if (!removalDialog.waiting) page.removal.dismiss()
+            Flickable {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredHeight: summary.implicitHeight
+                Layout.minimumHeight: 0
+                clip: true
+                contentWidth: width
+                contentHeight: summary.implicitHeight
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                Column {
+                    id: summary
+                    width: parent.width - 6
+                    spacing: 10
+                    LabelText {
+                        width: parent.width
+                        font.pixelSize: Theme.px(19)
+                        font.weight: Font.DemiBold
+                        wrapMode: Text.Wrap
+                        elide: Text.ElideNone
+                        text: {
+                            const name = removalDialog.appName;
+                            switch (removalDialog.phase) {
+                            case "checking": return "Checking " + name + "…";
+                            case "confirm": return "Uninstall " + name + "?";
+                            case "removing": return "Uninstalling " + name + "…";
+                            case "success": return name + " uninstalled";
+                            case "error": return "Couldn’t uninstall " + name;
+                            default: return "";
+                            }
+                        }
                     }
-                    if (typeof appActions !== "undefined")
-                        actions.push(["copy", "Copy app name", () => appActions.copyText(item.name)]);
-                    menu.showAt(app, event.position.x, event.position.y, actions);
+                    LabelText {
+                        width: parent.width
+                        text: [page.removal?.source, page.removal?.packageName].filter(Boolean).join("  ·  ")
+                        visible: text.length > 0
+                        color: Theme.muted
+                        font.pixelSize: Theme.px(13)
+                        wrapMode: Text.Wrap
+                        elide: Text.ElideNone
+                    }
+                    LabelText {
+                        visible: removalDialog.phase === "confirm"
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        elide: Text.ElideNone
+                        text: "This removes the entire package, including any other apps and shortcuts it provides."
+                    }
+                    LabelText {
+                        objectName: "apps-uninstall-status"
+                        width: parent.width
+                        visible: !!text
+                        wrapMode: Text.Wrap
+                        elide: Text.ElideNone
+                        text: page.removal?.message || ""
+                    }
                 }
             }
-            background: Rectangle {
-                radius: 7
-                border.color: app.visualFocus ? Theme.tint : Theme.line
-                color: app.hovered || app.down ? Theme.hover : "#0cffffff"
-            }
-            contentItem: RowLayout {
+            RowLayout {
+                Layout.fillWidth: true
+                visible: removalDialog.waiting || removalDialog.phase === "success"
                 spacing: 12
-                Item {
-                    Layout.leftMargin: 12
-                    Layout.preferredWidth: 29
-                    Layout.preferredHeight: 29
-                    Image {
-                        id: logo
-                        anchors.fill: parent
-                        source: Theme.themedIcon(app.modelData.icon)
-                        sourceSize: Qt.size(40, 40)
-                        asynchronous: true
-                        fillMode: Image.PreserveAspectFit
-                    }
-                    Rectangle {
-                        anchors.fill: parent
-                        visible: logo.status !== Image.Ready
-                        radius: 7
-                        color: Theme.selection
-                        LabelText {
-                            anchors.centerIn: parent
-                            text: Array.from(app.text)[0]?.toUpperCase() || "?"
-                            font.weight: Font.DemiBold
+                ProgressBar {
+                    id: progress
+                    objectName: "apps-uninstall-progress"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 6
+                    Accessible.name: "Uninstall progress"
+                    from: 0
+                    to: 100
+                    indeterminate: removalDialog.waiting && removalDialog.percent < 0
+                    value: removalDialog.phase === "success" ? 100 : Math.max(0, removalDialog.percent)
+                    background: Rectangle { color: Theme.line; radius: 3 }
+                    contentItem: Item {
+                        clip: true
+                        Rectangle {
+                            width: parent.width * (progress.indeterminate ? .28 : progress.position)
+                            height: parent.height
+                            color: Theme.tint
+                            radius: 3
+                            property real sweep
+                            x: progress.indeterminate ? (parent.width + width) * (Theme.animations ? sweep : .5) - width : 0
+                            NumberAnimation on sweep {
+                                running: progress.visible && progress.indeterminate && Theme.animations
+                                loops: Animation.Infinite
+                                from: 0
+                                to: 1
+                                duration: Theme.ms(1150)
+                            }
                         }
                     }
                 }
-                LabelText { text: app.text; Layout.fillWidth: true }
-                LabelText { text: "Open"; color: Theme.muted; font.pixelSize: Theme.px(13); visible: !page.compact }
-                Icon { Layout.rightMargin: 13; name: "arrow-right"; color: Theme.muted; size: 16 }
+                LabelText {
+                    visible: !progress.indeterminate
+                    text: Math.round(progress.value) + "%"
+                    color: Theme.muted
+                    font.pixelSize: Theme.px(13)
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !removalDialog.waiting
+                spacing: 8
+                QuickButton {
+                    id: dismiss
+                    focus: visible
+                    objectName: "apps-uninstall-dismiss"
+                    Layout.fillWidth: true
+                    framed: true
+                    text: removalDialog.phase === "confirm" ? "Cancel" : "Close"
+                    onClicked: page.removal.dismiss()
+                }
+                QuickButton {
+                    objectName: "apps-uninstall-retry"
+                    Layout.fillWidth: true
+                    visible: removalDialog.canRetry
+                    text: "Try again"
+                    primary: true
+                    onClicked: {
+                        const id = page.removal.appId;
+                        page.removal.dismiss();
+                        page.backend.prepareUninstall(id);
+                    }
+                }
+                QuickButton {
+                    objectName: "apps-uninstall-confirm"
+                    Layout.fillWidth: true
+                    visible: removalDialog.phase === "confirm"
+                    text: "Uninstall"
+                    primary: true
+                    onClicked: if (removalDialog.phase === "confirm") page.removal.confirm()
+                }
+            }
+        }
+    }
+
+    Repeater {
+        model: page.defaults ? [] : page.installed.slice(0, page.shown)
+        delegate: Rectangle {
+            id: row
+            required property var modelData
+            width: page.width
+            height: Math.max(51, Theme.px(43))
+            radius: 7
+            border.color: app.visualFocus ? Theme.tint : Theme.line
+            color: app.hovered || app.down ? Theme.hover : "#0cffffff"
+
+            // Keep the two hit targets separate, even when Uninstall is disabled.
+            AbstractButton {
+                id: app
+                readonly property var modelData: row.modelData
+                objectName: "apps-launch-" + modelData.id
+                anchors.left: parent.left
+                anchors.right: removalSlot.left
+                height: parent.height
+                activeFocusOnTab: true
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
+                text: modelData.name
+                Accessible.name: "Open " + text
+                hoverEnabled: true
+                onClicked: page.open(modelData)
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: event => {
+                        const item = app.modelData;
+                        const actions = [["arrow-right", "Open", () => page.open(item)]];
+                        if (item.id.startsWith("app:") || item.id==="files" || item.id==="photos") {
+                            const id = item.id.startsWith("app:") ? item.id.slice(4) : "luma-" + item.id + ".desktop";
+                            actions.push(["settings","Choose defaults for this app",() => {
+                                page.defaults = true;
+                                search.text = id;
+                                page.updateDefaults();
+                                search.forceActiveFocus();
+                                search.selectAll();
+                            }]);
+                        }
+                        if (typeof appActions !== "undefined")
+                            actions.push(["copy", "Copy app name", () => appActions.copyText(item.name)]);
+                        menu.showAt(app, event.position.x, event.position.y, actions);
+                    }
+                }
+                contentItem: RowLayout {
+                    spacing: 12
+                    Item {
+                        Layout.leftMargin: 12
+                        Layout.preferredWidth: 29
+                        Layout.preferredHeight: 29
+                        Image {
+                            id: logo
+                            anchors.fill: parent
+                            source: Theme.themedIcon(app.modelData.icon)
+                            sourceSize: Qt.size(40, 40)
+                            asynchronous: true
+                            fillMode: Image.PreserveAspectFit
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: logo.status !== Image.Ready
+                            radius: 7
+                            color: Theme.selection
+                            LabelText {
+                                anchors.centerIn: parent
+                                text: Array.from(app.text)[0]?.toUpperCase() || "?"
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                    }
+                    LabelText { text: app.text; Layout.fillWidth: true }
+                    LabelText { text: "Open"; color: Theme.muted; font.pixelSize: Theme.px(13); visible: !page.compact }
+                    Icon { Layout.rightMargin: 13; name: "arrow-right"; color: Theme.muted; size: 16 }
+                }
+            }
+            Item {
+                id: removalSlot
+                anchors.right: parent.right
+                anchors.rightMargin: 9
+                anchors.verticalCenter: parent.verticalCenter
+                width: uninstall.implicitWidth
+                height: uninstall.implicitHeight
+                readonly property string reason: row.modelData.uninstallReason || "This app is not managed by a supported package manager."
+                HoverHandler { id: pointer }
+                ToolTip.visible: pointer.hovered && (!uninstall.enabled || !!uninstall.glyph)
+                ToolTip.delay: 400
+                ToolTip.text: uninstall.enabled ? "Uninstall" : reason
+                QuickButton {
+                    id: uninstall
+                    objectName: "apps-uninstall-" + row.modelData.id
+                    text: "Uninstall"
+                    Accessible.name: "Uninstall " + row.modelData.name
+                    Accessible.description: enabled ? "" : removalSlot.reason
+                    hint: ""
+                    framed: true
+                    glyph: row.width < Theme.px(265) ? "trash" : ""
+                    enabled: !!row.modelData.canUninstall && removalDialog.phase === "idle" && !!page.removal
+                    onClicked: if (enabled) page.backend.prepareUninstall(row.modelData.id)
+                }
             }
         }
     }

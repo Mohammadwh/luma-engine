@@ -4,6 +4,7 @@
 #include <QQuickItem>
 #include <QQuickView>
 #include <QTest>
+#include <QSignalSpy>
 #include <memory>
 
 namespace {
@@ -27,15 +28,16 @@ class UpdateCenterTest final : public QObject {
             QtObject {
                 signal changed()
                 property bool ready: true
-                property string status: "Running shell 0.16.0."
+                property string status: "Running shell 0.17.0."
                 function refresh() {}
                 function restart() { request = "restart-shell" }
                 property bool busy: false
                 property string operation: ""
                 property string notice: ""
-                property string revision: "0.16.0"
+                property string revision: "0.17.0"
                 property string latest: "v1.0.0"
                 property bool available: true
+                property bool sessionSwitched: false
                 property bool canRollback: true
                 property bool automatic: false
                 property string lumaMessage: ""
@@ -55,7 +57,13 @@ class UpdateCenterTest final : public QObject {
                 property string nextRun: ""
                 property string lastRun: ""
                 property string request: ""
-                function run(op) { request = op }
+                function run(op) {
+                    request = op
+                    if (op === "check-luma") {
+                        busy = true; operation = op; available = false; latest = ""
+                        changed()
+                    }
+                }
                 function saveSchedule(flag,luma,arch,d,h,m) {
                     request = [flag,luma,arch,d,h,m].join(",")
                     autoInstall=flag; autoLuma=luma; autoPackages=arch; day=d; hour=h; minute=m
@@ -68,6 +76,23 @@ class UpdateCenterTest final : public QObject {
         QVERIFY2(service, qPrintable(fixture.errorString()));
         engine.rootContext()->setContextProperty("lumaUpdate",service.get());
         engine.rootContext()->setContextProperty("lumaShellControl",service.get());
+        engine.rootContext()->setContextProperty("controls", QVariantMap{{"systemInfo",QVariantMap{}}});
+        {
+            QQuickView home(&engine,nullptr);
+            home.setResizeMode(QQuickView::SizeRootObjectToView);
+            home.resize(840,800);
+            home.setSource(QUrl::fromLocalFile(QStringLiteral(LUMA_QML_DIR "/SettingsHome.qml")));
+            QCOMPARE(home.status(),QQuickView::Ready);
+            home.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&home));
+            auto *shortcut = findItem(home.rootObject(),"home-updates");
+            QVERIFY(shortcut && shortcut->isVisible());
+            QSignalSpy route(home.rootObject(), SIGNAL(navigate(QString,QString)));
+            QTest::mouseClick(&home,Qt::LeftButton,{},shortcut->mapToScene(shortcut->boundingRect().center()).toPoint());
+            QTRY_COMPARE(route.size(),1);
+            QCOMPARE(route.first().first().toString(),QString("Updates"));
+            QVERIFY(service->property("request").toString().isEmpty());
+        }
         QQuickView view(&engine,nullptr);
         view.setResizeMode(QQuickView::SizeRootObjectToView);
         view.resize(800,1100);
@@ -92,18 +117,58 @@ class UpdateCenterTest final : public QObject {
         service->setProperty("available",false);
         service->setProperty("packagesChecked",false);
         QCOMPARE(item("check")->property("text").toString(), QString("Check for updates"));
+        auto completeCheck = [&](bool found, const QString &version, const QString &message) {
+            service->setProperty("latest", version);
+            service->setProperty("available", found);
+            service->setProperty("lumaMessage", message);
+            service->setProperty("operation", QString());
+            service->setProperty("busy", false);
+            QVERIFY(QMetaObject::invokeMethod(service.get(), "changed"));
+        };
+        // A failed check or current installation must never offer an install.
+        click("luma");
+        QCOMPARE(request(), QString("check-luma"));
+        QVERIFY(!item("luma")->isEnabled());
+        completeCheck(false, "", "No network");
+        QVERIFY(!item("install")->isVisible());
+        QCOMPARE(item("luma-status")->property("text").toString(),QString("No network"));
+        click("luma");
+        completeCheck(false, "v0.17.0", "Luma is up to date.");
+        QVERIFY(!item("install")->isVisible());
+        click("luma");
+        completeCheck(true, "v1.0.0", "New version");
+        QCOMPARE(request(),QString("check-luma"));
+        QCOMPARE(item("check")->property("text").toString(), QString("Check for updates"));
+        QVERIFY(!item("check")->isEnabled());
+        QVERIFY(!item("confirm")->isVisible());
+        QVERIFY(item("install")->property("text").toString().contains("v1.0.0"));
+        service->setProperty("latest","v1.0.1");
+        QVERIFY(!item("install")->isEnabled());
+        click("cancel-install");
+        QCOMPARE(request(),QString("check-luma"));
+        QVERIFY(item("check")->isEnabled());
         click("check");
         QCOMPARE(request(), QString("check"));
         service->setProperty("available",true);
         service->setProperty("packagesChecked",true);
         QCOMPARE(item("check")->property("text").toString(), QString("Update all"));
-        QVERIFY(!item("check-luma") && !item("check-packages") && !item("upgrade") && !item("install"));
+        QVERIFY(item("luma")->isVisible());
+        QVERIFY(!item("install")->isVisible());
         click("package-details");
         QVERIFY(item("package-list")->property("text").toString().contains("pkg0 "));
         click("next");
         QVERIFY(item("package-list")->property("text").toString().contains("pkg11 "));
+        click("auto-install");
+        click("luma");
+        completeCheck(true, "v1.0.1", "New version");
+        QVERIFY(item("save")->isVisible());
+        QVERIFY(item("package-list")->property("text").toString().contains("pkg11 "));
+        click("install");
+        QCOMPARE(request(),QString("install"));
+        QVERIFY(!item("install")->isVisible());
+        click("discard");
         click("check");
-        QCOMPARE(request(), QString("check"));
+        QCOMPARE(request(), QString("install"));
         click("cancel");
         click("check");
         click("confirm");
@@ -143,6 +208,16 @@ class UpdateCenterTest final : public QObject {
         view.resize(255,1100);
         QTRY_VERIFY(!view.rootObject()->property("paired").toBool());
         QTRY_VERIFY(view.rootObject()->implicitHeight() > 0);
+        service->setProperty("busy",false);
+        click("luma");
+        completeCheck(true, "v1.0.1", "New version");
+        QTRY_VERIFY(item("install")->width() > 0);
+        QVERIFY(item("install")->width() <= 231);
+        click("cancel-install");
+        service->setProperty("sessionSwitched",true);
+        QVERIFY(!item("luma")->isEnabled());
+        QVERIFY(!item("check")->isEnabled());
+        QVERIFY(!item("pause")->isEnabled());
     }
 };
 

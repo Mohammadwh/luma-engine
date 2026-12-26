@@ -26,7 +26,7 @@ Item {
         interval: 30000
         onTriggered: face.provider.refreshCalendar(false)
     }
-    readonly property bool clear: spec?.style === 2 && !Theme.contrast
+    readonly property color heading: WidgetCatalog.heading(bright)
     property double now: Date.now()
     readonly property double until: spec?.until ?? 0
     readonly property int duration: spec?.duration || 1500
@@ -53,8 +53,6 @@ Item {
     }
     component Ink: QuickLabel {
         font.pixelSize: 14
-        style: face.clear ? Text.Outline : Text.Normal
-        styleColor: "#99010309"
     }
     Ink {
         visible: !face.water
@@ -63,7 +61,7 @@ Item {
         font.pixelSize: 11
         font.weight: Font.DemiBold
         font.letterSpacing: 1.6
-        color: face.bright
+        color: face.heading
     }
     Ink {
         visible: !face.water
@@ -104,7 +102,7 @@ Item {
                 visible: face.agenda
                 x: 13; y: 3
                 width: parent.width-14; height: 19
-                color: face.bright
+                color: face.heading
                 font.pixelSize: 12
                 text: row.modelData.allDay ? Qt.formatDate(row.when,"ddd d MMM")+"   All day" : Qt.formatDateTime(row.when, Theme.options.clock12 ? "ddd d MMM   h:mm AP" : "ddd d MMM   hh:mm")
             }
@@ -116,7 +114,7 @@ Item {
                 Icon {
                     anchors.centerIn: parent
                     visible: !!row.modelData.done
-                    name: "check"; size: 12; color: Theme.base
+                    name: "check"; size: 12; color: Theme.inkFor(face.bright)
                 }
             }
             Ink {
@@ -163,7 +161,7 @@ Item {
                 Icon {
                     anchors.centerIn: parent
                     name: face.remaining ? "clock" : "check"
-                    color: face.bright; size: 30
+                    color: face.heading; size: 30
                 }
             }
             Ink {

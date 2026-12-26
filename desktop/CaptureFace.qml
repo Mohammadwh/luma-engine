@@ -5,7 +5,6 @@ Item {
     id: face
     required property bool preview
     required property color bright
-    required property bool clear
     readonly property var history: typeof lumaCaptures === "undefined" ? null : lumaCaptures
     readonly property bool observing: visible && !preview && !!history
     property bool initialized: false
@@ -27,8 +26,6 @@ Item {
            {name:"Screenshot-212618.png",time:"15 Dec  21:26"}]
         : history?.items || []
     component Ink: QuickLabel {
-        style: face.clear ? Text.Outline : Text.Normal
-        styleColor: "#99060b14"
         font.pixelSize: 11
     }
     Icon { name: "camera"; x: 16; y: 12; color: face.bright; size: 16 }

@@ -55,7 +55,7 @@ Item {
             visible: !face.loaded
             Icon {
                 name: "image"
-                color: face.printed ? Theme.base : face.bright
+                color: face.printed ? "#3d3a44" : WidgetCatalog.heading(face.bright)
                 size: face.converter ? 27 : 36
                 anchors.horizontalCenter: parent.horizontalCenter
             }
@@ -64,7 +64,7 @@ Item {
                                 : photoImage.status === Image.Loading ? "Loading…" : "Unavailable"
                 width: parent.width
                 font.pixelSize: face.converter ? 12 : 14
-                color: face.printed ? Theme.base : Theme.text
+                color: face.printed ? "#3d3a44" : Theme.text
                 horizontalAlignment: Text.AlignHCenter
             }
         }
@@ -89,7 +89,7 @@ Item {
         spacing: 6
         QuickLabel {
             text: "IMAGE CONVERTER"
-            color: face.bright
+            color: WidgetCatalog.heading(face.bright)
             font.pixelSize: 11
             font.weight: Font.DemiBold
         }

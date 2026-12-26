@@ -25,8 +25,14 @@ Column {
     readonly property int inset: width < 400 ? 12 : 16
     readonly property bool paired: width >= Theme.px(614)
     readonly property real tileWidth: paired ? Math.floor((width - spacing) / 2) : width
-    readonly property bool canEdit: api.scheduleReady && !busy
-    readonly property bool updatesAvailable: api.available || (api.packagesChecked && api.packageCount > 0)
+    readonly property bool switched: api.sessionSwitched
+    readonly property bool canEdit: api.scheduleReady && !busy && !switched
+    // Checking only Luma must never promote an unchecked Arch upgrade.
+    readonly property bool updatesAvailable: !switched && api.packagesChecked && (api.available || api.packageCount > 0)
+    property bool checkingLuma: false
+    property string offered: ""
+    readonly property bool offerVisible: pending === "install" && !!offered && !switched
+    readonly property bool lumaBusy: api.operation === "install" || api.operation === "check-luma"
     property string pending: ""
     property bool showingPackages: false
     property int packagePage: 0
@@ -57,7 +63,9 @@ Column {
     }
     function check(operation) {
         pending = "";
-        if (operation !== "check-luma") {
+        checkingLuma = operation === "check-luma";
+        offered = "";
+        if (!checkingLuma) {
             showingPackages = false;
             packagePage = 0;
         }
@@ -82,7 +90,14 @@ Column {
     Connections {
         target: page.api
         function onChanged() {
-            if (page.busy) return;
+            if (page.api.busy) return;
+            if (page.checkingLuma) {
+                page.checkingLuma = false;
+                if (page.api.available && page.api.latest) {
+                    page.offered = page.api.latest;
+                    page.pending = "install";
+                }
+            }
             if (page.needsStatus) {
                 page.needsStatus = false;
                 page.api.run("status");
@@ -186,24 +201,29 @@ Column {
                         spacing: 4
                         Heading {
                             width: parent.width
-                            text: page.busy ? page.working : page.updatesAvailable ? "Updates available" :
+                            text: page.busy ? page.working : page.switched ? "Desktop session changed" :
+                                page.offerVisible ? "Luma update available" :
+                                page.updatesAvailable ? "Updates available" :
                                 page.api.packagesChecked && !!page.api.lumaMessage ? "Update check complete" :
                                 "Keep Luma up to date"
                         }
                         Detail {
                             width: parent.width
                             visible: !!text
-                            text: page.api.paused ? "Until " + page.api.pausedUntil :
+                            text: page.switched ? "Reopen Settings from the new session to check for updates again." :
+                                page.offerVisible ? "Review the version below. This will not run a full Arch upgrade." :
+                                page.api.paused ? "Automatic updates paused until " + page.api.pausedUntil :
                                 page.api.autoInstall && page.api.nextRun ? "Next run  ·  " + page.api.nextRun :
-                                page.updatesAvailable ? "Luma and Arch packages will be installed together." :
+                                page.updatesAvailable ? "Update all includes Arch packages and Luma." :
                                 "Check for desktop and system updates."
                         }
                     }
                 }
                 Action {
                     objectName: "updates-check"
+                    enabled: !page.busy && !page.switched && !page.offerVisible
                     text: page.updatesAvailable ? "Update all" : "Check for updates"
-                    primary: true
+                    primary: page.updatesAvailable
                     onClicked: {
                         if (page.updatesAvailable) page.pending = "update-all";
                         else page.check("check");
@@ -238,7 +258,10 @@ Column {
                 Detail { width: parent.width; visible: lumaBody.width <= Theme.px(235); text: page.api.revision }
                 Detail {
                     width: parent.width
-                    text: page.api.lumaMessage || "Stable desktop releases from GitHub."
+                    objectName: "updates-luma-status"
+                    text: page.offerVisible ? "Install Luma " + page.offered + "? Administrator approval is required. Missing dependencies may be installed." :
+                          page.lumaBusy ? page.working :
+                          page.api.lumaMessage || "Check for a stable release without upgrading Arch packages."
                 }
                 Detail {
                     objectName: "updates-shell-status"
@@ -249,15 +272,42 @@ Column {
                 Flow {
                     width: parent.width; spacing: 7
                     Action {
+                        objectName: "updates-luma"
+                        visible: !page.offerVisible
+                        enabled: !page.busy && !page.switched
+                        primary: true
+                        text: "Update Luma"
+                        hint: "Check GitHub for Luma updates only"
+                        onClicked: page.check("check-luma")
+                    }
+                    Action {
+                        objectName: "updates-install"
+                        visible: page.offerVisible
+                        enabled: !page.busy && page.api.available && page.api.latest === page.offered
+                        primary: true
+                        text: "Install " + page.offered
+                        onClicked: {
+                            page.pending = "";
+                            page.offered = "";
+                            page.api.run("install");
+                        }
+                    }
+                    Action {
+                        objectName: "updates-cancel-install"
+                        visible: page.offerVisible
+                        text: "Cancel"
+                        onClicked: { page.pending = ""; page.offered = ""; }
+                    }
+                    Action {
                         objectName: "updates-restart-shell"
                         text: "Restart shell"
-                        visible: !!page.shellControl
+                        visible: !!page.shellControl && !page.offerVisible
                         enabled: !page.busy && !!page.shellControl?.ready
                         onClicked: page.pending = "restart-shell"
                     }
                     Action {
                         objectName: "updates-rollback"
-                        visible: page.api.canRollback
+                        visible: page.api.canRollback && !page.offerVisible
                         text: "Roll back"
                         onClicked: page.pending = "rollback"
                     }
@@ -295,7 +345,7 @@ Column {
     }
     Card {
         width: parent.width
-        visible: !!page.pending
+        visible: ["restart-shell", "update-all", "rollback"].includes(page.pending)
         height: confirm.implicitHeight + 2*page.inset
         border.color: Theme.tint
         Column {

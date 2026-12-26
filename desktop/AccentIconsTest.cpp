@@ -72,7 +72,7 @@ class AccentIconsTest final : public QObject {
         AccentIcons icons(source);
         const QDir assets(source.filePath("fluent"));
         const auto files = assets.entryList({"*.svg"}, QDir::Files);
-        QCOMPARE(files.size(), 96);
+        QCOMPARE(files.size(), 108);
         QSet<QString> keys;
         for (const auto &file : files) {
             const bool line = file.startsWith("line-");
@@ -115,6 +115,23 @@ class AccentIconsTest final : public QObject {
         for (const auto *id : {"app/foo/folder", "app/fluent/../gear", "app/fluent/external",
                                "line/fluent/bell/abc", "line/fluent/unknown/123456"})
             QVERIFY(icons.requestImage(id, nullptr, {}).isNull());
+    }
+
+    void settingsArtwork() {
+        AccentIcons icons(source);
+        const auto gear = icons.requestImage("app/fluent/gear", nullptr, QSize(24, 24));
+        QVERIFY(!gear.isNull());
+        const auto hub = gear.pixelColor(12, 8);
+        QVERIFY(hub.alpha() > 225 && hub.blue() > hub.red() + 85);
+        QVERIFY(gear.pixelColor(0, 0).alpha() < 15);
+        QList<QImage> rendered;
+        for (const auto *name : {"home", "monitor", "refresh-cw", "bluetooth", "wifi", "personalization",
+                                 "apps", "user", "displays", "volume-2", "bell", "lock", "languages", "console"}) {
+            const auto image = icons.requestImage(QStringLiteral("app/fluent/") + name, nullptr, {20, 20});
+            QCOMPARE(image.size(), QSize(20, 20));
+            QVERIFY2(!rendered.contains(image), name);
+            rendered.append(image);
+        }
     }
 
     void partialCustomPack() {
@@ -168,10 +185,16 @@ class AccentIconsTest final : public QObject {
                 readonly property int status: symbol.children[0].status
                 readonly property bool fallback: symbol.children[1].active
                 Icon { id: symbol; name: 'search'; color: '#667788' }
+                Icon { id: settings; name: 'settings'; artwork: Theme.placeIcon('gear') }
+                readonly property url titleIcon: settings.children[0].source
             })QML", QUrl::fromLocalFile(root.filePath("Probe.qml")));
         std::unique_ptr<QObject> item(view.create());
         QVERIFY2(item, qPrintable(view.errorString()));
         QCOMPARE(item->property("app").toUrl(), QUrl("image://lumaaccent/app/fluent/gear"));
+        QCOMPARE(item->property("titleIcon").toUrl(), item->property("app").toUrl());
+        QVERIFY(appearance->setProperty("options", QVariantMap{{"highContrast", true}}));
+        QVERIFY(item->property("titleIcon").toUrl().toString().startsWith("image://lumaaccent/line/fluent/settings/"));
+        QVERIFY(appearance->setProperty("options", QVariantMap{}));
         QCOMPARE(item->property("place").toUrl(), QUrl("image://lumaaccent/app/fluent/download"));
         QCOMPARE(item->property("glyph").toUrl(), QUrl("image://lumaaccent/line/fluent/search/667788"));
         QTRY_COMPARE(item->property("status").toInt(), 1);
@@ -179,6 +202,7 @@ class AccentIconsTest final : public QObject {
         QVERIFY(appearance->setProperty("options", QVariantMap{{"iconPack", 1}}));
         QCOMPARE(item->property("app").toUrl(), QUrl::fromLocalFile(source.filePath("gear.svg")));
         QVERIFY(item->property("glyph").toUrl().isEmpty());
+        QVERIFY(item->property("titleIcon").toUrl().isEmpty());
         QVERIFY(item->property("place").toUrl().isEmpty());
         QVERIFY(item->property("fallback").toBool());
         const QString token(64, 'd');
@@ -186,6 +210,7 @@ class AccentIconsTest final : public QObject {
         QCOMPARE(item->property("glyph").toUrl(), QUrl("image://lumaaccent/line/" + token + "/search/667788"));
         QTRY_COMPARE(item->property("status").toInt(), 1);
         QCOMPARE(item->property("app").toUrl(), QUrl("image://lumaaccent/app/" + token + "/gear"));
+        QCOMPARE(item->property("titleIcon").toUrl(), item->property("app").toUrl());
         QCOMPARE(item->property("place").toUrl(), QUrl("image://lumaaccent/app/" + token + "/download"));
         QCOMPARE(item->property("preview").toUrl(), QUrl("image://lumaaccent/app/fluent/folder"));
         QCOMPARE(item->property("thirdParty").toUrl(), QUrl("file:///other/icons/gear.svg"));

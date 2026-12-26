@@ -35,14 +35,15 @@ Item {
     readonly property int buttonRadius: Theme.options.barButtonRadius ?? 7
     readonly property bool finder: !!Theme.options.barFinder
     readonly property bool win11: !!Theme.options.barAppearance
+    readonly property bool darkRail: Theme.darkRail(Theme.options)
     readonly property bool light: Theme.isLight(Theme.barColor)
     readonly property color ink: Theme.barForeground(Theme.options)
     readonly property color mutedInk: Qt.alpha(ink, Theme.contrast ? 1 : .73)
-    readonly property color activeFill: Theme.options.barActiveColor || (win11
-        ? (light ? "#baffffff" : "#20ffffff") : light ? "#240067c0" : "#40589ee5")
+    readonly property color activeFill: Theme.options.barActiveColor || (darkRail ? Qt.alpha(ink,.095)
+        : win11 ? (light ? "#baffffff" : "#20ffffff") : light ? "#240067c0" : "#40589ee5")
     readonly property color accent: Theme.barHighlight(Theme.options)
-    readonly property color hoverFill: win11 ? (light ? "#85ffffff" : "#19ffffff")
-                                                : Qt.alpha(ink, .10)
+    readonly property color hoverFill: darkRail ? Qt.alpha(ink,.065)
+        : win11 ? (light ? "#85ffffff" : "#19ffffff") : Qt.alpha(ink, .10)
     readonly property color outline: Qt.alpha(ink, Theme.contrast ? .55 : .13)
     readonly property var currentApp: Array.from(desk.tasks).find(t => t.active) || null
     readonly property bool reveal: !!Theme.options.barTrayHover
@@ -66,7 +67,8 @@ Item {
         radius: Math.min(height / 2, tile ? bar.buttonRadius : (Theme.options.barRadius ?? 0))
         readonly property bool glassy: bar.finish === 3 || Theme.liquid
         readonly property real tintAmount: (Theme.options.barOpacity ?? 98) / 100
-        color: bar.win11 && statusSurface && !bar.finish && !Theme.contrast
+        color: bar.darkRail ? Theme.taskbarGlass
+             : bar.win11 && statusSurface && !bar.finish && !Theme.contrast
              ? Qt.alpha(Theme.barColor, (bar.light ? .84 : .88) * tintAmount)
              : glassy ? Qt.alpha(Theme.barColor, Theme.contrast ? .95 : .27 * tintAmount)
              : frosted ? Qt.alpha(Theme.barColor, (bar.statusStyle === 3 ? .48 : .79) * tintAmount)
@@ -142,9 +144,9 @@ Item {
     readonly property int step: Math.max(32, iconSize + (width < 520 ? Math.min(gap, 8) : gap))
     readonly property int trayStyle: compact ? 1 : (Theme.options.barTray ?? 0)
     readonly property int statusStyle: Theme.options.barTrayStyle ?? 0
-    readonly property int statusSize: bar.compact ? 18 : 20
+    readonly property int statusSize: bar.compact || darkRail ? 18 : 20
     readonly property real statusStroke: (Theme.contrast ? 1.95 : 1.55) * 20 / statusSize
-    readonly property int statusWidth: [32, 26, 38][trayStyle] + [0, 2, -2, 0][statusStyle]
+    readonly property int statusWidth: (darkRail ? [30, 26, 36] : [32, 26, 38])[trayStyle] + [0, 2, -2, 0][statusStyle]
     readonly property bool seconds: Theme.options.clockSeconds ?? false
     readonly property bool twelveHour: Theme.options.clock12 ?? false
     readonly property string timeFormat: (twelveHour ? "h:mm" : "HH:mm") + (seconds ? ":ss" : "") + (twelveHour ? " AP" : "")
@@ -200,24 +202,25 @@ Item {
             anchors.fill: parent
             // Status glyphs sit close to the outer edge of the tray. Keep their
             // hover surface inset so it never merges with the taskbar/window rim.
-            anchors.margins: button.statusControl ? 4 : bar.win11 ? 2 : bar.shape === 3 ? 1 : 0
+            anchors.margins: bar.darkRail ? 1 : button.statusControl ? 4 : bar.win11 ? 2 : bar.shape === 3 ? 1 : 0
             Rectangle {
                 objectName: button.objectName + "-highlight"
                 anchors.centerIn: parent
                 readonly property bool hot: button.hovered && !status.dragged
-                width: button.statusControl ? Math.max(0, Math.min(parent.width, button.width > bar.statusWidth ? button.width - 12 : 24))
+                readonly property bool smallStatus: button.statusControl && !bar.darkRail
+                width: smallStatus ? Math.max(0, Math.min(parent.width, button.width > bar.statusWidth ? button.width - 12 : 24))
                      : button.roundHighlight ? Math.min(parent.width, parent.height) : parent.width
-                height: button.statusControl ? Math.max(0, Math.min(parent.height, 24))
+                height: smallStatus ? Math.max(0, Math.min(parent.height, 24))
                       : button.roundHighlight ? width : parent.height
-                radius: button.statusControl ? Math.min(8, height / 2, width / 2)
+                radius: button.statusControl ? Math.min(bar.darkRail ? 4 : 8, height / 2, width / 2)
                       : button.roundHighlight ? width / 2 : bar.buttonRadius
                 color: button.statusControl && status.dragged === button ? Theme.barColor
                      : button.down ? (bar.win11 ? Qt.alpha(bar.ink,.14) : Qt.lighter(bar.activeFill, 1.15)) : button.selected ? bar.activeFill
-                     : !hot ? "transparent" : button.statusControl && !Theme.contrast
+                     : !hot ? "transparent" : bar.darkRail ? bar.hoverFill : button.statusControl && !Theme.contrast
                      ? Qt.alpha(bar.ink, [.10,.16,.07,.14][bar.statusStyle])
                      : bar.shape === 3 ? Qt.tint(Theme.barColor, bar.hoverFill) : bar.hoverFill
                 border.color: button.visualFocus ? bar.accent :
-                              (!button.statusControl && button.selected) ? bar.outline : "transparent"
+                              (!button.statusControl && button.selected) ? (bar.darkRail ? Qt.alpha(bar.ink,.04) : bar.outline) : "transparent"
                 Behavior on color {
                     ColorAnimation { duration: Theme.ms(button.statusControl ? 120 : 110); easing.type: Easing.OutCubic }
                 }
@@ -239,7 +242,8 @@ Item {
         width: parent.width
         y: bar.atTop ? parent.height - 1 : 0
         height: 1
-        color: bar.win11 && bar.light ? "#80ffffff" : bar.outline
+        objectName: "bar-top-line"
+        color: bar.darkRail ? Qt.alpha(bar.ink,.075) : bar.win11 && bar.light ? "#80ffffff" : bar.outline
     }
     // Empty areas and the gaps around buttons are taskbar targets too.
     MouseArea {
@@ -549,6 +553,36 @@ Item {
                 selected: modelData.active || ((desk.popup === "tasks" || desk.popup === "preview")
                           && desk.selectedGroup === modelData.app && key === (desk.selectedWindow || 0))
                 onPressed: previewDelay.stop()
+                // Native drags do not generate ordinary pointer hover events.
+                // Reveal a running window without accepting a file on the bar.
+                DropArea {
+                    id: fileHover
+                    anchors.fill: parent
+                    keys: ["text/uri-list"]
+                    enabled: pin.windows.length > 0 && !pin.modelData.active
+                    onEntered: drag => {
+                        drag.accept(Qt.IgnoreAction);
+                        previewDelay.stop();
+                        revealWindow.restart();
+                    }
+                    onPositionChanged: drag => drag.accept(Qt.IgnoreAction)
+                    onExited: revealWindow.stop()
+                    onDropped: drop => {
+                        revealWindow.stop();
+                        drop.accepted = false;
+                    }
+                    Timer {
+                        id: revealWindow
+                        interval: 550
+                        onTriggered: {
+                            if (!fileHover.containsDrag || !fileHover.enabled || pin.modelData.active)
+                                return;
+                            const target = pin.windows.find(w => !w.minimized) || pin.windows[0];
+                            if (target && !target.active)
+                                desk.taskAction(target.key, false);
+                        }
+                    }
+                }
                 function menu() {
                     desk.taskMenu(modelData.app, Math.round(mapToItem(bar, width / 2, 0).x), key);
                 }
@@ -614,7 +648,9 @@ Item {
                         x: pins.titles ? 8 : Math.round((parent.width - width) / 2)
                         width: Math.min(bar.iconSize, parent.width - 6)
                         height: width
-                        anchors.verticalCenterOffset: (bar.atTop ? -1 : 1) * (pin.down ? 0 : pin.hovered ? -3 : -1)
+                        anchors.verticalCenterOffset: bar.darkRail ? 0 : (bar.atTop ? -1 : 1) * (pin.down ? 0 : pin.hovered ? -3 : -1)
+                        scale: bar.darkRail && pin.down ? .90 : 1
+                        Behavior on scale { NumberAnimation { duration: Theme.ms(95); easing.type: Easing.OutCubic } }
                         Behavior on anchors.verticalCenterOffset {
                             NumberAnimation {
                                 duration: Theme.ms(140)
@@ -678,15 +714,15 @@ Item {
                         anchors.horizontalCenter: parent.horizontalCenter
                         spacing: 3
                         Repeater {
-                            model: Math.min(3, pin.windows.length)
+                            model: Math.min(bar.darkRail ? 1 : 3, pin.windows.length)
                             Rectangle {
                                 required property int index
-                                readonly property bool active: !!pin.windows[index]?.active
+                                readonly property bool active: bar.darkRail ? !!pin.modelData.active : !!pin.windows[index]?.active
                                 visible: !(active && pins.elastic)
                                 width: active ? pins.markerWidth : bar.indicator === 1 ? 5 : 6
                                 height: bar.indicator === 1 ? width : active ? (Theme.options.barPillHeight ?? 3) : 3
                                 radius: height / 2
-                                color: active ? bar.accent : bar.mutedInk
+                                color: active ? bar.accent : bar.darkRail ? Qt.alpha(bar.ink,.56) : bar.mutedInk
                                 Behavior on width {
                                     NumberAnimation {
                                         duration: Theme.ms(130)
@@ -1132,6 +1168,7 @@ Item {
                 readonly property bool inlineDate: !bar.vertical && Theme.options.barClock === 1 && dateEnabled && bar.width >= 720
                 readonly property int timeWidth: (bar.seconds ? 66 : 46) + (bar.twelveHour ? 25 : 0)
                 readonly property int dateWidth: Theme.options.clockDateFormat === 3 ? 94 : 74
+                readonly property bool alignRight: bar.darkRail && !bar.vertical && dateEnabled && !inlineDate
                 contextTarget: "clock"
                 visible: (Theme.options.showClock ?? true) && bar.width >= 440
                 width: bar.vertical ? (dateEnabled ? 48 : 36)
@@ -1152,8 +1189,10 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.verticalCenterOffset: clock.dateEnabled && !clock.inlineDate ? -7 : 0
                             width: clock.inlineDate ? clock.timeWidth + 6 : parent.width
-                            font.pixelSize: bar.compact ? 12 : 13
-                            font.weight: Font.DemiBold
+                            horizontalAlignment: clock.alignRight ? Text.AlignRight : Text.AlignHCenter
+                            rightPadding: clock.alignRight ? 6 : 0
+                            font.pixelSize: bar.compact || bar.darkRail ? 12 : 13
+                            font.weight: bar.darkRail ? Font.Medium : Font.DemiBold
                             minimumPixelSize: 9
                             fontSizeMode: Text.Fit
                             text: Qt.formatTime(bar.now, bar.vertical && bar.height < 72 ?
@@ -1166,7 +1205,9 @@ Item {
                             width: parent.width - x
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.verticalCenterOffset: clock.inlineDate ? 0 : 8
-                            color: Theme.contrast ? bar.ink : Qt.alpha(bar.ink, .76)
+                            horizontalAlignment: clock.alignRight ? Text.AlignRight : Text.AlignHCenter
+                            rightPadding: clock.alignRight ? 6 : 0
+                            color: Theme.contrast ? bar.ink : Qt.alpha(bar.ink, bar.darkRail ? .90 : .76)
                             font.pixelSize: bar.compact ? 10 : 11
                             minimumPixelSize: 9
                             fontSizeMode: Text.Fit
@@ -1254,7 +1295,7 @@ Item {
                 height: Math.min(edge.containsMouse ? 22 : 18, Math.round(bar.innerHeight * .45))
                 radius: width / 2
                 color: edge.pressed ? bar.ink : edge.containsMouse ? bar.accent : bar.mutedInk
-                opacity: edge.containsMouse || edge.pressed ? 1 : .6
+                opacity: edge.containsMouse || edge.pressed ? 1 : bar.darkRail ? 0 : .6
                 Behavior on height { NumberAnimation { duration: Theme.ms(100) } }
                 Behavior on color { ColorAnimation { duration: Theme.ms(90) } }
             }

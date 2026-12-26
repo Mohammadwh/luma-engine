@@ -172,9 +172,19 @@ Column {
             }
         }
         Nav {
+            objectName: "home-updates"
+            visible: typeof lumaUpdate !== "undefined" && home.width >= Theme.px(660)
+            Layout.preferredWidth: Math.min(home.width * .27, 214)
+            targetPage: "Updates"
+            glyph: "refresh-cw"
+            colored: true
+            text: "Luma updates"
+            detail: visible && lumaUpdate.available ? lumaUpdate.latest + " available" : "Check for updates"
+        }
+        Nav {
             objectName: "home-network"
             visible: !home.small
-            Layout.preferredWidth: Math.min(home.width * .39, 240)
+            Layout.preferredWidth: Math.min(home.width * (home.width >= Theme.px(660) ? .26 : .39), 240)
             targetPage: "Network"
             glyph: controls.ssid ? "wifi" : controls.wired ? "ethernet" : "globe"
             colored: true

@@ -55,7 +55,7 @@ QtObject {
     function barSurface(values): color {
         if (values.barColor) return values.barColor;
         if (values.barAppearance === 1) return "#edf3fc";
-        if (values.barAppearance === 2) return "#202329";
+        if (values.barAppearance === 2) return "#202124";
         return base;
     }
     function barForeground(values): color {
@@ -73,10 +73,18 @@ QtObject {
     }
     readonly property bool gaming: typeof desk !== "undefined" && !!desk && desk.gameModeActive === true
     readonly property bool liquid: !gaming && !!store && !!options.liquidGlass
+    // Match the bar-only compositor request in Desk::setInputPreferences.
+    function darkRail(values) {
+        return values.barAppearance === 2 && !values.barShape && !values.barFinish &&
+               !values.barTrayStyle && !contrast && !liquid;
+    }
+    function railTint(values): color {
+        return Qt.alpha(barSurface(values), .965 * (values.barOpacity ?? 98) / 100);
+    }
     function trayFrost(values) {
         const style = values.barTrayStyle ?? 0;
         return !gaming && !contrast && values.barShape !== 4 &&
-               (style === 3 || (style === 0 && !values.barFinish));
+               (style === 3 || (style === 0 && !values.barFinish && !darkRail(values)));
     }
     readonly property real intensity: liquid ? (options.glassStrength ?? 65) / 100 : 0
     function opacityFor(percent) {
@@ -87,7 +95,8 @@ QtObject {
     }
     readonly property color glass: Qt.rgba(panel.r, panel.g, panel.b, opacityFor(options.panelOpacity ?? 98))
     readonly property color barColor: barSurface(options)
-    readonly property color taskbarGlass: Qt.rgba(barColor.r, barColor.g, barColor.b, opacityFor(options.barOpacity ?? 98))
+    readonly property color taskbarGlass: darkRail(options) ? railTint(options)
+        : Qt.rgba(barColor.r, barColor.g, barColor.b, opacityFor(options.barOpacity ?? 98))
     readonly property color rim: contrast ? text : light ? "#34000000" : Qt.tint(panel, "#605c5a72")
     readonly property color hover: Qt.rgba(tint.r, tint.g, tint.b, contrast ? .24 : .13)
     readonly property color tint: {

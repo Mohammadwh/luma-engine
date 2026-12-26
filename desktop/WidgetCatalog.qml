@@ -50,6 +50,16 @@ QtObject {
         }))
     readonly property var kinds: entries.map(e => e.kind)
     readonly property var names: entries.map(e => e.name)
+    // A pastel accent works for the artwork, but washes out small type on
+    // light surfaces. Keep its hue and limit luminance, including yellow/green.
+    function heading(bright: color): color {
+        if (Theme.contrast) return Theme.text
+        if (!Theme.light) return bright
+        const hue = Math.max(0, bright.hslHue)
+        const saturation = Math.min(.83, bright.hslSaturation)
+        const ink = Qt.hsla(hue, saturation, .21, 1)
+        return Theme.luminance(ink) > .06 ? Qt.hsla(hue, saturation, .15, 1) : ink
+    }
     function faceWidth(kind) { if (byKey[kind]) return byKey[kind].w; if (kind?.startsWith("eq_")) return kind==="eq_line" ? 1056 : polar(kind) ? 268 : 520; return kind === "goodnight" ? 431 : kind === "waveform" ? 1056 : 288 }
     function faceHeight(kind) { if (byKey[kind]) return byKey[kind].h; if (kind?.startsWith("eq_")) return kind==="eq_line" ? 100 : polar(kind) ? 268 : 144; return kind === "goodnight" ? 765 : kind === "waveform" ? 86 : kind === "calendar" ? 242 : 150 }
     function resolved(spec) {

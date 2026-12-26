@@ -17,6 +17,7 @@ Item {
     readonly property bool flower: design.startsWith("scallop") || design === "clock_cookie"
     readonly property bool rings: ["clock_wearos","wearos_arc_clock","triple_ring_clock","concentric_clock","nothing_wheel_clock"].includes(design)
     readonly property bool dots: design.includes("nothing") || design==="scallop_dot_clock"
+    readonly property color heading: dots ? ink : WidgetCatalog.heading(ink)
     readonly property color foreground: dots ? "#fffafa" : Theme.text
     readonly property string digits: Qt.formatTime(now,Theme.options.clock12 ? "hhmm AP" : "hhmm").slice(0,4)
     function word(n) {
@@ -101,7 +102,7 @@ Item {
                 Text {
                     anchors.centerIn: parent
                     text: dial.digits[parent.index]
-                    color: parent.index===1||parent.index===2 ? Theme.base : Theme.text
+                    color: parent.index===1||parent.index===2 ? Theme.inkFor(dial.ink) : Theme.text
                     font.pixelSize: 77; font.bold: true
                 }
             }
@@ -115,7 +116,7 @@ Item {
         Text {
             width: parent.width; horizontalAlignment: Text.AlignHCenter
             text: Qt.formatDate(dial.now,dial.design==="clock_ios"?"dddd, d MMMM":"ddd · dd MMM").toUpperCase()
-            font.pixelSize: 13; font.letterSpacing: 1.4; color: dial.ink
+            font.pixelSize: 13; font.letterSpacing: 1.4; color: dial.heading
         }
         Text {
             width: parent.width; height: dial.words || dial.design==="clock_expressive_card" ? 112:68
@@ -130,7 +131,7 @@ Item {
         }
         Text {
             width: parent.width; horizontalAlignment: Text.AlignHCenter
-            color: dial.ink; font.pixelSize: 13
+            color: dial.heading; font.pixelSize: 13
             text: Qt.formatTime(dial.now,Theme.options.clock12?"ss AP":"ss")+" s"
         }
     }

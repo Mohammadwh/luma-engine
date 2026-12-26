@@ -5,9 +5,15 @@ import QtQuick.Layouts
 
 DesktopWindow {
     id: settings
+    // Do not tear down the package manager during an authorized transaction.
+    onClosing: event => {
+        if (typeof lumaApps !== "undefined" && lumaApps?.removal?.state === "removing")
+            event.accepted = false;
+    }
     LoginSync {}
     title: "Settings"
     iconName: "settings"
+    iconArtwork: Theme.placeIcon("gear")
     width: Math.min(1130, Math.max(340, Screen.width - 52))
     height: Math.min(818, Math.max(330, Screen.height - 110))
     minimumWidth: 340
@@ -32,6 +38,13 @@ DesktopWindow {
         readonly property int rail: narrow ? 58 : Math.min(290,Math.max(218,Math.round(width * .223)))
         readonly property var prefs: typeof lumaSession !== "undefined" ? lumaSession : null
         readonly property string accountName: prefs?.anonymous ? "Account" : prefs?.displayName || info.user || "Local account"
+        // Keep section art separate from menu glyphs and route search results by name.
+        readonly property var sectionArt: ({
+            Home: "home", System: "monitor", Updates: "refresh-cw", Bluetooth: "bluetooth",
+            Network: "wifi", Personalization: "personalization", Apps: "apps", Accounts: "user",
+            Displays: "displays", Sound: "volume-2", Notifications: "bell", Privacy: "lock",
+            Languages: "languages", Terminal: "console"
+        })
         readonly property var sections: [
             ["Home","home","overview خانه"],
             ["System","monitor","battery power storage device memory kernel system information about diagnostics crashes game mode performance بازی سیستم عیب‌یابی"],
@@ -362,10 +375,11 @@ DesktopWindow {
                     }
                     contentItem: Item {
                         Icon {
-                            x: 13
+                            x: 12
                             anchors.verticalCenter: parent.verticalCenter
                             name: nav.modelData[1]
-                            size: 18
+                            artwork: nav.modelData[3] ? "" : Theme.placeIcon(content.sectionArt[nav.modelData[0]])
+                            size: 20
                             color: nav.active ? Theme.tint : Theme.text
                         }
                         LabelText {

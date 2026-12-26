@@ -2053,12 +2053,19 @@ DesktopWindow {
             MouseArea {
                 id: input
                 objectName: "files-input"
+                // Wayland delivers the final button release to the drag grab,
+                // not necessarily this window. Release MouseArea's local grab
+                // as the native drag starts. Destination stays active beside it.
+                visible: !filesModel.dragging
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton | Qt.BackButton | Qt.ForwardButton
                 preventStealing: true
                 property point origin
                 property int pressedIndex: -1
                 property bool tracking: false
+                property bool openOnRelease: false
+                readonly property bool holdingFiles: (tracking && pressedIndex >= 0) || filesModel.dragging
+                onHoldingFilesChanged: filesModel.holdDirectoryRefresh(holdingFiles)
                 property bool marquee: false
                 property bool deferred: false
                 property var before: []
@@ -2084,6 +2091,7 @@ DesktopWindow {
                     return local.x >= -3 && local.y >= -3 && local.x < check.width + 3 && local.y < check.height + 3;
                 }
                 function resetPress() {
+                    openOnRelease = false;
                     tracking = false;
                     marquee = false;
                     deferred = false;
@@ -2170,7 +2178,8 @@ DesktopWindow {
                 onPositionChanged: mouse => {
                     if (!tracking || !pressed || !(pressedButtons & Qt.LeftButton))
                         return;
-                    if (!marquee && box.width + box.height < Qt.styleHints.startDragDistance)
+                    const distance = Math.abs(mouse.x - origin.x) + Math.abs(mouse.y + scroll - origin.y);
+                    if (!marquee && distance < Qt.styleHints.startDragDistance)
                         return;
                     if (pressedIndex >= 0) {
                         resetPress();
@@ -2191,7 +2200,7 @@ DesktopWindow {
                             root.choose(pressedIndex, mouse.modifiers);
                         // Modifier clicks, checkbox presses and drag releases
                         // must never open a file, even in single-click mode.
-                        if (root.singleClick && !mouse.modifiers && pressedIndex >= 0) {
+                        if ((root.singleClick || openOnRelease) && !mouse.modifiers && pressedIndex >= 0) {
                             const entry = entryAt(mouse.x, mouse.y);
                             if (entry && entry.position === pressedIndex)
                                 filesModel.openEntry(pressedIndex);
@@ -2203,10 +2212,10 @@ DesktopWindow {
                 onDoubleClicked: mouse => {
                     if (mouse.button !== Qt.LeftButton)
                         return;
-                    resetPress();
-                    const cell = cellAt(mouse.x, mouse.y);
-                    if (!root.singleClick && cell && !onCheck(cell, mouse.x, mouse.y))
-                        filesModel.openEntry(cell.modelData.position);
+                    // Preserve the second release. A rapid select-then-drag
+                    // cancels activation as soon as the drag threshold is met.
+                    mouse.accepted = false;
+                    openOnRelease = !root.singleClick && !mouse.modifiers;
                 }
                 onWheel: wheel => {
                     const angle = wheel.angleDelta.y;

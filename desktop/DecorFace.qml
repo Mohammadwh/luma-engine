@@ -11,7 +11,7 @@ Item {
     implicitHeight: 150
     readonly property string kind: spec?.kind || ""
     readonly property int variant: spec?.variant ?? 0
-    readonly property bool minimal: spec?.style === 2 && !Theme.contrast
+    readonly property color heading: WidgetCatalog.heading(bright)
     property date now: new Date()
     Timer {
         running: face.visible && !face.preview && ["day","date","editorial"].includes(face.kind)
@@ -27,11 +27,9 @@ Item {
         color: Theme.text
         elide: Text.ElideRight
         verticalAlignment: Text.AlignVCenter
-        style: face.minimal ? Text.Outline : Text.Normal
-        styleColor: "#99090a13"
     }
     component Caption: Ink {
-        color: face.bright
+        color: face.heading
         font.pixelSize: 11
         font.weight: Font.DemiBold
         font.letterSpacing: 1.4
@@ -64,7 +62,7 @@ Item {
                 Ink {
                     anchors.fill: parent
                     horizontalAlignment: Text.AlignHCenter
-                    color: face.bright
+                    color: face.heading
                     font.pixelSize: badge.stamp ? 62 : 54
                     font.weight: Font.DemiBold
                     text: Qt.formatDate(face.now,"dd")
@@ -97,8 +95,7 @@ Item {
                             anchors.centerIn: parent
                             font.pixelSize: 12
                             font.weight: Font.DemiBold
-                            color: weekday.today ? Theme.base : Theme.text
-                            style: Text.Normal
+                            color: weekday.today ? Theme.inkFor(face.bright) : Theme.text
                             text: Qt.locale().dayName(weekday.index === 6 ? 0 : weekday.index+1,
                                                       Locale.ShortFormat).slice(0,2)
                         }
@@ -121,7 +118,7 @@ Item {
             readonly property int minutes: remaining ? Math.ceil(duration/60000) : Math.floor(duration/60000)
             Caption { x: 20; y: 17; text: day.remaining ? "DAY REMAINING" : "DAY ELAPSED" }
             Icon {
-                x: 248; y: 16; size: 19; color: face.bright
+                x: 248; y: 16; size: 19; color: face.heading
                 name: face.now.getHours() < 6 || face.now.getHours() >= 19 ? "moon" : "sun"
             }
             Ink {

@@ -84,6 +84,45 @@ class LumaUpdateTest final : public QObject {
         QTRY_VERIFY(!u.busy());
         QCOMPARE(u.status(), QString("Healthy"));
     }
+    void desktopOnlyUpdate() {
+        LumaUpdate u(nullptr);
+        u.helper = helper;
+        u.run("check-luma");
+        u.run("update-all");
+        QTRY_VERIFY(!u.busy());
+        QCOMPARE(calls(),QByteArray("check\n"));
+        QVERIFY(!u.packagesChecked() && u.available());
+        QCOMPARE(u.latest(),QString("v1.2.3"));
+        u.run("update-all");
+        QVERIFY(!u.busy() && u.notice().isEmpty());
+        u.action = "install";
+        u.complete("install", 126, {});
+        QVERIFY(!u.sessionSwitched() && !u.available() && u.latest().isEmpty());
+        QVERIFY(u.lumaMessage().contains("cancelled"));
+        u.run("install");
+        QVERIFY(!u.busy());
+        u.run("check-luma");
+        QTRY_VERIFY(!u.busy());
+        u.action = "install";
+        u.complete("install", 1, {{"message","The release changed."}});
+        QCOMPARE(u.lumaMessage(),QString("The release changed."));
+        QVERIFY(!u.available() && u.latest().isEmpty());
+        u.action = "check-luma";
+        u.complete("check", 0, {{"tag","main"},{"available",true},{"message","invalid tag"}});
+        QVERIFY(!u.available() && u.latest().isEmpty());
+        u.run("check-luma");
+        QTRY_VERIFY(!u.busy());
+        u.action = "install";
+        u.complete("install", 0, {{"message","v1.2.3 installed."}});
+        QVERIFY(u.sessionSwitched() && !u.available());
+        QVERIFY(!u.canRollback());
+        u.run("check-luma");
+        u.run("check");
+        u.run("install");
+        QVERIFY(!u.busy());
+        QCOMPARE(u.lumaMessage(),QString("v1.2.3 installed."));
+        QCOMPARE(calls(),QByteArray("check\ncheck\ncheck\n"));
+    }
     void automaticChecksRespectPause() {
         LumaUpdate shell(nullptr), settings(nullptr);
         shell.helper = helper;

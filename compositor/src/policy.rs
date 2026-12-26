@@ -560,7 +560,11 @@ impl<B: Backend> AnvilState<B> {
     pub fn activate_task(&mut self, window: &WindowElement) {
         self.finish_switcher(false);
         if self.active_window().as_ref() == Some(window) {
-            self.minimize(window.clone());
+            // A delayed drag hover can race with a focus change. Only an
+            // actual task button click should toggle the active window.
+            if self.dnd_icon.is_none() {
+                self.minimize(window.clone());
+            }
         } else {
             self.select_task(window);
         }

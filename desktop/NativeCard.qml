@@ -47,6 +47,7 @@ Item {
             if (["action","devices"].includes(card.kind) && card.dataSource?.refreshDue()) card.quick?.refresh()
         }
     }
+    readonly property color heading: WidgetCatalog.heading(ink)
     component Label: Text {
         textFormat: Text.PlainText
         color: Theme.text
@@ -57,11 +58,9 @@ Item {
         minimumPixelSize: 11
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
-        style: card.spec?.style===2 ? Text.Outline : Text.Normal
-        styleColor: "#990c0e18"
     }
     component Tag: Label {
-        color: card.ink
+        color: card.heading
         font.pixelSize: 12
         font.letterSpacing: 1.3
         font.capitalization: Font.AllUppercase
@@ -153,7 +152,8 @@ Item {
         Item {
             id: record
             readonly property bool round: width===height
-            readonly property real diameter: round?134:92
+            // Leave room under the record for a second line or a taller fallback font.
+            readonly property real diameter: round ? Math.min(134, Math.max(0, trackInfo.y-16)) : 92
             Rectangle {
                 width: record.diameter; height: width; radius: width/2
                 x: record.round?(parent.width-width)/2:14; y: record.round?12:(parent.height-height)/2
@@ -176,11 +176,29 @@ Item {
                 }
             }
             Column {
+                id: trackInfo
                 x: record.round?18:119; width: parent.width-x-14; spacing: 3
-                y: record.round?150:(parent.height-height)/2
+                y: record.round ? Math.min(150, parent.height-height-3) : (parent.height-height)/2
                 Tag { width: parent.width; text: card.dataSource?.playing?"Now playing":"Music" }
-                Label { width: parent.width; text: card.preview?"Your music":card.dataSource?.title || "Nothing playing" }
-                Label { width: parent.width; color: Theme.muted; text: card.dataSource?.artist || (card.dataSource?.playing ? "Playing" : "Idle"); font.pixelSize: 13 }
+                Label {
+                    width: parent.width
+                    text: card.preview ? "Your music" : card.dataSource?.title || "Nothing playing"
+                    font.pixelSize: 15
+                    font.weight: Font.Medium
+                    minimumPixelSize: 14
+                    maximumLineCount: 2
+                    wrapMode: Text.Wrap
+                    horizontalAlignment: Text.AlignLeft
+                }
+                Label {
+                    width: parent.width
+                    color: Theme.muted
+                    text: card.dataSource?.artist || (card.dataSource?.playing ? "Playing" : "Idle")
+                    font.pixelSize: 13
+                    font.weight: Font.Normal
+                    fontSizeMode: Text.FixedSize
+                    horizontalAlignment: Text.AlignLeft
+                }
             }
 
         }
@@ -224,7 +242,7 @@ Item {
                 visible: sky.forecast; x: 15; y: 108; spacing: 6
                 Repeater {
                     model: (card.typeId==="weather_hourly" ? card.report.hours : card.report.days) || []
-                    Label { required property string modelData; width: 78; font.pixelSize: 13; text: modelData; color: card.ink }
+                    Label { required property string modelData; width: 78; font.pixelSize: 13; text: modelData; color: card.heading }
                 }
             }
             Loader {

@@ -75,8 +75,12 @@ void SettingsApps::publishApps() {
     const auto apps = catalog.apps();
     for (const auto &app : apps) {
         const QString id = app.toMap().value("id").toString();
-        if (!id.startsWith("place:") && catalog.available(id))
-            entries.append(app);
+        if (id.startsWith("place:") || !catalog.available(id)) continue;
+        auto row = app.toMap();
+        const auto target = job.identify(catalog.desktopFile(id));
+        row.insert("canUninstall", target.reason.isEmpty());
+        row.insert("uninstallReason", target.reason);
+        entries.append(row);
     }
     std::sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) {
         return a.toMap().value("name").toString().localeAwareCompare(
@@ -86,6 +90,17 @@ void SettingsApps::publishApps() {
     labels.clear();
     types.clear();
     emit changed();
+}
+
+void SettingsApps::prepareUninstall(const QString &id) {
+    if (!liveApps || job.state() != "idle") return;
+    for (const auto &item : std::as_const(entries)) {
+        const auto row = item.toMap();
+        if (row.value("id") != id) continue;
+        job.prepare(id, row.value("name").toString(), liveApps->current.desktopFile(id));
+        return;
+    }
+    job.prepare(id, {}, {});
 }
 
 bool SettingsApps::launch(const QString &id) const {

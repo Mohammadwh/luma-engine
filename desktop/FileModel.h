@@ -146,6 +146,7 @@ class FileModel final : public QAbstractListModel {
     Q_INVOKABLE void toggleHidden();
     Q_INVOKABLE void filter(const QString &text);
     Q_INVOKABLE void refresh();
+    Q_INVOKABLE void holdDirectoryRefresh(bool hold);
 
   public slots:
     Q_SCRIPTABLE bool Collect(const QStringList &uris);
@@ -203,6 +204,7 @@ class FileModel final : public QAbstractListModel {
     void startFolderPreviews();
     QFileSystemWatcher watcher;
     QTimer debounce, toast, diskPoll;
+    bool refreshHeld = false, refreshPending = false;
     QVariantList storage;
     bool readingDrives = false, scanAgain = false;
     QString mountDevice, pendingOpen;

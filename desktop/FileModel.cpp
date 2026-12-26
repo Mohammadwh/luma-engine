@@ -403,7 +403,14 @@ FileModel::FileModel(QObject *parent) : QAbstractListModel(parent) {
         if (archive.cancelled())
             refresh();
     });
-    connect(&debounce, &QTimer::timeout, this, &FileModel::refresh);
+    connect(&debounce, &QTimer::timeout, this, [this] {
+        // Resetting the model between press and drag would discard the
+        // selection (or change what a row number refers to).
+        if (refreshHeld)
+            refreshPending = true;
+        else
+            refresh();
+    });
     connect(&archive, &ArchiveJob::changed, this, &FileModel::busyChanged);
     connect(&archive, &ArchiveJob::published, this, [this](const QStringList &paths, const QString &openDir) {
         if (!openDir.isEmpty()) {
@@ -1297,7 +1304,9 @@ void FileModel::dragFiles(const QList<QUrl> &urls, QObject *sourceWindow,
     drag->setHotSpot(QPoint(-10, -12));
     emit draggingChanged();
     QPointer<FileModel> guard(this);
-    drag->exec(copyOnly ? Qt::DropActions(Qt::CopyAction) : Qt::CopyAction | Qt::MoveAction, Qt::CopyAction);
+    // External consumers (including GTK file inputs) may prefer Move.
+    // Only dropUrls may move verified, in-process sources.
+    drag->exec(Qt::CopyAction);
     if (guard) {
         dragUrls.clear();
         shelfDrag = false;
@@ -1401,7 +1410,14 @@ void FileModel::filter(const QString &text) {
     query = text;
     rebuild();
 }
+void FileModel::holdDirectoryRefresh(bool hold) {
+    refreshHeld = hold;
+    if (!hold && refreshPending)
+        debounce.start();
+}
+
 void FileModel::refresh() {
+    refreshPending = false;
     debounce.stop();
     if (thisPc()) {
         entries.clear();

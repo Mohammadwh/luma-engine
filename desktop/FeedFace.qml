@@ -34,17 +34,13 @@ Item {
         running: face.live && face.stories.length > 1
         onTriggered: face.story = (face.story + 1) % face.stories.length
     }
-    component Ink: QuickLabel {
-        style: face.spec?.style === 2 ? Text.Outline : Text.Normal
-        styleColor: "#88040610"
-    }
     Icon {
         name: face.weather ? "sun" : "globe"
         size: 19
         color: face.bright
         x: 19; y: 17
     }
-    Ink {
+    QuickLabel {
         x: 46; y: 15; width: parent.width - 64; height: 23
         text: face.weather ? face.report.place || face.source || "Weather"
                            : face.source || "News ticker"
@@ -52,7 +48,7 @@ Item {
         font.weight: Font.DemiBold
         color: face.bright
     }
-    Ink {
+    QuickLabel {
         x: 19; y: 40; width: parent.width - 38; height: 74
         readonly property bool reading: face.report.temperature !== undefined
         font.pixelSize: reading ? 47 : 17
@@ -66,7 +62,7 @@ Item {
               || (face.preview ? face.weather ? "Local conditions" : "Latest headlines"
                                : "Enable in Desktop widgets")
     }
-    Ink {
+    QuickLabel {
         x: 19; y: 114; width: parent.width - 38; height: 21
         font.pixelSize: 12
         color: Theme.muted

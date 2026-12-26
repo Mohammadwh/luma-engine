@@ -1,4 +1,6 @@
+#include <QDragEnterEvent>
 #include <QGuiApplication>
+#include <QMimeData>
 #include <QImage>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -644,6 +646,32 @@ class ShellTest : public QObject {
         QVERIFY(findItem(bar.contentItem(), "bar-battery-label")->isVisible());
         QCOMPARE(qRound(findItem(bar.contentItem(), "bar-surface")->y()), 8);
         QVERIFY(date->isVisible() && date->x() >= clock->width());
+        // Native file hover raises an inactive task after a dwell, without
+        // consuming the payload or toggling the already active window.
+        QMimeData file;
+        file.setUrls({QUrl::fromLocalFile("/tmp/luma-test.txt")});
+        const auto hoverFile = [&](QQuickItem *button) {
+            const QPoint at = button->mapToScene(button->boundingRect().center()).toPoint();
+            QDragEnterEvent enter(at, Qt::CopyAction, &file, Qt::LeftButton, Qt::NoModifier);
+            QGuiApplication::sendEvent(&bar, &enter);
+            QDragMoveEvent move(at, Qt::CopyAction, &file, Qt::LeftButton, Qt::NoModifier);
+            QGuiApplication::sendEvent(&bar, &move);
+        };
+        service->setProperty("activated", 0);
+        hoverFile(second);
+        QDragLeaveEvent leave;
+        QGuiApplication::sendEvent(&bar, &leave);
+        hoverFile(findItem(bar.contentItem(), "bar-window-37"));
+        QTest::qWait(660);
+        QCOMPARE(service->property("activated").toInt(), 0);
+        QGuiApplication::sendEvent(&bar, &leave);
+        hoverFile(second);
+        QTRY_COMPARE_WITH_TIMEOUT(service->property("activated").toInt(), 38, 1600);
+        QDropEvent release(second->mapToScene(second->boundingRect().center()),
+                           Qt::CopyAction, &file, Qt::LeftButton, Qt::NoModifier);
+        QGuiApplication::sendEvent(&bar, &release);
+        QVERIFY(!release.isAccepted());
+        service->setProperty("activated", 0);
         QVERIFY(click(&bar, "bar-window-38"));
         QCOMPARE(service->property("activated").toInt(), 38);
         QVERIFY(click(&bar, "bar-window-38", Qt::RightButton));
@@ -780,6 +808,25 @@ class ShellTest : public QObject {
             QVERIFY(surface);
             QTRY_COMPARE(surface->width(), bar.rootObject()->width());
             QTRY_COMPARE(surface->property("color").value<QColor>().lightness() > 128, i == 6);
+            QTRY_COMPARE(surface->property("frosted").toBool(), i == 6);
+            if (i == 7) {
+                auto *line = findItem(bar.contentItem(), "bar-top-line");
+                QVERIFY(line && line->isVisible());
+                QCOMPARE(line->height(), 1);
+                QVERIFY(line->property("color").value<QColor>().alphaF() < .10);
+                const auto tint = surface->property("color").value<QColor>();
+                QVERIFY(tint.alphaF() > .93 && tint.alphaF() < 1.0);
+                QVERIFY(tint.lightness() < 40);
+                auto custom = options;
+                custom["barOpacity"] = 50;
+                service->setProperty("options", custom);
+                QTRY_VERIFY(surface->property("color").value<QColor>().alphaF() < .50);
+                custom["barTrayStyle"] = 3;
+                service->setProperty("options", custom);
+                QTRY_VERIFY(surface->property("frosted").toBool());
+                service->setProperty("options", options);
+                QTRY_VERIFY(!surface->property("frosted").toBool());
+            }
         }
         QVERIFY(click(&preset, "bar-preset-3"));
         QTRY_VERIFY(findItem(bar.contentItem(),"bar-finder")->isVisible());

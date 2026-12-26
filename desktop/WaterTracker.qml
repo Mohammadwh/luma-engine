@@ -23,7 +23,7 @@ Item {
             text: card.count>=card.goal ? "GOAL REACHED" : "WATER BREAK"
             font.letterSpacing: 1.5
             font.pixelSize: 12
-            color: card.bright
+            color: WidgetCatalog.heading(card.bright)
             height: 18
         }
         QuickLabel {

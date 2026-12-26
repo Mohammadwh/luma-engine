@@ -249,6 +249,36 @@ impl<BackendData: Backend> ClientDndGrabHandler for AnvilState<BackendData> {
             (0, 0).into()
         };
         self.dnd_icon = icon.map(|surface| DndIcon { surface, offset });
+        // The motion crossing the drag threshold can already have landed on
+        // another client. Smithay installs the DnD grab *after* this callback.
+        // Re-hit-test once it is installed, even if the pointer has stopped.
+        if let Some(serial) = self.pointer.with_grab(|serial, _| serial) {
+            let at_start = self.pointer.current_location();
+            self.handle.insert_idle(move |state| {
+                if state.pointer.has_grab(serial)
+                    && state.pointer.current_location() == at_start
+                    && state.dnd_icon.is_some()
+                {
+                    state.refresh_drag_target();
+                    // Firefox may initially decline while resolving a portal
+                    // file transfer. Give it one motion after that round trip,
+                    // only if the same grab and position are still current.
+                    use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+                    let _ = state.handle.insert_source(
+                        Timer::from_duration(Duration::from_millis(80)),
+                        move |_, _, state| {
+                            if state.pointer.has_grab(serial)
+                                && state.pointer.current_location() == at_start
+                                && state.dnd_icon.is_some()
+                            {
+                                state.drag_motion();
+                            }
+                            TimeoutAction::Drop
+                        },
+                    );
+                }
+            });
+        }
     }
     fn dropped(&mut self, _target: Option<WlSurface>, _validated: bool, _seat: Seat<Self>) {
         self.dnd_icon = None;

@@ -22,6 +22,7 @@ class LumaUpdate final : public QObject {
     Q_PROPERTY(bool canRollback READ canRollback NOTIFY changed)
     Q_PROPERTY(bool automatic READ automatic WRITE setAutomatic NOTIFY changed)
     Q_PROPERTY(bool available READ available NOTIFY changed)
+    Q_PROPERTY(bool sessionSwitched READ sessionSwitched NOTIFY changed)
     Q_PROPERTY(QString lumaMessage READ lumaMessage NOTIFY changed)
     Q_PROPERTY(QString packageMessage READ packageMessage NOTIFY changed)
     Q_PROPERTY(bool packagesChecked READ packagesChecked NOTIFY changed)
@@ -64,6 +65,7 @@ class LumaUpdate final : public QObject {
     QString status() const { return report; }
     QString latest() const { return tag; }
     bool available() const { return newer; }
+    bool sessionSwitched() const { return switched; }
     QString lumaMessage() const { return releaseNote; }
     QString packageMessage() const { return archNote; }
     bool packagesChecked() const { return count >= 0; }
@@ -93,20 +95,25 @@ class LumaUpdate final : public QObject {
 
     Q_INVOKABLE void run(const QString &op) {
         if (busy()) return;
-        if (op == "check" || op == "check-luma")
+        // This Settings process still points at the previous installation.
+        if (switched && op != "status" && op != "health") return;
+        if (op == "check" || op == "check-luma") {
+            tag.clear();
+            newer = false;
+            releaseNote.clear();
             start(op, {"check"});
-        else if (op == "check-packages")
+        } else if (op == "check-packages")
             start(op, {"packages"});
         else if (op == "health" || op == "status")
             start(op, {op});
         else if (op == "install" && available())
             start(op, {op, tag}, true);
-        else if (op == "upgrade" || (op == "update-all" && (available() || packageCount() > 0)) || (op == "rollback" && canRollback()))
+        else if (op == "upgrade" || (op == "update-all" && packagesChecked() && (available() || packageCount() > 0)) || (op == "rollback" && canRollback()))
             start(op, {op}, true);
     }
 
     Q_INVOKABLE void saveSchedule(bool enabled, bool luma, bool arch, int weekday, int h, int m) {
-        if (busy() || !scheduleReady()) return;
+        if (switched || busy() || !scheduleReady()) return;
         if ((enabled && !luma && !arch) || !validTime(weekday, h, m)) {
             note = "Select an update source and a valid local time.";
             emit changed();
@@ -117,7 +124,7 @@ class LumaUpdate final : public QObject {
     }
 
     Q_INVOKABLE void pause(int hours) {
-        if (busy() || !scheduleReady() || hours < 0 || hours > 720) return;
+        if (switched || busy() || !scheduleReady() || hours < 0 || hours > 720) return;
         start("pause", {"pause", QString::number(hours)}, true);
     }
 
@@ -185,7 +192,7 @@ class LumaUpdate final : public QObject {
         connect(process, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError e) {
             if (e == QProcess::FailedToStart) finish(-1);
         });
-        if (command == "update-all" || command == "upgrade") {
+        if (command == "install" || command == "update-all" || command == "upgrade") {
             connect(process, &QProcess::readyReadStandardError, this,
                     [this, process, buffer = QByteArray()]() mutable {
                 buffer += process->readAllStandardError();
@@ -228,9 +235,13 @@ class LumaUpdate final : public QObject {
         } else if (command == "health") {
             report = message;
         } else if (command == "check") {
-            tag = ok ? result.value("tag").toString() : QString();
-            newer = !switched && !tag.isEmpty() && result.value("available").toBool();
-            releaseNote = message;
+            static const QRegularExpression stableTag(
+                R"(^v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-r[0-9]{1,5})?$)");
+            const auto checkedTag = result.value("tag").toString();
+            const bool valid = ok && stableTag.match(checkedTag).hasMatch() && result.value("available").isBool();
+            tag = valid ? checkedTag : QString();
+            newer = valid && !switched && result.value("available").toBool();
+            releaseNote = ok && !valid ? "Invalid release information. Check again." : message;
             if (action == "check" || background) {
                 note = "Checking Arch packages…";
                 emit changed();
@@ -257,10 +268,14 @@ class LumaUpdate final : public QObject {
             }
         } else {
             note = message;
-            if (ok && (command == "install" || command == "rollback")) {
-                switched = true;
+            if (command == "install" || (ok && command == "rollback")) {
+                // Consume each approval once. A failed install must fetch a
+                // fresh tag before retrying, even if authorization was cancelled.
+                switched = ok;
                 newer = false;
+                tag.clear();
                 releaseNote = message;
+                note.clear();
             }
             if (ok && (command == "upgrade" || command == "update-all")) {
                 count = -1;

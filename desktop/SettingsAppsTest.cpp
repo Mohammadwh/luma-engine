@@ -14,6 +14,10 @@ bool writeFile(const QString &path,const QByteArray &data) {
     QFile f(path);
     return f.open(QIODevice::WriteOnly) && f.write(data)==data.size();
 }
+bool script(const QString &path,const QByteArray &data) {
+    return writeFile(path,"#!/bin/sh\n"+data) &&
+        QFile::setPermissions(path,QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner);
+}
 QByteArray readFile(const QString &path) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return {};
@@ -107,6 +111,135 @@ class SettingsAppsTest : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(contains(), 3000);
         QVERIFY(QFile::remove(path));
         QTRY_VERIFY_WITH_TIMEOUT(!contains(), 3000);
+    }
+
+    void uninstallArch() {
+        QDir home(QDir::homePath());
+        QVERIFY(home.mkpath("system/applications"));
+        auto path = home.filePath("system/applications/fixture.desktop");
+        QVERIFY(writeFile(path,"[Desktop Entry]\nType=Application\nName=Demo\nExec=/bin/true\n"));
+        SettingsApps backend;
+        auto *job = backend.removal();
+        job->tools = {home.filePath("pacman"), home.filePath("pkexec"), home.filePath("absent"),
+                      QFileInfo(path).absolutePath(), home.filePath("flatpak")};
+        auto owner = home.filePath("owner");
+        const auto log = home.filePath("calls");
+        const auto mode = home.filePath("mode");
+        QVERIFY(script(job->tools.pacman, R"(case "$1" in
+-Qqo) cat "$HOME/owner";;
+-R) [ "$2" = "--print" ] || exit 80
+    if [ "$6" = blocked ]; then echo "dependency" >&2; exit 1; fi
+    echo "$6";;
+-Qq) test -f "$HOME/system/applications/fixture.desktop";;
+*) exit 85;;
+esac
+)"));
+        QVERIFY(script(job->tools.pkexec, R"script([ "$*" = "--disable-internal-agent $HOME/pacman -R --noconfirm -- fixture" ] || exit 80
+echo called >>"$HOME/calls"
+case "$(cat "$HOME/mode")" in
+deny) exit 126;;
+stale) exit 0;;
+remove) echo 'removing fixture...'; rm "$HOME/system/applications/fixture.desktop";;
+*) exit 85;;
+esac
+)script"));
+        backend.refresh();
+        const QString id = "app:fixture.desktop";
+        auto listed = [&] {
+            for (const auto &row : backend.applications())
+                if (row.toMap().value("id") == id) return row.toMap().value("canUninstall").toBool();
+            return false;
+        };
+        QTRY_VERIFY(listed());
+        backend.prepareUninstall("app:one.desktop");
+        QCOMPARE(job->state(), "error");
+        job->dismiss();
+        for (auto invalid : {"pacman", "-s", "blocked", "one\ntwo"}) {
+            QVERIFY(writeFile(owner,invalid));
+            backend.prepareUninstall(id);
+            QTRY_COMPARE(job->state(), "error");
+            job->dismiss();
+        }
+        QVERIFY(writeFile(owner,"fixture"));
+        backend.prepareUninstall(id);
+        QTRY_COMPARE(job->state(), "confirm");
+        QCOMPARE(job->packageName(), "fixture");
+        job->dismiss();
+        job->confirm();
+        QCOMPARE(job->state(), "idle");
+        backend.prepareUninstall(id);
+        QTRY_COMPARE(job->state(), "confirm");
+        QVERIFY(writeFile(owner,"swapped"));
+        job->confirm();
+        QTRY_COMPARE(job->state(), "error");
+        job->dismiss();
+        QVERIFY(!QFileInfo::exists(log));
+        QVERIFY(writeFile(owner,"fixture"));
+        for (auto failure : {"deny", "stale"}) {
+            QVERIFY(writeFile(mode,failure));
+            backend.prepareUninstall(id);
+            QTRY_COMPARE(job->state(), "confirm");
+            job->confirm();
+            QTRY_COMPARE(job->state(), "error");
+            QVERIFY(listed());
+            job->dismiss();
+        }
+        QList<int> progress;
+        connect(job, &AppRemoval::changed, this, [&] {
+            if (job->progress()>=0) progress.append(job->progress());
+        });
+        QVERIFY(writeFile(mode,"remove"));
+        backend.prepareUninstall(id);
+        QTRY_COMPARE(job->state(), "confirm");
+        job->confirm();
+        job->confirm();
+        job->dismiss();
+        QCOMPARE(job->state(), "removing");
+        QTRY_COMPARE(job->state(), "success");
+        QCOMPARE(progress, QList<int>({0,25,50,90,100}));
+        QCOMPARE(readFile(log),QByteArray("called\ncalled\ncalled\n"));
+        QTRY_VERIFY(!listed());
+        job->dismiss();
+    }
+
+    void uninstallFlatpak() {
+        QDir home(QDir::homePath());
+        AppRemoval job;
+        job.tools = {{}, {}, home.filePath("mock-flatpak"), home.filePath("apps"), home.filePath("system-flatpak")};
+        QVERIFY(script(job.tools.flatpak,R"script(
+case "$2" in
+--system) root="$HOME/system-flatpak";;
+--user) root="$HOME/data/flatpak";;
+*) exit 2;;
+esac
+launcher="$root/exports/share/applications/org.test.Fake.desktop"
+ref=app/org.test.Fake/x86_64/stable
+case "$1" in
+info) [ "$3" = --show-ref ] && [ "$4" = "$ref" ] || exit 2
+      [ -f "$launcher" ] || exit 1
+      echo "$ref";;
+uninstall) [ "$*" = "uninstall $2 --app --noninteractive --assumeyes --no-related $ref" ] || exit 2
+           rm "$launcher";;
+*) exit 2;;
+esac
+)script"));
+        for (bool system : {false,true}) {
+            QDir root(system ? job.tools.systemFlatpak : home.filePath("data/flatpak"));
+            auto file = root.filePath("app/org.test.Fake/x86_64/stable/hash/export/share/applications/org.test.Fake.desktop");
+            auto link = root.filePath("exports/share/applications/org.test.Fake.desktop");
+            QVERIFY(root.mkpath(QFileInfo(file).absolutePath()));
+            QVERIFY(root.mkpath(QFileInfo(link).absolutePath()));
+            QVERIFY(writeFile(file,"[Desktop Entry]\nName=Demo\nExec=/bin/true\n"));
+            QVERIFY(QFile::link(file,link));
+            job.prepare("app:org.test.Fake.desktop","Demo",link);
+            QTRY_COMPARE(job.state(), "confirm");
+            QCOMPARE(job.scope,system ? "--system" : "--user");
+            job.confirm();
+            QTRY_COMPARE(job.state(), "success");
+            QCOMPARE(job.progress(),100);
+            QVERIFY(!QFileInfo::exists(link));
+            job.dismiss();
+        }
     }
 
     void ui() {

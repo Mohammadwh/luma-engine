@@ -4,6 +4,8 @@ import QtQuick
 Item {
     id: icon
     property string name: ""
+    // Color artwork is optional. Keep the line glyph for high contrast and Luma Original.
+    property string artwork: ""
     property real size: 18
     property color color: Theme.text
     property real stroke: 1.65
@@ -14,7 +16,7 @@ Item {
     Image {
         id: art
         anchors.fill: parent
-        source: Theme.glyph(icon.name, icon.pack, icon.color)
+        source: icon.artwork && !Theme.contrast ? icon.artwork : Theme.glyph(icon.name, icon.pack, icon.color)
         sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
         fillMode: Image.PreserveAspectFit
     }

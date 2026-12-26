@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(LumaDesktop VERSION 0.16.0 LANGUAGES C CXX)
+project(LumaDesktop VERSION 0.17.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -32,7 +32,7 @@ add_executable(luma-desktop main.cpp ShellControl.cpp ShellControl.h PrivacyMoni
     WallpaperWeb.cpp WallpaperWeb.h WebAccess.h WebProject.h WallpaperHub.cpp WallpaperHub.h PhotoInbox.h SteamWallpapers.h SteamProject.h WallpaperFrames.h
     WallpaperLibrary.cpp WallpaperLibrary.h QuickShellManager.cpp QuickShellManager.h CaptureHistory.cpp CaptureHistory.h StoreBridge.cpp StoreBridge.h Accounts.cpp Accounts.h WidgetData.cpp WidgetData.h WidgetFeeds.cpp WidgetFeeds.h WidgetImages.cpp WidgetImages.h WidgetLayout.h LoginSettings.cpp LoginSettings.h
     BarLayer.h DesktopItems.cpp DesktopItems.h
-    DisplayControl.cpp DisplayControl.h SettingsApps.cpp SettingsApps.h SessionPreferences.cpp SessionPreferences.h
+    DisplayControl.cpp DisplayControl.h SettingsApps.cpp SettingsApps.h AppRemoval.cpp AppRemoval.h SessionPreferences.cpp SessionPreferences.h
     QuickAudio.cpp QuickAudio.h QuickPower.cpp QuickPower.h
     QuickWifi.cpp QuickWifi.h QuickBluetooth.cpp QuickBluetooth.h
     WindowPreviews.cpp WindowPreviews.h Tray.cpp Tray.h TrayMenu.cpp TrayMenu.h Notifications.cpp Notifications.h
@@ -174,7 +174,7 @@ if(BUILD_TESTING)
     target_link_libraries(DiagnosticsTest PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME DiagnosticsTest COMMAND DiagnosticsTest)
     add_executable(WidgetDataTest WidgetDataTest.cpp WidgetData.h WidgetData.cpp)
-    add_executable(SettingsAppsTest SettingsAppsTest.cpp SettingsApps.cpp SettingsApps.h AppCatalog.cpp AppCatalog.h Terminal.h)
+    add_executable(SettingsAppsTest SettingsAppsTest.cpp SettingsApps.cpp SettingsApps.h AppRemoval.cpp AppRemoval.h AppCatalog.cpp AppCatalog.h Terminal.h)
     target_link_libraries(SettingsAppsTest PRIVATE PkgConfig::GIO)
     add_executable(WallpaperLibraryTest WallpaperLibraryTest.cpp WallpaperLibrary.cpp WallpaperLibrary.h Appearance.cpp Appearance.h)
     option(LUMA_TEST_WEBGL "Run the interactive WebGL 2 playback test" OFF)

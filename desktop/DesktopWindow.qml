@@ -7,6 +7,7 @@ Window {
     default property alias contents: body.data
     property Component headerContent: null
     property string iconName: ""
+    property string iconArtwork: ""
     readonly property bool maximized: visibility === Window.Maximized
     readonly property bool fullScreen: visibility === Window.FullScreen
     readonly property int titleHeight: fullScreen ? 0 : (Theme.options.titleBarHeight ?? 50)
@@ -119,6 +120,7 @@ Window {
                 Icon {
                     visible: root.iconName.length > 0
                     name: root.iconName
+                    artwork: root.iconArtwork
                     size: 20
                     anchors.verticalCenter: parent.verticalCenter
                 }
